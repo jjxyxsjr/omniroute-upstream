@@ -1,7 +1,6 @@
 import { register } from "../registry.ts";
 import { FORMATS } from "../formats.ts";
 import { adjustMaxTokens } from "../helpers/maxTokensHelper.ts";
-import { capMaxOutputTokens } from "../../../src/lib/modelCapabilities.ts";
 import {
   isClaudeServerWebSearchTool,
   isSoleClaudeServerWebSearchTool,
@@ -146,12 +145,7 @@ export function claudeToOpenAIRequest(model, body, stream, credentials: unknown 
 
   // Max tokens
   if (body.max_tokens) {
-    const adjusted = adjustMaxTokens(body);
-    // 011 (nnd.12): clamp to the model's registered output cap (same shape as
-    // the Gemini/Kiro translators) instead of letting an oversized request
-    // hard-drop the only target as a capability mismatch. Unknown cap => pass
-    // through unchanged.
-    result.max_tokens = capMaxOutputTokens(model, adjusted) ?? adjusted;
+    result.max_tokens = adjustMaxTokens(body);
   }
 
   // Temperature
@@ -546,16 +540,6 @@ function convertClaudeMessage(msg, preserveCacheControl = false) {
           // #2069 — carry the client's cache_control breakpoint through to
           // caching-capable OpenAI-format providers (DashScope/alibaba, etc.).
           if (preserveCacheControl && block.cache_control !== undefined) {
-              } else if (
-                c.type === "image" &&
-                c.source?.type === "url" &&
-                typeof c.source.url === "string"
-              ) {
-                // 丢图收尾 (nnd.12): URL-sourced nested images used to fall
-                // through to the JSON.stringify fallback — the model never saw
-                // the image. Mirror the top-level URL handling (see above).
-                parts.push({ type: "image_url", image_url: { url: c.source.url } });
-                hasImage = true;
             textPart.cache_control = block.cache_control;
           }
           parts.push(textPart);
