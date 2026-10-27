@@ -56,8 +56,11 @@ test("#2247 — early-return on runtime diagnosis short-circuits upstream test",
   // upstream auth tests (which is what produces the cascading 401).
   // GHSA-jmq6-8j86-8xqj: the call now also passes the caller-locality options.
   const runtimeBlock = source.split("getProviderRuntimeStatus(connection, options);")[1] || "";
+  // nnd.36 (52 merge): upstream's codex app-server liveness probe and the fork's
+  // #97 arkPlanHealth replay sit between the runtime call and the diagnosis
+  // check — the early-return contract is unchanged, the window widens to 2000.
   assert.match(
-    runtimeBlock.slice(0, 600),
+    runtimeBlock.slice(0, 2000),
     /if \(\(runtime as any\)\?\.diagnosis\)/,
     "expected the route to check runtime?.diagnosis immediately after getProviderRuntimeStatus()"
   );
