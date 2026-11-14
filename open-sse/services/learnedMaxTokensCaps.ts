@@ -1,16 +1,15 @@
 /**
- * nnd.22 补丁②: learned per-provider+model ceilings for `max_tokens`.
+ * Learned per-provider+model ceilings for `max_tokens`.
  *
- * Mirror of learnedThinkingCaps.ts (thinking_budget 400 clamp-and-retry,
- * Gemini-family). Some upstreams advertise a max_tokens ceiling LOWER than
- * what clients legitimately ask for — e.g. the Ark coding endpoint rejects
- * 178586 with "expected a value <= 131072" while GLM's OpenAI endpoint
- * accepts the same body. Clients (ZCode pulls max, agents compute
- * context-derived budgets) cannot know every plan's ceiling; the gateway
- * absorbs the difference: parse the advertised ceiling from the 400, clamp,
- * retry once, and record it so FUTURE requests pre-clamp with zero extra
- * round-trips (2026-09-10: 谭婧琳 17 rejects on 9-09, operator-ordered fix —
- * "用户感知到就是我们的问题，网关替用户兜住").
+ * Mirror of learnedThinkingCaps.ts (thinking_budget 400 clamp-and-retry) and
+ * learnedReasoningEffortCaps.ts (reasoning_effort enum 4xx clamp-and-retry):
+ * some upstreams advertise a `max_tokens` ceiling LOWER than what clients
+ * legitimately ask for — one plan rejects 178586 with "expected a value <=
+ * 131072" while another accepts the same body. Clients (IDEs pulling the
+ * maximum, agents computing context-derived budgets) cannot know every plan's
+ * ceiling; the gateway absorbs the difference: parse the advertised ceiling
+ * from the 400, clamp, retry once, and record it so FUTURE requests
+ * pre-clamp with zero extra round-trips.
  */
 
 const learnedCaps = new Map<string, number>();
@@ -41,40 +40,46 @@ export function recordLearnedMaxTokensCap(
 }
 
 /**
+ * Smallest ceiling we are willing to learn. A bogus or hostile upstream message
+ * ("expected a value <= 1") must not permanently clamp every request for a
+ * provider/model to a useless size, and learned caps have no TTL.
+ */
+export const MIN_PLAUSIBLE_MAX_TOKENS_CEILING = 256;
+
+function plausibleCeiling(value: number): number | null {
+  return Number.isFinite(value) && value >= MIN_PLAUSIBLE_MAX_TOKENS_CEILING ? value : null;
+}
+
+/**
  * Extract the upstream-advertised max_tokens ceiling from a 400 body.
- * Observed shapes (Ark anthropic endpoint, 2026-09-09/10):
+ * Observed shapes:
  *   "The parameter `max_tokens` ... integer above maximum value, expected a
  *    value <= 131072, but got 178586 instead."            → 131072
  *   "The parameter `max_tokens` ... not valid: integer, expected a value
  *    < 8192"                                              → 8191 (exclusive bound)
- * Only matches max_tokens errors (never thinking_budget / other params).
+ * Only matches max_tokens errors (never thinking_budget / other params), and
+ * ignores ceilings below MIN_PLAUSIBLE_MAX_TOKENS_CEILING.
  * Returns null for anything else.
  *
- * nnd.24 ④ (2026-09-11 实测定案): Ark 的 JSON 序列化把 `<` 转义成 `\u003c`
- * (实测 raw body: "expected a value \u003c= 131072")。反应块拿的是 clone().text()
- * 的原始响应文本——不经过 JSON.parse——字面 `<=` 正则对转义形永不命中，导致
- * 9-11 生产两笔 400 零钳制零学习静默穿透（复现容器用日志里的“已还原形”造假
- * 上游全部误绿）。故匹配前先把 JSON 六进制转义还原再跑正则。
+ * Some providers JSON-serialize the error body, escaping "<" as `\u003c` and
+ * "=" as `\u003d` — the literal regexes would never match the escaped form,
+ * so normalize those (and `&`) before matching.
  */
 export function parseMaxTokensCeiling(errText: unknown): number | null {
   if (typeof errText !== "string" || !errText) return null;
-  // Unescape JSON \uXXXX forms of <, =, & so the literal regexes below can see
-  // them. Only these three appear in upstream validation messages in practice;
-  // anything else is left untouched.
   const normalized = errText
     .replace(/\\u003[cC]/g, "<")
     .replace(/\\u003[dD]/g, "=")
     .replace(/\\u0026/g, "&");
-  const inclusive = /max_tokens[^\n]*?expected a value\s*<=\s*(\d+)/i.exec(normalized);
-  if (inclusive) {
-    const max = Number(inclusive[1]);
-    return Number.isFinite(max) && max > 0 ? max : null;
-  }
-  const exclusive = /max_tokens[^\n]*?expected a value\s*<\s*(\d+)/i.exec(normalized);
-  if (exclusive) {
-    const max = Number(exclusive[1]);
-    if (Number.isFinite(max) && max > 1) return max - 1;
-    return null;
+  // Evaluate clause by clause (split on ";", newlines and sentence ends — but
+  // not on "...") so another parameter's ceiling on the same line is never
+  // attributed to max_tokens.
+  for (const clause of normalized.split(/[;\n]|(?<!\.)\.\s/)) {
+    if (!/max_tokens/i.test(clause) || /budget_tokens|thinking/i.test(clause)) continue;
+    const inclusive = /max_tokens[^\n]*?expected a value\s*<=\s*(\d+)/i.exec(clause);
+    if (inclusive) return plausibleCeiling(Number(inclusive[1]));
+    const exclusive = /max_tokens[^\n]*?expected a value\s*<\s*(\d+)/i.exec(clause);
+    if (exclusive) return plausibleCeiling(Number(exclusive[1]) - 1);
   }
   return null;
 }
@@ -85,14 +90,13 @@ export function __test_resetLearnedMaxTokensCaps(): void {
 }
 
 /**
- * Clamp a top-level `max_tokens` (anthropic/openai request shape) down to the
- * ceiling. When the body carries Claude-style thinking with a budget_tokens
- * that would now exceed max_tokens (the anthropic contract requires
- * budget_tokens < max_tokens — the gateway's adaptive thinkingBudget injection
- * is exactly what inflates max_tokens past upstream ceilings: client 8192 +
- * injected budget 170394 = 178586, observed 2026-09-09/10), the budget is
- * squeezed to max_tokens - 1024 so the clamped pair stays contract-valid.
- * Returns true when the body was actually modified.
+ * Clamp a top-level `max_tokens` down to the ceiling. When the body carries
+ * Claude-style thinking with a budget_tokens that would now exceed max_tokens
+ * (the anthropic contract requires budget_tokens < max_tokens — a gateway-
+ * injected adaptive thinking budget is exactly what can inflate max_tokens
+ * past an upstream ceiling), the budget is squeezed to max_tokens - 1024 so
+ * the clamped pair stays contract-valid and leaves room for the visible
+ * answer. Returns true when the body was actually modified.
  */
 export function clampTopLevelMaxTokens(body: unknown, cap: number): boolean {
   if (!body || typeof body !== "object" || Array.isArray(body)) return false;
@@ -104,15 +108,20 @@ export function clampTopLevelMaxTokens(body: unknown, cap: number): boolean {
   const current = Number(rec.max_tokens);
   if (!Number.isFinite(current) || current <= cap) return false;
   rec.max_tokens = cap;
-  // When the learned cap forces the thinking budget down, keep this much room
-  // under the cap for the visible answer instead of letting reasoning eat it all.
+  // Keep this much room under the cap for the visible answer instead of
+  // letting reasoning eat it all when the learned cap squeezes the budget.
   const thinkingHeadroomTokens = 1024;
+  const minThinkingBudgetTokens = 1024;
   const budget = Number(rec.thinking?.budget_tokens);
   if (Number.isFinite(budget) && budget > cap - thinkingHeadroomTokens) {
-    rec.thinking = {
-      ...rec.thinking,
-      budget_tokens: Math.max(cap - thinkingHeadroomTokens, 0),
-    };
+    const squeezed = cap - thinkingHeadroomTokens;
+    if (squeezed < minThinkingBudgetTokens) {
+      // Anthropic rejects budget_tokens < 1024; with this little room under
+      // the cap, drop thinking instead of sending an invalid budget.
+      delete rec.thinking;
+    } else {
+      rec.thinking = { ...rec.thinking, budget_tokens: squeezed };
+    }
   }
   return true;
 }

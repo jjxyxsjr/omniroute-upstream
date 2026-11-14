@@ -264,50 +264,70 @@ export function normalizeSystemRole(
   );
   if (firstUserIdx >= 0) {
     const userMsg = nonSystemMessages[firstUserIdx];
-    const userText = extractTextFromContent(userMsg.content);
-
-    // 009 (2026-08-25): the fold used to replace the first user message with a
-    // plain STRING built from its text parts — physically deleting every
-    // non-text part (image_url / input_image / file…) of that message. For a
-    // vision request to a model flagged without system role (e.g. glm-4.6v via
-    // isGlmWithoutSystemRole), that meant pasting a screenshot alongside a
-    // system prompt silently stripped the image (wire-capture evidence, deploy
-    // docs/060 2026-08-25 04:45). Preserve structure instead: emit the folded
-    // text as a leading text part and pass every non-text part through
-    // untouched. String content keeps the legacy single-string shape.
-    if (Array.isArray(userMsg.content)) {
-      const preservedParts = userMsg.content.filter(
-        (part) =>
-          !(
-            part &&
-            typeof part === "object" &&
-            "type" in part &&
-            (part as MessageContentPart).type === "text"
-          )
-      );
-      const foldedText = userText
-        ? `[System Instructions]\n${systemContent}\n\n[User Message]\n${userText}`
-        : `[System Instructions]\n${systemContent}`;
-      if (preservedParts.length === 0) {
-        // Pure-text array content: flatten to the legacy string shape so the
-        // message stays byte-identical to the pre-009 behavior (tests assert
-        // the string; no non-text parts need preserving).
-        nonSystemMessages[firstUserIdx] = { ...userMsg, content: foldedText };
-      } else {
-        // 009: keep a leading folded text part and pass every non-text part
-        // (image_url / input_image / file…) through untouched.
-        nonSystemMessages[firstUserIdx] = {
-          ...userMsg,
-          content: [{ type: "text", text: foldedText }, ...preservedParts],
-        };
-      }
-    } else {
+    // Structure-preserving fold: when the first user message carries non-text
+    // content parts (images, tool payloads), flattening it to a text string
+    // would silently destroy every non-text part — on exactly the
+    // vision-capable models that need the fold. Prepend the system
+    // instructions as a leading text part instead of re-serializing the
+    // message. String-content and text-only array turns keep the historical
+    // flat fold (their wire shape is unchanged for string-only upstreams).
+    if (
+      Array.isArray(userMsg.content) &&
+      userMsg.content.some((part: { type?: string } | null | undefined) => part?.type !== "text")
+    ) {
       nonSystemMessages[firstUserIdx] = {
         ...userMsg,
-        content: userText
-          ? `[System Instructions]\n${systemContent}\n\n[User Message]\n${userText}`
-          : `[System Instructions]\n${systemContent}`,
+        content: [
+          {
+            type: "text",
+            text: `[System Instructions]\n${systemContent}\n\n[User Message]`,
+          },
+          ...userMsg.content,
+        ],
       };
+    } else {
+      const userText = extractTextFromContent(userMsg.content);
+
+      // 009 (2026-08-25): the fold used to replace the first user message with a
+      // plain STRING built from its text parts — physically deleting every
+      // non-text part (image_url / input_image / file…) of that message. For a
+      // vision request to a model flagged without system role (e.g. glm-4.6v via
+      // isGlmWithoutSystemRole), that meant pasting a screenshot alongside a
+      // system prompt silently stripped the image (wire-capture evidence, deploy
+      // docs/060 2026-08-25 04:45). Preserve structure instead: emit the folded
+      // text as a leading text part and pass every non-text part through
+      // untouched. String content keeps the legacy single-string shape.
+      if (Array.isArray(userMsg.content)) {
+        const preservedParts = userMsg.content.filter(
+          (part) =>
+            !(
+              part &&
+              typeof part === "object" &&
+              "type" in part &&
+              (part as MessageContentPart).type === "text"
+            )
+        );
+        const foldedText = userText
+          ? `[System Instructions]\n${systemContent}\n\n[User Message]\n${userText}`
+          : `[System Instructions]\n${systemContent}`;
+        if (preservedParts.length === 0) {
+          // Pure-text array content: flatten to the legacy string shape so the
+          // message stays byte-identical to the pre-009 behavior.
+          nonSystemMessages[firstUserIdx] = { ...userMsg, content: foldedText };
+        } else {
+          nonSystemMessages[firstUserIdx] = {
+            ...userMsg,
+            content: [{ type: "text", text: foldedText }, ...preservedParts],
+          };
+        }
+      } else {
+        nonSystemMessages[firstUserIdx] = {
+          ...userMsg,
+          content: userText
+            ? `[System Instructions]\n${systemContent}\n\n[User Message]\n${userText}`
+            : `[System Instructions]\n${systemContent}`,
+        };
+      }
     }
   } else {
     // No user message found — insert as a user message at the beginning

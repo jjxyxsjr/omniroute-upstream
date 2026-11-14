@@ -5,6 +5,86 @@ import { getModelTargetFormat } from "../../config/providerModels.ts";
 import { NON_ANTHROPIC_THINKING_PLACEHOLDER } from "../../utils/reasoningPlaceholder.ts";
 import { sanitizeToolId } from "./schemaCoercion.ts";
 import { getThinkingReplayOverride } from "./thinkingReplayMode.ts";
+import { getThinkingReplayOverride } from "./thinkingReplayMode.ts";
+import { isRestoredClaudeThinkingBlock } from "../../services/claudeThinkingStore.ts";
+import { isRegisteredFeatureFlagEnabled } from "../../utils/registeredFeatureFlag.ts";
+
+/**
+ * The DEFAULT blob is a real encrypted thought from an unrelated
+ * session; Claude decrypts it as its own reasoning. Drop every thinking-ish block Anthropic
+ * never issued (no signature/data, or the blob itself) instead of replaying the blob.
+ * Docs (build-with-claude/thinking, "Thinking with tool use"): adaptive mode needs no
+ * thinking block on any assistant turn; manual mode needs one on the final assistant
+ * turn, so when that turn has none, thinking is disabled for this request.
+ */
+function isReplayableValue(value: unknown): boolean {
+  return (
+    typeof value === "string" && value.length > 0 && value !== DEFAULT_THINKING_CLAUDE_SIGNATURE
+  );
+}
+
+function isThinkingLike(block: ClaudeContentBlock | null | undefined): boolean {
+  return block?.type === "thinking" || block?.type === "redacted_thinking";
+}
+
+/**
+ * A thinking-ish block Anthropic cannot have issued: no signature/data, or the blob itself.
+ * On historical turns a `thinking` block with empty text and a signature ("signed-empty",
+ * the #15534 shape relayed by non-Anthropic legs) is foreign as well, unless OmniRoute
+ * restored it from claudeThinkingStore.
+ */
+function isUnsignedAnthropicThinking(block: ClaudeContentBlock, historical = false): boolean {
+  if (!block || typeof block !== "object") return false;
+  if (block.type === "redacted_thinking") return !isReplayableValue(block.data);
+  if (block.type !== "thinking") return false;
+  if (!isReplayableValue(block.signature)) return true;
+  const signedEmpty = historical && !block.thinking && !isRestoredClaudeThinkingBlock(block);
+  return signedEmpty;
+}
+
+function lastAssistantIndex(messages: ClaudeMessage[]): number {
+  for (let k = messages.length - 1; k >= 0; k--) {
+    if (messages[k]?.role === "assistant") return k;
+  }
+  return -1;
+}
+
+function dropClearThinkingEdits(body: ClaudeRequestBody): void {
+  const cm = body.context_management as { edits?: Array<{ type?: unknown }> } | undefined;
+  if (!cm || !Array.isArray(cm.edits)) return;
+  const edits = cm.edits.filter((e) => !String(e?.type || "").startsWith("clear_thinking"));
+  if (edits.length) body.context_management = { ...cm, edits };
+  else delete body.context_management;
+}
+
+export function disableManualThinkingWithoutFinalBlock(body: ClaudeRequestBody): void {
+  const messages = body.messages;
+  if (!Array.isArray(messages) || body.thinking?.type !== "enabled") return;
+  if (messages[messages.length - 1]?.role !== "user") return;
+  const content = messages[lastAssistantIndex(messages)]?.content;
+  const blocks = Array.isArray(content) ? content : [];
+  const hasToolUse = blocks.some((b) => b?.type === "tool_use");
+  if (!hasToolUse || blocks.some(isThinkingLike)) return;
+  delete body.thinking;
+  dropClearThinkingEdits(body);
+}
+
+function dropUnsignedAnthropicThinking(body: ClaudeRequestBody): void {
+  const messages = body.messages;
+  if (!Array.isArray(messages)) return;
+  const latest = lastAssistantIndex(messages);
+  for (let k = messages.length - 1; k >= 0; k--) {
+    const msg = messages[k];
+    if (!msg || msg.role !== "assistant" || !Array.isArray(msg.content)) continue;
+    const historical = k !== latest;
+    const unsigned = (b: ClaudeContentBlock) => isUnsignedAnthropicThinking(b, historical);
+    if (!msg.content.some(unsigned)) continue;
+    const kept = msg.content.filter((b) => !unsigned(b));
+    if (kept.length) msg.content = kept;
+    else messages.splice(k, 1);
+  }
+  disableManualThinkingWithoutFinalBlock(body);
+}
 
 export { NON_ANTHROPIC_THINKING_PLACEHOLDER } from "../../utils/reasoningPlaceholder.ts";
 
@@ -15,6 +95,28 @@ export { NON_ANTHROPIC_THINKING_PLACEHOLDER } from "../../utils/reasoningPlaceho
 // other Claude-compatible upstreams that do accept it are unaffected.
 // Ported from upstream decolua/9router#820 by @hiepau1231.
 const CLAUDE_FORMAT_PROVIDERS_WITHOUT_OUTPUT_CONFIG = new Set<string>(["minimax", "minimax-cn"]);
+
+/**
+ * Claude-compat providers whose upstreams reject `redacted_thinking` blocks
+ * outright (nnd.11; first seen on Volcano ark 2026-08-31: whitelist is
+ * text/thinking/image/…). Real Anthropic upstreams MUST keep the blocks
+ * verbatim — they validate signatures and 400 on any modification — so this
+ * is an explicit env allowlist (OMNIROUTE_NO_REDACTED_THINKING_PROVIDERS,
+ * comma-separated provider IDs) instead of a prefix guess. Listed providers
+ * fall back to plain-thinking conversion (reasoningCache text or placeholder).
+ */
+export function resolveProvidersWithoutRedactedThinking(
+  env: { OMNIROUTE_NO_REDACTED_THINKING_PROVIDERS?: string | undefined } = process.env
+): Set<string> {
+  const raw = env.OMNIROUTE_NO_REDACTED_THINKING_PROVIDERS;
+  if (!raw) return new Set();
+  return new Set(
+    raw
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0)
+  );
+}
 
 /**
  * Claude-compat providers whose upstreams reject `redacted_thinking` blocks
@@ -69,7 +171,7 @@ type ClaudeTool = {
   [key: string]: unknown;
 };
 
-type ClaudeRequestBody = {
+export type ClaudeRequestBody = {
   system?: Array<Record<string, unknown> & { cache_control?: unknown }>;
   messages?: ClaudeMessage[];
   tools?: ClaudeTool[];
@@ -417,6 +519,24 @@ export function createDefaultClaudeCacheControl(provider?: string | null): {
     : { type: "ephemeral", ttl: "1h" };
 }
 
+export const CLAUDE_CACHE_TAIL_TTL_1H_FLAG = "CLAUDE_CACHE_TAIL_TTL_1H";
+
+/**
+ * Cache marker for the conversation tail (second-to-last user turn and last
+ * assistant turn). Defaults to the 5m TTL (no ttl field), so cost and wire shape
+ * stay as before. With the opt-in CLAUDE_CACHE_TAIL_TTL_1H flag the tail takes the
+ * same TTL as system/tools: 1h, or 5m on Vertex. A 1h write costs 2x input vs
+ * 1.25x for 5m, but survives pauses longer than five minutes.
+ */
+export function createClaudeTailCacheControl(provider?: string | null): {
+  type: string;
+  ttl?: string;
+} {
+  return isRegisteredFeatureFlagEnabled(CLAUDE_CACHE_TAIL_TTL_1H_FLAG)
+    ? createDefaultClaudeCacheControl(provider)
+    : { type: "ephemeral" };
+}
+
 /** True when the body carries at least one cache_control marker anywhere
  * (system blocks, message content blocks, or tools). Used to decide whether
  * preserve-mode has anything to preserve. */
@@ -482,6 +602,7 @@ export function prepareClaudeRequest(
   const isVertexClaudeProvider = provider === "vertex" || provider === "vertex-partner";
   const supportsPromptCaching =
     provider === "claude" ||
+    provider === "anthropic" ||
     isVertexClaudeProvider ||
     provider?.startsWith?.("anthropic-compatible-");
   // Vertex's documented default is a five-minute ephemeral cache. Omitting ttl is
@@ -634,6 +755,7 @@ export function prepareClaudeRequest(
     // - cache the second-to-last user turn for conversation reuse
     // - cache the last assistant turn so the next user turn can reuse it
     // Skip in passthrough mode to preserve client's cache_control markers
+    const tailCacheTtl = createClaudeTailCacheControl(provider).ttl;
     if (!preserveCacheControl && supportsPromptCaching) {
       const userMessageIndexes = filtered.reduce<number[]>((indexes, msg, index) => {
         if (msg?.role === "user") indexes.push(index);
@@ -642,7 +764,7 @@ export function prepareClaudeRequest(
       const secondToLastUserIndex =
         userMessageIndexes.length >= 2 ? userMessageIndexes[userMessageIndexes.length - 2] : -1;
       if (secondToLastUserIndex >= 0) {
-        markMessageCacheControl(filtered[secondToLastUserIndex]);
+        markMessageCacheControl(filtered[secondToLastUserIndex], tailCacheTtl);
       }
     }
 
@@ -650,14 +772,29 @@ export function prepareClaudeRequest(
 
     // Index of the LAST assistant message in the filtered array. Anthropic
     // enforces the latest assistant message's thinking blocks cannot be
-    // modified — preserve them verbatim. Older assistant messages can be
-    // rewritten to redacted_thinking { data } as before.
+    // modified — preserve them verbatim. Bound store-restored blocks in the
+    // trailing tool cycle are protected below too; completed history is unchanged.
     let latestAssistantIndex = -1;
     for (let k = filtered.length - 1; k >= 0; k--) {
       if (filtered[k]?.role === "assistant") {
         latestAssistantIndex = k;
         break;
       }
+    }
+
+    // A tool loop remains one active assistant cycle until an ordinary user
+    // turn. Signed blocks from every assistant/tool-result pair are immutable.
+    const activeAssistantIndexes = new Set<number>();
+    let cursor = filtered.length - 1;
+    if (filtered[cursor]?.role === "assistant") {
+      activeAssistantIndexes.add(cursor--);
+    }
+    while (cursor >= 0 && filtered[cursor]?.role === "user") {
+      const userContent = ensureMessageContentArray(filtered[cursor]);
+      if (!userContent.length || userContent.some((block) => block.type !== "tool_result")) break;
+      cursor -= 1;
+      if (cursor < 0 || filtered[cursor]?.role !== "assistant") break;
+      activeAssistantIndexes.add(cursor--);
     }
 
     let lastAssistantProcessed = false;
@@ -672,7 +809,7 @@ export function prepareClaudeRequest(
           !preserveCacheControl &&
           supportsPromptCaching &&
           !lastAssistantProcessed &&
-          markMessageCacheControl(msg)
+          markMessageCacheControl(msg, tailCacheTtl)
         ) {
           lastAssistantProcessed = true;
         }
@@ -695,16 +832,23 @@ export function prepareClaudeRequest(
         // message when sending to an Anthropic-native upstream. Anthropic returns
         // 400 "blocks in the latest assistant message cannot be modified" if any
         // field changes. Injecting a NEW thinking block (when none exists) is fine.
-        // Older assistant messages can still be rewritten.
+        // Older assistant messages can still be rewritten unless their thinking
+        // came from the bound store and belongs to the active tool cycle.
         // For non-Anthropic providers: only the text replacement is skipped
         // for the latest assistant (if it already has non-empty thinking text);
         // field cleanup (signature strip, type normalization) still runs.
         const isLatestAssistant = i === latestAssistantIndex;
-        const latestThinkingBlocks: ClaudeContentBlock[] = isLatestAssistant
-          ? content.filter(
-              (b: ClaudeContentBlock) => b.type === "thinking" || b.type === "redacted_thinking"
-            )
-          : [];
+        const hasRestoredActiveThinking =
+          activeAssistantIndexes.has(i) &&
+          content
+            .filter((block) => block.type === "thinking" || block.type === "redacted_thinking")
+            .every(isRestoredClaudeThinkingBlock);
+        const latestThinkingBlocks: ClaudeContentBlock[] =
+          isLatestAssistant || hasRestoredActiveThinking
+            ? content.filter(
+                (b: ClaudeContentBlock) => b.type === "thinking" || b.type === "redacted_thinking"
+              )
+            : [];
         const latestHasExistingThinking = latestThinkingBlocks.length > 0;
         // #6953: a synthetic thinking block with an EMPTY signature/data (fabricated by a
         // non-Anthropic provider leg, e.g. codex reasoning_content) is NOT a genuine Claude
@@ -750,6 +894,11 @@ export function prepareClaudeRequest(
         // Convert thinking blocks per provider type:
         //
         // Anthropic-native (claude, anthropic-compatible-*):
+                if (!text) {
+                  console.info(
+                    `[INJECT] kind=thinking_precursor mode=placeholder provider=${provider} model=${model}`
+                  );
+                }
         //   Emit redacted_thinking { data } with synthetic blob. Anthropic
         //   accepts this as a valid placeholder for replay context without
         //   re-validating the original signature. Previous behavior — keep.
@@ -781,10 +930,8 @@ export function prepareClaudeRequest(
             } else if (thinkingReplayOverride === "none") {
               // #76: declared no-precursor — leave the replayed block exactly as the client sent it
             } else if (redactedAllowed) {
-              block.type = "redacted_thinking";
-              block.data = DEFAULT_THINKING_CLAUDE_SIGNATURE;
-              delete block.thinking;
-              delete block.signature;
+              // Keep verbatim: genuine signed blocks (e.g. restored by claudeThinkingStore)
+              // must reach Anthropic unchanged; unsigned ones are dropped after this pass.
             } else {
               const existing =
                 typeof block.thinking === "string" && block.thinking.length > 0
@@ -838,10 +985,7 @@ export function prepareClaudeRequest(
             console.info(
               `[INJECT] kind=thinking_precursor mode=redacted provider=${provider} model=${model}`
             );
-            content.unshift({
-              type: "redacted_thinking",
-              data: DEFAULT_THINKING_CLAUDE_SIGNATURE,
-            });
+            // Inject nothing (see dropUnsignedAnthropicThinking below).
           } else if (isKimiCoding) {
             content.unshift({
               type: "thinking",
@@ -866,6 +1010,8 @@ export function prepareClaudeRequest(
       }
     }
   }
+
+  if (supportsRedactedThinking) dropUnsignedAnthropicThinking(body);
 
   // 3. Tools: remove all cache_control, add only to the last non-deferred tool
   // Tools with defer_loading=true cannot have cache_control (API rejects it)

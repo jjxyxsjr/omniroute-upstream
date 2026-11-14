@@ -162,6 +162,13 @@ export function extractThinkTags(text) {
   };
 }
 
+function consumeSafeTagPrefix(ctx: { buffer: string }, tag: string): string {
+  if (ctx.buffer.length <= tag.length) return "";
+  const safe = ctx.buffer.slice(0, -(tag.length - 1));
+  ctx.buffer = ctx.buffer.slice(-(tag.length - 1));
+  return safe;
+}
+
 /**
  * Process a streaming delta chunk and extract think content.
  * Maintains state across chunks using a context object.
@@ -179,16 +186,14 @@ export function processStreamingThinkDelta(delta, ctx) {
 
   while (ctx.buffer.length > 0) {
     if (ctx.insideThink) {
-      // Looking for the closing tag that pairs with the open one
+      // Looking for the closing tag that pairs with the open one (#87 nnd.17:
+      // multi-tag buffers — a model emitting <think>+<reasoning> in one stream
+      // used to deadlock the parser on the first tag's closer).
       const closeTag = closeTagFor(ctx.currentTag || "think");
       const closeIdx = ctx.buffer.indexOf(closeTag);
       if (closeIdx === -1) {
         // Might be a partial tag at the end — keep last few chars
-        if (ctx.buffer.length > closeTag.length) {
-          const safe = ctx.buffer.slice(0, -(closeTag.length - 1));
-          reasoningDelta += safe;
-          ctx.buffer = ctx.buffer.slice(-(closeTag.length - 1));
-        }
+        reasoningDelta += consumeSafeTagPrefix(ctx, closeTag);
         break;
       }
       reasoningDelta += ctx.buffer.slice(0, closeIdx);
@@ -196,7 +201,7 @@ export function processStreamingThinkDelta(delta, ctx) {
       ctx.insideThink = false;
       ctx.currentTag = null;
     } else {
-      // Looking for the earliest opening tag
+      // Looking for the earliest opening tag (#87)
       const open = findEarliestOpenTag(ctx.buffer);
       if (open === null) {
         // Might be a partial tag at the end — keep only the partial prefix
@@ -211,7 +216,9 @@ export function processStreamingThinkDelta(delta, ctx) {
         break;
       }
       contentDelta += ctx.buffer.slice(0, open.index);
-      ctx.buffer = ctx.buffer.slice(open.index + THINK_OPEN_TAGS[REASONING_TAG_NAMES.indexOf(open.name)].length);
+      ctx.buffer = ctx.buffer.slice(
+        open.index + THINK_OPEN_TAGS[REASONING_TAG_NAMES.indexOf(open.name)].length
+      );
       ctx.insideThink = true;
       ctx.currentTag = open.name;
     }

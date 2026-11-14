@@ -24,16 +24,15 @@ export function truncateChatLogText(value: string): string {
 }
 
 /**
- * 2b: an oversized inline image must never be stored as a sliced base64 string.
- * Head/tail truncation corrupts the payload irreparably (no IEND, broken mod-4
- * length — libpng rejects it), which made every logged vision request useless
- * for replay forensics (2026-09-01: all vision artifacts were unreadable).
- * Collapse to compact metadata instead. Only image/* data URLs take this path;
- * everything else keeps plain text truncation.
+ * An oversized `data:image/*;base64,...` URL would otherwise be head/tail
+ * truncated into a corrupt half-image that no viewer or decoder can read —
+ * dead weight in the persisted log. Replace it with a compact reference:
+ * mime, base64 byte count, a 16-hex sha256 fingerprint (stable identity for
+ * dedup/correlation across rows) and a 64-char head. Strings under the limit
+ * and non-image oversize strings keep their existing behavior.
  */
 export function collapseOversizedDataUrlForLog(value: string): string | Record<string, unknown> {
-  const limit = getChatLogTextLimit();
-  if (value.length <= limit) return value;
+  if (value.length <= getChatLogTextLimit()) return value;
   const match = /^data:(image\/[-\w.+/]+);base64,([\s\S]*)$/.exec(value);
   if (!match) return truncateChatLogText(value);
   return {

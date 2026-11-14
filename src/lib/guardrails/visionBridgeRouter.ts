@@ -10,6 +10,7 @@ import { getRegisteredProviderEffortBaseModelId } from "@omniroute/open-sse/util
 import {
   hasUsableCredentialsForModel,
   getUsableConnectionsForModel,
+  isBlockedNoAuthProvider,
 } from "./visionBridgeCredentials";
 import { isVisionBridgeForcedModel } from "@/shared/constants/visionBridgeDefaults";
 import { resolveProviderId } from "@/shared/constants/providers";
@@ -222,6 +223,12 @@ export interface VisionBridgeRouterDeps {
    * explicitly to exercise the filter.
    */
   getExecutorProviders?: () => Promise<Set<string> | null>;
+  /**
+   * Blocked no-auth provider check, defaulting to
+   * `isBlockedNoAuthProvider`. Injectable for the same reason as
+   * `hasUsableCredentials`: `node:test` has no supported ESM module-mocking.
+   */
+  isBlockedNoAuthProvider?: (provider: string) => Promise<boolean>;
 }
 
 export interface VisionModelCatalog {
@@ -310,6 +317,27 @@ async function isModelUsableGivenLockouts(
   return false;
 }
 
+/**
+ * A fixed model is selectable unless its credential check is a confirmed `false`
+ * or every known connection for it is locked out (a model-scoped 400 or a 404 lock).
+ * A bare id without a provider prefix has no lockout scope, so only the credential
+ * check applies.
+ */
+async function isFixedModelSelectable(
+  fixedModel: string,
+  usable: boolean | null,
+  deps: VisionBridgeRouterDeps
+): Promise<boolean> {
+  if (usable === false) return false;
+  const separator = fixedModel.indexOf("/");
+  if (separator < 1) return true;
+  return isModelUsableGivenLockouts(
+    fixedModel.slice(0, separator),
+    fixedModel.slice(separator + 1),
+    deps
+  );
+}
+
 async function cachedModelRemainsAvailable(
   fullModelId: string,
   deps: VisionBridgeRouterDeps
@@ -321,6 +349,15 @@ async function cachedModelRemainsAvailable(
   const modelId = fullModelId.slice(separator + 1);
   const registryModel = PROVIDER_MODELS[providerAlias]?.find((model) => model.id === modelId);
   if (!registryModel) return false;
+
+  // A pick cached before the operator blocked the provider must not keep
+  // serving it for the cache TTL: dispatch refuses a blocked no-auth provider
+  // outright, and getUsableConnectionsForModel's definitive empty set for one
+  // reads as "nothing known — usable" to the lockout check below. So
+  // revalidate blocked status here, mirroring the fresh-scan skip in
+  // getVisionCapableModels.
+  const isBlockedNoAuth = deps.isBlockedNoAuthProvider ?? isBlockedNoAuthProvider;
+  if (await isBlockedNoAuth(providerAlias)) return false;
 
   if (!(await isModelUsableGivenLockouts(providerAlias, modelId, deps))) return false;
 
@@ -342,6 +379,7 @@ async function getVisionCapableModels(
   deps: VisionBridgeRouterDeps = {}
 ): Promise<VisionModelCandidate[]> {
   const checkCreds = deps.hasUsableCredentials ?? hasUsableCredentialsForModel;
+  const isBlockedNoAuth = deps.isBlockedNoAuthProvider ?? isBlockedNoAuthProvider;
   // nnd.45 ③ (#239): only the production path (zero injected deps) uses the scan cache —
   // injected deps are the test seam and must observe fresh scans.
   const cacheable =
@@ -375,6 +413,10 @@ async function getVisionCapableModels(
       ) {
         return [];
       }
+      // Dispatch refuses a blocked no-auth provider before any credential
+      // path, so it can never serve the describe call. Skip it before the
+      // per-model fan-out — no credential lookups, no candidates.
+      if (await isBlockedNoAuth(providerAlias)) return [];
       const visionModels = models.filter((model) => {
         if (!model?.id) return false;
         const fullModelId = `${providerAlias}/${model.id}`;
@@ -554,7 +596,7 @@ export async function getBestVisionModel(
     const usable = await checkCreds(fullConfig.fixedModel);
     // Only skip credential validation when the check is indeterminate (null).
     // A confirmed `false` means fall through to auto-selection.
-    if (usable !== false) {
+    if (await isFixedModelSelectable(fullConfig.fixedModel, usable, deps)) {
       return fullConfig.fixedModel;
     }
   }
@@ -578,7 +620,8 @@ export async function getBestVisionModel(
 
   // A recent scan already proved nothing here is usable. Re-running it costs a
   // full PROVIDER_MODELS walk plus a credential lookup per candidate, all on
-  // the request path, and it cannot succeed until credentials change.
+  // the request path, and it cannot succeed until credentials or provider
+  // blocks change.
   const noCandidateUntil = noCandidateCache.get(cacheKey);
   if (noCandidateUntil !== undefined) {
     if (noCandidateUntil > Date.now()) return null;
