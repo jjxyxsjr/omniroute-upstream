@@ -13,7 +13,6 @@ import {
 import type { RequestPipelinePayloads } from "@omniroute/open-sse/utils/requestLogger.ts";
 import { sanitizeErrorMessage } from "@omniroute/open-sse/utils/errorSanitization.ts";
 import { getDbInstance } from "../db/core";
-import { isReasoningOnlyResponse } from "./reasoningOnlyDetect";
 import { failPendingCallLogDetail, publishPendingCallLogDetail } from "../db/callLogDetails";
 import { applyNodePrefix, resolveProviderDisplay } from "./callLogDisplay";
 export { applyNodePrefix, resolveProviderDisplay } from "./callLogDisplay";
@@ -42,15 +41,16 @@ import {
   resolveUsageProvenance,
 } from "./callContentProvenance";
 import { isNoLog } from "../compliance/noLog";
-import { parseStoredPayload } from "../logPayloads";
-// nnd.42 ①: protectPayloadForLog / protectErrorPayloadForLog moved to the
-// artifact worker (callLogArtifactWorker.ts) — the main thread no longer
-// deep-clones big bodies here.
+import {
+  parseStoredPayload,
+  protectErrorPayloadForLog,
+  protectPayloadForLog,
+} from "../logPayloads";
 import { pickDisplayValue } from "@/shared/utils/maskEmail";
 import { getCallLogsDir, type CallLogArtifact, type CallLogDetailState } from "./callLogArtifacts";
 import { closeCallLogArtifactWriter, writeCallArtifactAsync } from "./callLogArtifactWriter";
-import { aggregateChunkTiming, type ChunkTimingAggregates, type ChunkTimingSample } from "./chunkTimingStats";
 import { isWriteLockError, scheduleWriteRetry } from "./usageWriteRetry";
+import { aggregateChunkTiming } from "./chunkTimingStats.ts";
 import {
   toNumber,
   toStringOrNull,
@@ -102,16 +102,6 @@ type CallLogSummaryRow = {
   connection_id: string | null;
   duration: number | null;
   ttft_ms: number | null;
-  /** nnd.42 (#223): wall-clock epoch of first upstream byte (audit trail). */
-  first_byte_at?: number | null;
-  /** nnd.42 (#223): wall-clock epoch of first forwarded chunk (audit trail). */
-  first_forward_at?: number | null;
-  /** nnd.44 ②b (#232): inter-forwarded-chunk latency p99 (ms, sampled). */
-  chunk_itl_p99_ms?: number | null;
-  /** nnd.44 ②b (#232): count of inter-chunk gaps > 2s (sampled). */
-  chunk_pause_2s_count?: number | null;
-  /** nnd.44 ②b (#232): epoch of first content chunk (reasoning skipped). */
-  first_content_at?: number | null;
   tokens_in: number | null;
   tokens_out: number | null;
   tokens_cache_read: number | null;
@@ -367,26 +357,6 @@ function resolveReasoningObservation(
   return { source: null, chars: null };
 }
 
-/** nnd.44 ②b: defensive normalization of the entry's chunk-epoch sample. */
-function normalizeChunkTimingSample(
-  value: unknown
-): ChunkTimingSample | null {
-  if (!value || typeof value !== "object") return null;
-  const sample = value as { epochs?: unknown; truncated?: unknown; firstContentEpochMs?: unknown };
-  if (!Array.isArray(sample.epochs)) return null;
-  const epochs = sample.epochs.filter(
-    (epoch): epoch is number => typeof epoch === "number" && Number.isFinite(epoch)
-  );
-  return {
-    epochs,
-    truncated: sample.truncated === true,
-    firstContentEpochMs:
-      typeof sample.firstContentEpochMs === "number" && Number.isFinite(sample.firstContentEpochMs)
-        ? sample.firstContentEpochMs
-        : null,
-  };
-}
-
 function hasCallLogsColumn(columnName: string): boolean {
   // One PRAGMA per INSERT is wasteful; the cached answer is invalidated only
   // when a write fails with "no such column" (concurrent migration race).
@@ -436,12 +406,6 @@ function mapSummaryRow(row: CallLogSummaryRow) {
     connectionId: row.connection_id,
     duration: toNumber(row.duration),
     ttft: row.ttft_ms != null ? toNumber(row.ttft_ms) : null,
-    firstByteAt: row.first_byte_at != null ? toNumber(row.first_byte_at) : null,
-    firstForwardAt: row.first_forward_at != null ? toNumber(row.first_forward_at) : null,
-    // nnd.44 ②b (#232): chunk-pacing aggregates (sampled — see chunkTimingStats.ts).
-    chunkItlP99Ms: row.chunk_itl_p99_ms != null ? toNumber(row.chunk_itl_p99_ms) : null,
-    chunkPause2sCount: row.chunk_pause_2s_count != null ? toNumber(row.chunk_pause_2s_count) : null,
-    chunkFirstContentAt: row.first_content_at != null ? toNumber(row.first_content_at) : null,
     tokens: {
       in: toNumber(row.tokens_in),
       out: toNumber(row.tokens_out),
@@ -561,23 +525,19 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
     : entry.connectionId || apiKeyContext?.connectionId || null;
   const noLogEnabled = Boolean(entry.noLog) || (apiKeyId ? isNoLog(apiKeyId) : false);
 
-  // nnd.42 ① (#212): the two big bodies are NO LONGER deep-cloned + sanitized
-  // on the main thread. That walk (structuredClone clone + 4 sanitize passes,
-  // then ANOTHER structured clone in postMessage) was the event-loop freeze —
-  // 9 stalls/day worst 120.3s with heap spikes to 441MB under 650k-token
-  // sessions (2026-11-06). The RAW bodies now cross to the artifact worker
-  // via the single postMessage structured clone, and the worker applies
-  // protectPayloadForLog / protectErrorPayloadForLog before serializing.
-  // Main-thread consumers below only need NULLNESS (has_* flags,
-  // detailExpected) — protect never turns a non-null payload into null, so
-  // the raw value carries the identical answer — and requestSummary reads the
-  // raw input (search-only, small; buildRequestSummary sanitizes its own
-  // output). Pipeline payloads stay synchronous here:
-  // seedPendingContinuationState must be callable before any await.
+  const protectedRequestBody = noLogEnabled ? null : protectPayloadForLog(entry.requestBody);
+  // nnd fork (#92/011 lineage): summaries and has_request_body read the RAW
+  // input (search-only, small; buildRequestSummary sanitizes its own output)
+  // while artifacts keep the protected pipeline.
   const rawRequestBody = noLogEnabled ? null : (entry.requestBody ?? null);
+  const rawResponseBody = noLogEnabled ? null : (entry.responseBody ?? null);
   const responseStatus = Number(entry.status);
   const failedResponse = Number.isFinite(responseStatus) && responseStatus >= 400;
-  const rawResponseBody = noLogEnabled ? null : (entry.responseBody ?? null);
+  const protectedResponseBody = noLogEnabled
+    ? null
+    : failedResponse
+      ? protectErrorPayloadForLog(entry.responseBody)
+      : protectPayloadForLog(entry.responseBody);
   const protectedPipelinePayloads = noLogEnabled
     ? null
     : protectPipelinePayloads(
@@ -689,16 +649,6 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
         tokens: entry.tokens,
         isSuccess,
       });
-  // #87: "answer trapped in the thinking channel" is a status-200 failure —
-  // log it so ops sees it without waiting for a user report. Observe-only:
-  // never reclassifies, never locks.
-  if (entry.status === 200 && isReasoningOnlyResponse(entry.responseBody)) {
-    console.warn(
-      `[callLogs] reasoning-only response: provider=${rawProvider} model=${entry.model} ` +
-        `key=${apiKeyName ?? "-"} — non-empty reasoning_content (${reasoningObservation.chars ?? "?"} chars) ` +
-        `with empty content and no tool_calls (thinking-channel misroute?)`
-    );
-  }
   const logEntry = {
     id: typeof entry.id === "string" && entry.id.length > 0 ? entry.id : generateLogId(),
     timestamp: typeof entry.timestamp === "string" ? entry.timestamp : new Date().toISOString(),
@@ -717,22 +667,6 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
     // divides by duration - ttft so queueing/prefill wait does not drag the
     // reported generation rate down.
     ttftMs: toNullableTtftMs(entry.ttftMs ?? entry.ttft),
-    // nnd.42 (#223 TTFT audit): wall-clock epochs — first upstream byte vs
-    // first forwarded chunk. Written to the optional first_byte_at /
-    // first_forward_at columns (guarded like resilience_actions).
-    firstByteAt:
-      typeof entry.firstByteAt === "number" && Number.isFinite(entry.firstByteAt)
-        ? Math.round(entry.firstByteAt)
-        : null,
-    firstForwardAt:
-      typeof entry.firstForwardAt === "number" && Number.isFinite(entry.firstForwardAt)
-        ? Math.round(entry.firstForwardAt)
-        : null,
-    // nnd.44 ②b (#232): forwarded-chunk epoch sample — aggregated into the
-    // chunk_itl_p99_ms / chunk_pause_2s_count / first_content_at columns by
-    // the artifact worker (fallback: inline aggregation below when this row
-    // never produces an artifact).
-    chunkTiming: normalizeChunkTimingSample(entry.chunkTiming),
     tokensIn: toNumber(getLoggedInputTokens(entry.tokens)),
     tokensOut: toNumber(getLoggedOutputTokens(entry.tokens)),
     tokensCacheRead: getPromptCacheReadTokensOrNull(entry.tokens),
@@ -763,12 +697,6 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
     addedWaitCause: toStringOrNull(entry.addedWaitCause),
     // Ms this execution waited from start to the first upstream dispatch
     // (migration 224). Null when nothing was dispatched (rejected before egress).
-    queueWaitMs:
-      typeof entry.queueWaitMs === "number" &&
-      Number.isFinite(entry.queueWaitMs) &&
-      entry.queueWaitMs >= 0
-        ? entry.queueWaitMs
-        : null,
     modelPinned: entry.modelPinned ? 1 : 0,
     sessionTag: entry.sessionTag || null,
     // The client's own session id (call_logs.client_session_id, migration 214); NULL for
@@ -799,7 +727,7 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
     !metadataOnly &&
     !noLogEnabled &&
     (rawRequestBody !== null ||
-      rawResponseBody !== null ||
+      rawResponseBody !== null,
       protectedError !== null ||
       protectedPipelinePayloads !== null);
 
@@ -812,41 +740,40 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
   const detailState: CallLogDetailState = detailExpected ? "pending" : "none";
   const detailPendingUntil = detailExpected ? Date.now() + 5 * 60_000 : null;
 
-  // nnd.44 ②b (#232): chunk-pacing aggregates. On the artifact path the
-  // WORKER computes them from the epoch sample riding the same postMessage
-  // and the row is updated from its reply; rows without an artifact (no
-  // bodies/error/pipeline to store) fall back to the same pure aggregation
-  // inline, so every streamed row carries the scalars either way.
   const inlineChunkStats =
     !detailExpected && logEntry.chunkTiming ? aggregateChunkTiming(logEntry.chunkTiming) : null;
 
   const insertParams = {
+    firstByteAt:
+      typeof entry.firstByteAt === "number" && Number.isFinite(entry.firstByteAt)
+        ? Math.round(entry.firstByteAt)
+        : null,
+    firstForwardAt:
+      typeof entry.firstForwardAt === "number" && Number.isFinite(entry.firstForwardAt)
+        ? Math.round(entry.firstForwardAt)
+        : null,
+    chunkItlP99Ms: inlineChunkStats ? inlineChunkStats.itlP99Ms : null,
+    chunkPause2sCount: inlineChunkStats ? inlineChunkStats.pause2sCount : null,
+    chunkFirstContentAt: inlineChunkStats ? inlineChunkStats.firstContentAt : null,
+    queueWaitMs:
+      typeof entry.queueWaitMs === "number" &&
+      Number.isFinite(entry.queueWaitMs) &&
+      entry.queueWaitMs >= 0
+        ? Math.round(entry.queueWaitMs)
+        : null,
+    errorRawHead:
+      typeof entry.errorRawHead === "string" && entry.errorRawHead.length > 0
+        ? entry.errorRawHead.slice(0, 512)
+        : null,
     ...logEntry,
     errorSummary: toStoredErrorSummary(protectedError),
     detailState,
     detailPendingUntil,
     artifactRelPath: null,
     artifactSizeBytes: null,
-    chunkItlP99Ms: inlineChunkStats ? inlineChunkStats.itlP99Ms : null,
-    chunkPause2sCount: inlineChunkStats ? inlineChunkStats.pause2sCount : null,
-    chunkFirstContentAt: inlineChunkStats ? inlineChunkStats.firstContentAt : null,
-      // 2g-a: admission→dispatch gap (semaphore + rate-limit queueing included).
-      queueWaitMs:
-        typeof entry.queueWaitMs === "number" &&
-        Number.isFinite(entry.queueWaitMs) &&
-        entry.queueWaitMs >= 0
-          ? Math.round(entry.queueWaitMs)
-          : null,
-      // nnd.34 #93 (157 §六-1): wire-form error head, pre-JSON.parse — escape
-      // forms preserved verbatim. error_summary truncation + restoration
-      // distortion root cure (max_tokens \u003c case).
-      errorRawHead:
-        typeof entry.errorRawHead === "string" && entry.errorRawHead.length > 0
-          ? entry.errorRawHead.slice(0, 512)
-          : null,
     artifactSha256: null,
     hasRequestBody: rawRequestBody !== null ? 1 : 0,
-    hasResponseBody: rawResponseBody !== null ? 1 : 0,
+    hasResponseBody: protectedResponseBody !== null ? 1 : 0,
     resilienceActions,
     hasPipelineDetails: protectedPipelinePayloads ? 1 : 0,
     requestSummary,
@@ -861,13 +788,10 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
     responseId: typeof logEntry.responseId === "string" ? logEntry.responseId : null,
     buildDetailArtifact: detailExpected
       ? () =>
-          // nnd.42 ①: RAW bodies cross to the worker; sanitize happens there
-          // (see callLogArtifactWorker). Fidelity is byte-identical — the
-          // same protect chain runs, just off the request-serving thread.
           buildArtifact(
             logEntry,
-            rawRequestBody,
-            rawResponseBody,
+            protectedRequestBody,
+            protectedResponseBody,
             protectedError,
             protectedPipelinePayloads
           )
@@ -898,7 +822,7 @@ function insertCallLogRow(prepared: PreparedCallLogRow): void {
     `
       INSERT INTO call_logs (
         id, timestamp, method, path, status, model, requested_model, provider,
-        account, connection_id, duration, ttft_ms, queue_wait_ms, tokens_in, tokens_out,
+        account, connection_id, duration, ttft_ms, tokens_in, tokens_out,
         tokens_cache_read, tokens_cache_creation, tokens_reasoning, tokens_compressed,
         reasoning_source, reasoning_chars,
         reasoning_duration_ms, reasoning_effort_requested, reasoning_effort_upstream,
@@ -946,28 +870,6 @@ function insertCallLogRow(prepared: PreparedCallLogRow): void {
   if (!prepared.metadataOnly) resetResilienceActions();
 }
 
-/**
- * nnd.44 ②b (#232): fill the chunk-pacing aggregate columns from the artifact
- * worker's reply. Best-effort by design — observability scalars must never
- * fail or retry the log pipeline; a lost update leaves NULLs, not bad data.
- */
-function updateCallLogChunkTimingColumns(
-  db: PreparedCallLogRow["db"],
-  id: string,
-  stats: ChunkTimingAggregates
-): void {
-  try {
-    if (!hasCallLogsColumn("chunk_itl_p99_ms")) return;
-    db.prepare(
-      `UPDATE call_logs
-         SET chunk_itl_p99_ms = ?, chunk_pause_2s_count = ?, first_content_at = ?
-       WHERE id = ?`
-    ).run(stats.itlP99Ms, stats.pause2sCount, stats.firstContentAt, id);
-  } catch {
-    // swallow — see docblock
-  }
-}
-
 /** Write the inserted row's artifact and publish it, or make the row terminal missing. */
 async function publishCallLogDetail(prepared: PreparedCallLogRow): Promise<void> {
   const { db, logEntry, buildDetailArtifact, responseId } = prepared;
@@ -975,18 +877,9 @@ async function publishCallLogDetail(prepared: PreparedCallLogRow): Promise<void>
   if (buildDetailArtifact) {
     const id = String(logEntry.id);
     try {
-      // nnd.44 ②b (#232): the chunk-epoch sample rides the same postMessage;
-      // the worker returns the aggregates with the write result and the row's
-      // chunk columns are filled from the reply.
-      const artifactResult = await writeCallArtifactAsync(
-        buildDetailArtifact(),
-        (logEntry.chunkTiming as ChunkTimingSample | null | undefined) ?? null
-      );
+      const artifactResult = await writeCallArtifactAsync(buildDetailArtifact());
       if (artifactResult && publishPendingCallLogDetail(db, id, artifactResult)) {
         detailState = "ready";
-      }
-      if (artifactResult?.chunkStats) {
-        updateCallLogChunkTimingColumns(db, id, artifactResult.chunkStats);
       }
     } finally {
       // A null result or a thrown write must not strand the export cursor.
