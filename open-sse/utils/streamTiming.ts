@@ -250,7 +250,6 @@ export function createStreamTiming(options: StreamTimingOptions = {}): StreamTim
   // the first content delta, so past the early window every frame is probed
   // (cheap via the prefilter, see observeContent).
   const contentDecoder = new TextDecoder();
-  let contentProbed = 0;
   const carriesContent = (bytes: Uint8Array): boolean =>
     sseChunkCarriesContent(contentDecoder.decode(bytes));
   const timing: StreamTiming = {

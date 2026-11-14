@@ -16,7 +16,6 @@ import {
   isAdaptiveThinkingOnly,
 } from "../../../src/shared/constants/modelSpecs.ts";
 import { fitThinkingToMaxTokens } from "./openai-to-claude/thinkingBudget.ts";
-import { getThinkingReplayOverride } from "../helpers/thinkingReplayMode.ts";
 import { enforceToolResultAdjacency } from "./openai-to-claude/toolResultAdjacency.ts";
 import { unwrapOpenAIToolDefinition } from "./openai-to-claude/unwrapToolDefinition.ts";
 import { resolveToolResultId } from "./openai-to-claude/sanitizeToolResultId.ts";
@@ -341,9 +340,6 @@ export function openaiToClaudeRequest(
   if (result.thinking && result.temperature !== undefined) {
     delete result.temperature;
   }
-
-  // #76 (nnd.26): per-node thinking-replay declaration gates translator-side synthesis too
-  const thinkingReplayOverride = getThinkingReplayOverride(routedProvider, model);
 
   // Whether the OUTBOUND request actually has extended thinking enabled. Anthropic's
   // schema only requires a precursor thinking/redacted_thinking block before a tool_use

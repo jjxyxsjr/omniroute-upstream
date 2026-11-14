@@ -98,7 +98,7 @@ interface CandidateInfo {
  */
 export async function selectLastResortTarget(
   state: AttemptLoopState,
-  deps: AttemptLoopDeps,
+  _deps: AttemptLoopDeps,
   nowMs: number = Date.now()
 ): Promise<CandidateInfo | null> {
   const { getModelLockoutInfo, scanTransientModelLock } = await import("../accountFallback.ts");
