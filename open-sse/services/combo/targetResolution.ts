@@ -45,7 +45,6 @@ import { expandTargetsForAllStrategies } from "./connectionAwareExpansion.ts";
 import { clampComboDepth } from "./comboPredicates.ts";
 import {
   checkRequestMediaGuardrails,
-  checkRequestMediaGuardrails,
   computeCompatRejectedTargets,
   describeCapabilityFilterExhaustion,
   filterTargetsByRequestCompatibility,
@@ -567,26 +566,6 @@ async function applyContinuityFilters(
         // session-stickiness behavior.
         { respectDeclaredOrder: traits.stickinessRespectsDeclaredOrder }
       );
-  // 2e/2f (nnd.11): fail fast on media shapes upstreams reject wholesale
-  // (mixed media kinds / over the image-count cap) with an actionable message
-  // instead of an opaque upstream 400.
-  const mediaGuard = checkRequestMediaGuardrails(body as Record<string, unknown>);
-  if (mediaGuard) {
-    return {
-      earlyResponse: errorResponseWithComboDiagnostics(
-        400,
-        mediaGuard.message,
-        {
-          poolSize: preCompatTargets.length,
-          attempted: 0,
-          excluded: [],
-          attemptOrder: [],
-          terminalReason: "media_guardrail",
-        },
-        { code: mediaGuard.code, type: "invalid_request_error" }
-      ),
-    };
-  }
   let orderedTargets = sticky.targets;
   if (!cacheStrategyAffinityApplied) {
     orderedTargets = orderTargetsByEvalScores(orderedTargets, config.evalRouting, log);

@@ -788,7 +788,7 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
     usageProvenance,
   };
 
-  const legacySummary = buildRequestSummary(logEntry.requestType, protectedRequestBody);
+  const legacySummary = buildRequestSummary(logEntry.requestType, rawRequestBody);
   const upstreamHttp = parseUpstreamHttp(entry.upstreamHttp);
   const requestSummary = noLogEnabled
     ? null
@@ -798,8 +798,8 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
   const detailExpected =
     !metadataOnly &&
     !noLogEnabled &&
-    (protectedRequestBody !== null ||
-      protectedResponseBody !== null ||
+    (rawRequestBody !== null ||
+      rawResponseBody !== null ||
       protectedError !== null ||
       protectedPipelinePayloads !== null);
 

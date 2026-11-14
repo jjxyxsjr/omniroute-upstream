@@ -193,12 +193,6 @@ function errorResponse(message: string, code: number, status = 400): Response {
 export function protectMcpSseResponse(request: Request, response: Response): Response {
   if (
     request.method !== "POST" ||
-  // SSE through a buffering reverse proxy breaks the streamable-HTTP session
-  // cadence the same way it breaks chat SSE (2g-c).
-  headers.set("x-accel-buffering", "no");
-  // SSE through a buffering reverse proxy breaks the streamable-HTTP session
-  // cadence the same way it breaks chat SSE (2g-c).
-  headers.set("x-accel-buffering", "no");
     !response.headers.get("content-type")?.toLowerCase().includes("text/event-stream")
   ) {
     return response;

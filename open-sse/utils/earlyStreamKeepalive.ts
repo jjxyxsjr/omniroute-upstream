@@ -765,12 +765,6 @@ export async function withEarlyStreamKeepalive(
         } catch {
           /* already closed */
         }
-      // Reverse proxies buffer SSE by default; this is exactly the
-      // slow-start path where buffering hurts the most (2g-c).
-      "X-Accel-Buffering": "no",
-      // Reverse proxies buffer SSE by default; this is exactly the
-      // slow-start path where buffering hurts the most (2g-c).
-      "X-Accel-Buffering": "no",
       }
     },
     cancel() {
