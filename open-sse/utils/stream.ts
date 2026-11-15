@@ -1,5 +1,4 @@
 import { translateResponse, initState } from "../translator/index.ts";
-import { stripInternalReasoningPlaceholder } from "./reasoningPlaceholder.ts";
 import { FORMATS } from "../translator/formats.ts";
 import { appendRequestLog } from "@/lib/usageDb";
 import type { PendingRequestIdentity } from "./pendingRequestCleanup.ts";
@@ -839,17 +838,10 @@ export function createSSEStream(options: StreamOptions = {}) {
   // #16927 opt-in: keep probing for late visible output past the first 64 chunks (fail
   // closed: any flag-resolution error keeps the release 64-chunk window).
   const timing: StreamTiming = createStreamTiming({ probeLateOutput: isLateOutputProbeEnabled() });
-  // nnd.44 ②a (#227 fix): mark the byte moment AT CONSTRUCTION. Every caller of
-  // createSSEStream builds the transform from an already-received upstream
-  // Response (streamingTail post-fetch; glm translateSseResponse(response)),
-  // so construction time IS the "upstream accepted (headers)" instant the
-  // first_byte_at column documents. The transform's own markByte() fired only
-  // when the first BODY chunk arrived — with immediate forwarding that left
-  // first_byte_at === first_forward_at on every row (#227: both columns
-  // stamped the same millisecond) and the accepted-vs-silent-prefill split
-  // collapsed to zero. The transform mark stays as a lower-bound fallback for
-  // any future caller that constructs pre-fetch: markByte() only records
-  // while unset.
+  // nnd.44 ②a (#227 fix): mark the byte moment AT CONSTRUCTION — construction
+  // time is the "upstream accepted (headers)" instant first_byte_at documents;
+  // the transform's own markByte() is the lower-bound fallback (only records
+  // while unset). Without this the two columns collapse to one instant.
   timing.markByte();
 
   // Drop internal commentary-phase Responses output before forwarding (#6199).
@@ -2145,27 +2137,6 @@ export function createSSEStream(options: StreamOptions = {}) {
                       parsed.delta.thinking
                     );
                   }
-                  // nnd.19: tool_use blocks must mark the aggregated call-log body
-                  // as a tool-call turn. A pure tool round (thinking + tool_use,
-                  // no visible text) otherwise aggregates to content=null with
-                  // finish_reason "stop" and the empty-content guard reclassifies
-                  // the finished stream as 502 (2026-09-07 glm-5.3 storm: ZCode
-                  // agent turns, completion_tokens=786, 89 user-visible 502s).
-                  if (parsed.type === "content_block_start") {
-                    const block = parsed.content_block;
-                    if (
-                      block &&
-                      typeof block === "object" &&
-                      (block as JsonRecord).type === "tool_use"
-                    ) {
-                      passthroughHasToolCalls = true;
-                    }
-                  } else if (
-                    parsed.type === "content_block_delta" &&
-                    parsed.delta?.type === "input_json_delta"
-                  ) {
-                    passthroughHasToolCalls = true;
-                  }
                   if (restoredToolName || thinkingSignatureInjected) {
                     output = `data: ${JSON.stringify(parsed)}\n\n`;
                     injectedUsage = true;
@@ -3160,9 +3131,7 @@ export function createSSEStream(options: StreamOptions = {}) {
                   role: "assistant",
                   content: content || null,
                 };
-                const reasoning = stripInternalReasoningPlaceholder(
-                  passthroughAccumulatedReasoning.trim()
-                );
+                const reasoning = passthroughAccumulatedReasoning.trim();
                 if (reasoning) {
                   message.reasoning_content = reasoning;
                 }
@@ -3577,9 +3546,7 @@ export function createSSEStream(options: StreamOptions = {}) {
               } else if (containsMalformedTextualToolCall(content, allowedToolNames)) {
                 content = "";
               }
-              const reasoning = stripInternalReasoningPlaceholder(
-                (state?.accumulatedReasoning ?? "").trim()
-              );
+              const reasoning = (state?.accumulatedReasoning ?? "").trim();
               const message: Record<string, unknown> = {
                 role: "assistant",
                 content: content || null,
