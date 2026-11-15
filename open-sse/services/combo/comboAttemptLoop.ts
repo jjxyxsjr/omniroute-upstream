@@ -868,9 +868,14 @@ export async function dispatchWithCooldownRetry(opts: {
           const retryHuman = skippedRateLimitedUntil
             ? formatRetryAfter(toRetryAfterDisplayValue(skippedRateLimitedUntil))
             : "";
+          // nnd.30 (#161): blocked-pool exit is rate-limit semantics by default
+          // (429; OMNIROUTE_BLOCKED_POOL_STATUS=503 restores the hot anchor),
+          // regardless of whether a concrete reset moment is known — a bare 503
+          // invited stock SDKs to hard-retry into the saturated pool.
+          const blockedPoolStatus = resolveBlockedPoolStatus();
           return withQuotaExhaustionClassification(
             errorResponseWithComboDiagnostics(
-              skippedRateLimitedUntil ? 429 : 503,
+              blockedPoolStatus,
               [
                 quotaSkip
                   ? `Service temporarily unavailable: all targets were skipped by pre-dispatch filters (${quotaSkip})`
@@ -882,7 +887,7 @@ export async function dispatchWithCooldownRetry(opts: {
               buildComboDiag(state, deps.traceInvocationId, "all_targets_skipped"),
               {
                 code: "ALL_TARGETS_SKIPPED",
-                type: skippedRateLimitedUntil ? "rate_limit_error" : "service_unavailable",
+                type: blockedPoolStatus === 429 ? "rate_limit_error" : "service_unavailable",
                 retryAfter: skippedRateLimitedUntil,
               }
             ),

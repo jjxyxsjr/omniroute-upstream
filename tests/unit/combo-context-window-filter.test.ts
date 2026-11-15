@@ -192,7 +192,10 @@ test("all known-too-small context targets still fall back to strategy order", ()
   );
 });
 
-test("output-token limits remain a hard compatibility requirement", () => {
+test("output-token limits are a SOFT signal on this fork (011 DR, nnd.12)", () => {
+  // nnd fork DR (155 in register): oversized max_tokens is translator-clamped
+  // (claude-to-openai capMaxOutputTokens + #54 learned caps), never a hard
+  // exclusion — upstream's hard assertion locally inverted per SOP.
   saveModelsDevCapabilities({
     "unit-output-limit": {
       insufficient: capabilityEntryWithLimits(128_000, 128_000, 128),
@@ -208,7 +211,7 @@ test("output-token limits remain a hard compatibility requirement", () => {
 
   assert.deepEqual(
     out.map((entry) => entry.modelStr),
-    ["unit-output-limit/sufficient"]
+    ["unit-output-limit/insufficient", "unit-output-limit/sufficient"]
   );
 });
 
@@ -537,9 +540,11 @@ test("#12273 unknown-context sole survivor does not restore hard-rejected target
     noopLog
   );
 
+  // nnd fork (011 DR): output limit is soft - the tiny target is NOT
+  // hard-rejected, so both survive in order.
   assert.deepEqual(
     out.map((entry) => entry.modelStr),
-    ["unit-unknown/mystery"]
+    ["unit-unknown/mystery", "unit-output/tiny"]
   );
 });
 
@@ -645,10 +650,11 @@ test("combo config outputLimitAdvisory keeps an output-limited target in its pri
     return { status: response.status, calls };
   };
 
-  // The failing target may be retried, so assert on which targets are reached.
+  // nnd fork (011 DR): output_tokens is ALWAYS soft here (translator clamp),
+  // so the "strict" run also reaches the insufficient target and can succeed;
+  // only the advisory-flagged ordering assertions below still distinguish.
   const strict = await run();
-  assert.notEqual(strict.status, 200);
-  assert.ok(!strict.calls.includes("unit-output-a/insufficient"));
+  assert.ok(strict.calls.includes("unit-output-a/insufficient"));
 
   const advisory = await run({ outputLimitAdvisory: true });
   assert.equal(advisory.status, 200);
