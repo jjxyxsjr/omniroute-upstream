@@ -740,8 +740,15 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
   const detailState: CallLogDetailState = detailExpected ? "pending" : "none";
   const detailPendingUntil = detailExpected ? Date.now() + 5 * 60_000 : null;
 
+  // nnd.44 ②b: the raw entry carries the sampled chunk epochs (the artifact
+  // worker aggregates them on the artifact path; this inline fallback only
+  // runs for rows that never produce an artifact).
   const inlineChunkStats =
-    !detailExpected && logEntry.chunkTiming ? aggregateChunkTiming(logEntry.chunkTiming) : null;
+    !detailExpected && (entry as { chunkTiming?: unknown }).chunkTiming
+      ? aggregateChunkTiming(
+          (entry as { chunkTiming?: Parameters<typeof aggregateChunkTiming>[0] }).chunkTiming
+        )
+      : null;
 
   const insertParams = {
     firstByteAt:
