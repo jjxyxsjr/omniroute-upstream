@@ -45,9 +45,11 @@ describe("#80 chatCore wiring source guards", () => {
   });
 
   test("force flag resolves from env and exempts codex compact passthrough", () => {
+    // nnd.48 (cursor 5红根因): cursor excluded — ConnectRPC wire projects error
+    // frames natively; forcing SSE there swallows them into 502 empty content.
     assert.match(
       source,
-      /const forceUpstreamStreaming =\s*resolveForceUpstreamStreaming\(\) &&\s*targetFormat !== FORMATS.CLAUDE &&\s*!providerRequiresStreaming &&\s*!\(nativeCodexPassthrough && isCompactResponsesEndpoint\(endpointPath\)\);/
+      /const forceUpstreamStreaming =\s*resolveForceUpstreamStreaming\(\) &&\s*targetFormat !== FORMATS\.CLAUDE &&\s*provider !== "cursor" &&\s*!providerRequiresStreaming &&\s*!\(nativeCodexPassthrough && isCompactResponsesEndpoint\(endpointPath\)\);/
     );
   });
 

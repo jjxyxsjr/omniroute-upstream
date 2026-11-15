@@ -2155,9 +2155,17 @@ async function handleChatCoreInner({
   // relays answer claude-shape JSON directly; forcing SSE there breaks the
   // passthrough (.53 moved passthrough resolution ahead of this chain, so the
   // nnd.27-era guard no longer suffices).
+  // nnd.48 (cursor 5红根因): cursor's native wire is ConnectRPC-over-H2 — the
+  // executor drives frames itself (streamDriver), so #80's liveness motive
+  // (JSON headers only arrive at completion) does not apply. Forcing the
+  // client-side buffering path instead swallows ConnectRPC error frames into a
+  // generic 502 "Provider returned empty content" — upstream .53's
+  // cursor-execute-error-stream contract requires the executor's native
+  // non-streaming path to project 429/401/400 policies. Exclude cursor.
   const forceUpstreamStreaming =
     resolveForceUpstreamStreaming() &&
     targetFormat !== FORMATS.CLAUDE &&
+    provider !== "cursor" &&
     !providerRequiresStreaming &&
     !(nativeCodexPassthrough && isCompactResponsesEndpoint(endpointPath));
   const upstreamStream =
