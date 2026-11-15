@@ -69,7 +69,9 @@ import {
   isModelScoped400,
   isContextOverflowFailure,
   requestScopedReplayKey,
+  clampDeadlineFailureBudget,
 } from "./comboPredicates.ts";
+import { recordCrashFailure } from "../crashStormBreaker.ts";
 import { isInstanceDraining as isDraining } from "../../utils/drainStatus.ts";
 import { applyComboTargetExhaustion } from "./targetExhaustion.ts";
 import { buildBudgetExhaustedResponse } from "./budgetExhaustion.ts";
@@ -1277,7 +1279,44 @@ export async function executeTargetAttempt(
       kind: classifyComboOutcome(result.status, errorText),
       code: structuredError?.code,
     });
+    // nnd.25 崩溃风暴熔断取证主河道（9-14 移植；chatCore 侧钩覆盖不到
+    // /v1/messages 经 src handleChat 进来的主河道）。质量 502（nnd.19 教训）
+    // 与 body-specific 400 两个姊妹分支故意不喂；recordCrashFailure 内部
+    // 仅记 5xx 且含签名归一化。
+    recordCrashFailure(provider, errorText || String(result.status), result.status);
     state.lastStatus = result.status;
+    // nnd.20: readiness-deadline failure budget (replayed onto the upstream
+    // decomposition per 156 §五). A stalled upstream (zero first byte / no
+    // non-ping SSE) would otherwise rotate through every target and amplify
+    // the stall; after the budget is exhausted the combo terminates with a
+    // 504 instead. clampDeadlineFailureBudget reads
+    // OMNIROUTE_COMBO_MAX_DEADLINE_FAILURES (default budget per comboPredicates).
+    {
+      const deadlineFailure =
+        result.status === 504 &&
+        (errorText.includes("STREAM_READINESS_TIMEOUT") ||
+          errorText.includes("no non-ping SSE event"));
+      if (deadlineFailure) {
+        state.deadlineFailures++;
+        const maxDeadlineFailures = clampDeadlineFailureBudget(
+          process.env.OMNIROUTE_COMBO_MAX_DEADLINE_FAILURES
+        );
+        if (state.deadlineFailures >= maxDeadlineFailures) {
+          deps.log.warn?.(
+            "COMBO",
+            `Readiness-deadline failure budget (${maxDeadlineFailures}) exhausted — terminating combo instead of rotating further targets`
+          );
+          state.lastStatus = 504;
+          return {
+            ok: false,
+            response: errorResponse(
+              504,
+              `Readiness deadline failed on ${state.deadlineFailures} targets — terminating to avoid amplifying a stalled upstream; retry shortly`
+            ),
+          };
+        }
+      }
+    }
     state.fallbackCount++;
     // Wire combo failures into the resilience dashboard (model-level lockout)
     // alongside the provider-level cooldown below — they govern different scopes.

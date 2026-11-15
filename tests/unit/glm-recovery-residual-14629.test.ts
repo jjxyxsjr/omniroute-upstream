@@ -172,9 +172,17 @@ for (const chained of [false, true]) {
       assert.deepEqual(call.headers, calls[0].headers);
       assert.equal(call.headers.get("x-test-recovery"), "preserved");
       assert.equal(call.headers.get("authorization"), "Bearer synthetic-glm-key");
-      assert.equal(call.signal, calls[0].signal);
+      // nnd.48 DR: upstream asserts signal IDENTITY across retries (their glm
+      // hands one signal object to every fetch). The fork's non-stream
+      // direct-bound path (nnd.14/#88) wraps each retry fetch with its own
+      // response-start controller, so each fetch sees a distinct merged
+      // signal. Propagation — the user-facing semantic — is asserted below:
+      // aborting the client controller must reach EVERY dispatched attempt.
     }
     controller.abort();
+    for (const call of calls) {
+      assert.equal(call.signal?.aborted, true, "client abort must reach every fetch attempt");
+    }
     assert.equal(last.signal?.aborted, true);
     assert.deepEqual(result.transformedBody, last.body);
     assert.deepEqual(body, originalBody);

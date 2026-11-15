@@ -726,7 +726,15 @@ export class GlmExecutor extends DefaultExecutor {
       `[DOOR] provider=${this.provider} transport=${transport} status=${response.status} model=${input.model}`
     );
 
-    if (input.stream && response.ok) {
+    // nnd.48: same non-SSE exemption as the base executor's #111 gate — under
+    // #80 forced upstream streaming, an upstream that answers JSON to a
+    // stream:true request (ignores the flag) has no `data:` frames to judge;
+    // running the SSE readiness verdict on it turned a complete JSON answer
+    // into 502 STREAM_EARLY_EOF (chat-cooldown-aware-retry "[flag off]" red).
+    // SSE responses keep the full readiness contract.
+    const isSseResponse =
+      (response.headers?.get?.("content-type") || "").toLowerCase().includes("event-stream");
+    if (input.stream && response.ok && isSseResponse) {
       const readiness = await ensureStreamReadiness(response, {
         timeoutMs: STREAM_READINESS_TIMEOUT_MS,
         provider: this.provider,
