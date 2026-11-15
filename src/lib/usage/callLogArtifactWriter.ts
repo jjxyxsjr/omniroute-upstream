@@ -87,12 +87,16 @@ export function resolveCallLogArtifactWorker(context: WorkerResolutionContext = 
   // Native TypeScript workers avoid esbuild zombies when terminated.
   const moduleTs = path.join(moduleDir, "callLogArtifactWorker.ts");
   if (exists(moduleTs)) {
-    return { workerFile: moduleTs, execArgv: [] };
+    // nnd fork: the .ts fallback needs the tsx loader — upstream .53 dropped it
+    // for "native TypeScript workers", but plain node strip-types does not
+    // resolve extensionless imports (piiSanitizer et al), killing the worker
+    // in dev/test contexts (artifact writes silently never complete).
+    return { workerFile: moduleTs, execArgv: ["--import", "tsx/esm"] };
   }
 
   const cwdTs = path.resolve(cwd, "src/lib/usage/callLogArtifactWorker.ts");
   if (exists(cwdTs)) {
-    return { workerFile: cwdTs, execArgv: [] };
+    return { workerFile: cwdTs, execArgv: ["--import", "tsx/esm"] };
   }
 
   return { workerFile: entryJs ?? cwdJs, execArgv: [] };
