@@ -199,12 +199,10 @@ function resolveFlatDirectHeadersFloorMs(
   if (isLocalDirectTarget(targetUrl)) {
     base = Math.max(base, resolveLocalDirectHeadersFloorMs(env));
   }
-  // Volume tier applies last with raise-only semantics, so it composes with
-  // the effort/local raises above without order dependence.
-  // nnd fork: plain-string body byte length (the deleted upstream duplicate
-  // carried a bodyByteLength helper; inline the equivalent here).
-  const bodyBytes = typeof body === "string" && body.length > 0 ? Buffer.byteLength(body) : 0;
-  return resolveVolumeAwareDirectHeadersTimeoutMs(base, bodyBytes, env);
+  // nnd.29 #88 + upstream .53 dedupe: the volume tier is applied ONCE — at the
+  // attempt-0 resolver (resolveDirectHeadersTimeoutMs). The flat floor stays
+  // flat so the tier can never double-multiply.
+  return base;
 }
 
 // nnd.36 (#96 52-merge revision): serialize a body ONLY when it plausibly

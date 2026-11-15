@@ -1943,7 +1943,12 @@ export class BaseExecutor {
         // aborts in one day, one stream lingering 20 minutes post-abort).
         // Scoped + dialable via OMNIROUTE_BASE_STREAM_READINESS — see
         // baseStreamReadiness.ts.
-        if (stream && response.ok) {
+        // nnd.48 (.53 重放修正): the gate exists for SILENT SSE upstreams — a
+        // non-SSE response (drain-and-convert JSON on a forced-stream request,
+        // .53 CC-bridge shape) has no `data:` frames to judge and must pass.
+        const isSseResponse =
+          (response.headers?.get?.("content-type") || "").toLowerCase().includes("event-stream");
+        if (stream && response.ok && isSseResponse) {
           const gate = resolveBaseStreamReadiness({
             provider: this.provider,
             bodyByteLength: bodyString.length,
