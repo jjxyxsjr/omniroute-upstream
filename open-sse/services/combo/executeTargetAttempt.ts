@@ -72,6 +72,7 @@ import {
   clampDeadlineFailureBudget,
 } from "./comboPredicates.ts";
 import { recordCrashFailure } from "../crashStormBreaker.ts";
+import { glmWindowStaggerExtraMs } from "../glmWindowStagger.ts";
 import { isInstanceDraining as isDraining } from "../../utils/drainStatus.ts";
 import { applyComboTargetExhaustion } from "./targetExhaustion.ts";
 import { buildBudgetExhaustedResponse } from "./budgetExhaustion.ts";
@@ -161,7 +162,11 @@ export async function executeTargetAttempt(
   const preContentTransportRecovery =
     deps.clientRequestedStream && deps.resilienceSettings.streamRecovery.enabled === true;
   // Retry loop for transient errors
-  for (let retry = 0; retry <= deps.maxRetries; retry++) {
+  // nnd.44 ③ (#213, nnd.48 re-wire): the last-resort attempt gets exactly ONE
+  // pass — the cost ceiling (at most one upstream attempt per request) must
+  // hold even when the combo config allows per-target retries.
+  const attemptRetryCeiling = opts.lastResort ? 0 : deps.maxRetries;
+  for (let retry = 0; retry <= attemptRetryCeiling; retry++) {
     // Fix #1681: Bail out immediately if the client has disconnected
     if (deps.signal?.aborted) {
       deps.log.info("COMBO", `Client disconnected — aborting combo loop before model ${modelStr}`);
@@ -1337,6 +1342,30 @@ export async function executeTargetAttempt(
     ) {
       const mlSettings = resolveModelLockoutSettings(deps.settings);
       if (mlSettings.enabled && mlSettings.errorCodes.includes(result.status)) {
+        // nnd.30 GLM window de-sync (#90, nnd.48 re-wire): on a verified 1308
+        // upstream reset, add this connection's pool-order stagger so the seven
+        // GLM 5h windows stop bottoming out in the same minute (root of the
+        // 2026-09-21 pool-wide 503). glmWindowStaggerExtraMs guards
+        // provider=glm-cn + verified reset, so synthetic estimates are never
+        // stretched.
+        const hintedCooldownMs =
+          modelScopedClaudeCooldownMs ?? selectLockoutCooldownMs(lockoutHintMs, mlSettings);
+        const staggerExtraMs =
+          hintedCooldownMs != null
+            ? glmWindowStaggerExtraMs({
+                provider,
+                connectionId: targetWithConnection.connectionId || "",
+                upstreamResetVerified: lockoutHintVerified,
+              })
+            : 0;
+        if (staggerExtraMs > 0) {
+          deps.log.info(
+            "COMBO",
+            `GLM window stagger: extending ${modelStr} lockout by ${(
+              staggerExtraMs / 60000
+            ).toFixed(0)}min past upstream reset (desync 5h windows across pool)`
+          );
+        }
         recordModelLockoutFailure(
           provider,
           targetWithConnection.connectionId || "",
@@ -1350,7 +1379,9 @@ export async function executeTargetAttempt(
             // #7940's maxCooldownMs cap only applies to synthetic values — a verified
             // upstream reset (including a cached Claude reset) bypasses it.
             exactCooldownMs:
-              modelScopedClaudeCooldownMs ?? selectLockoutCooldownMs(lockoutHintMs, mlSettings),
+              staggerExtraMs > 0 && hintedCooldownMs != null
+                ? hintedCooldownMs + staggerExtraMs
+                : hintedCooldownMs,
             maxCooldownMs: mlSettings.maxCooldownMs,
             // A 403 with no quota proof locks the exact model, not the quota
             // family — a restricted key/forbidden route must not park sibling

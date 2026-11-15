@@ -285,7 +285,19 @@ export async function evaluateExecuteTargetGates(opts: {
     };
   }
 
-  if (provider && rawModel && isModelLocked(provider, target.connectionId || "", rawModel)) {
+  // nnd.48 re-wire (nnd.44 ③ #213): the 42d guard is conditionally released
+  // for the request's single LAST-RESORT dispatch — re-checking it would
+  // re-skip the exact lock that dispatch exists to retry past. The selector
+  // (lastResortDispatch.ts) has already refused upstreamReset walls and ISO
+  // planned blackouts, so what reaches here is a synthetic/backoff lock only.
+  // Every other guard (circuit breaker, crash storm, persisted-cooldown
+  // encoding gate) still applies unchanged.
+  if (
+    provider &&
+    rawModel &&
+    state.lastResortPass !== true &&
+    isModelLocked(provider, target.connectionId || "", rawModel)
+  ) {
     deps.log.info("COMBO", `Skipping ${modelStr} — model locked by resilience (cooldown active)`);
     recordComboDecision(deps.traceInvocationId, {
       step: target.executionKey,
