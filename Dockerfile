@@ -449,6 +449,11 @@ RUN --mount=type=cache,id=s/92ca8a61-c1ba-421f-a389-d48ac7258c2d-npm-cache,targe
     openclaw@2026.9.1 \
     @qoder-ai/qodercli@1.1.63
 
+# nnd fork: claude-code's postinstall native-binary fetch does not honor the
+# proxy reliably under npm12 allow-scripts - run its installer explicitly so
+# the version smoke below has the binary.
+RUN node /usr/local/lib/node_modules/@anthropic-ai/claude-code/install.cjs
+
 USER node
 
 RUN --network=none codex --version \
