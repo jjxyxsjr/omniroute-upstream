@@ -2137,6 +2137,27 @@ export function createSSEStream(options: StreamOptions = {}) {
                       parsed.delta.thinking
                     );
                   }
+                  // nnd.19: tool_use blocks must mark the aggregated call-log body
+                  // as a tool-call turn (claude-wire passthrough). A pure tool round
+                  // otherwise aggregates to content=null + finish_reason "stop" and
+                  // the empty-content guard reclassifies it as 502 (2026-09-07
+                  // glm-5.3 storm). Upstream's adopted marking covers the
+                  // openai-choices path only — this is its claude-wire sibling.
+                  if (parsed.type === "content_block_start") {
+                    const block = parsed.content_block;
+                    if (
+                      block &&
+                      typeof block === "object" &&
+                      (block as JsonRecord).type === "tool_use"
+                    ) {
+                      passthroughHasToolCalls = true;
+                    }
+                  } else if (
+                    parsed.type === "content_block_delta" &&
+                    parsed.delta?.type === "input_json_delta"
+                  ) {
+                    passthroughHasToolCalls = true;
+                  }
                   if (restoredToolName || thinkingSignatureInjected) {
                     output = `data: ${JSON.stringify(parsed)}\n\n`;
                     injectedUsage = true;

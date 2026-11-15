@@ -47,7 +47,7 @@ describe("#80 chatCore wiring source guards", () => {
   test("force flag resolves from env and exempts codex compact passthrough", () => {
     assert.match(
       source,
-      /const forceUpstreamStreaming =\s*resolveForceUpstreamStreaming\(\) &&\s*!\(nativeCodexPassthrough && isCompactResponsesEndpoint\(endpointPath\)\);/
+      /const forceUpstreamStreaming =\s*resolveForceUpstreamStreaming\(\) &&\s*targetFormat !== FORMATS.CLAUDE &&\s*!providerRequiresStreaming &&\s*!\(nativeCodexPassthrough && isCompactResponsesEndpoint\(endpointPath\)\);/
     );
   });
 

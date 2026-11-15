@@ -2151,8 +2151,14 @@ async function handleChatCoreInner({
   // JSON-only by contract and stays exempt. Kill switch:
   // OMNIROUTE_FORCE_UPSTREAM_STREAM=0 restores the legacy request-shape
   // passthrough.
+  // nnd.48 (.53 重放修正): claude-wire paths are excluded — anthropic-compatible
+  // relays answer claude-shape JSON directly; forcing SSE there breaks the
+  // passthrough (.53 moved passthrough resolution ahead of this chain, so the
+  // nnd.27-era guard no longer suffices).
   const forceUpstreamStreaming =
     resolveForceUpstreamStreaming() &&
+    targetFormat !== FORMATS.CLAUDE &&
+    !providerRequiresStreaming &&
     !(nativeCodexPassthrough && isCompactResponsesEndpoint(endpointPath));
   const upstreamStream =
     stream || isClaudeCodeCompatible || providerRequiresStreaming || forceUpstreamStreaming;

@@ -477,66 +477,6 @@ export async function runStreamingResponse(deps: StreamingDeps) {
         },
       };
     }
-    // A hedge-cancelled attempt was superseded by a sibling target (see
-    // COMBO_HEDGE_CANCELLED_REASON): the request it belonged to is served by
-    // the winner, so this attempt is neither a client abort nor an upstream
-    // failure. Falling through would persist it as 499 "Request aborted",
-    // making every status-keyed dashboard count internal hedge cancellations
-    // as client disconnects. Mirror the per-model timeout loser semantics
-    // (targetTimeoutRunner's status-599 sentinel): tear down quietly, persist
-    // nothing — the combo loop ignores this result, a sibling has already
-    // resolved the execution.
-    if (isHedgeCancelledReasonError(error)) {
-      streamController.handleError(createSafeAbortError());
-      return {
-        response: createErrorResult(
-          599,
-          "Superseded by hedge sibling",
-          null,
-          "hedge_cancelled"
-        ),
-        carry: {
-          translatedBody,
-          currentModel,
-          effectiveServiceTier,
-          finalBody,
-          pipelineRecovered,
-          providerHeaders,
-          providerResponse,
-          providerUrl,
-        },
-      };
-    }
-    // A hedge-cancelled attempt was superseded by a sibling target (see
-    // COMBO_HEDGE_CANCELLED_REASON): the request it belonged to is served by
-    // the winner, so this attempt is neither a client abort nor an upstream
-    // failure. Falling through would persist it as 499 "Request aborted",
-    // making every status-keyed dashboard count internal hedge cancellations
-    // as client disconnects. Mirror the per-model timeout loser semantics
-    // (targetTimeoutRunner's status-599 sentinel): tear down quietly, persist
-    // nothing — the combo loop ignores this result, a sibling has already
-    // resolved the execution.
-    if (isHedgeCancelledReasonError(error)) {
-      streamController.handleError(createSafeAbortError());
-      return {
-        response: createErrorResult(
-          599,
-          "Superseded by hedge sibling",
-          null,
-          "hedge_cancelled"
-        ),
-        carry: {
-          translatedBody,
-          currentModel,
-          effectiveServiceTier,
-          finalBody,
-          pipelineRecovered,
-          providerHeaders,
-          providerResponse,
-          providerUrl,
-        },
-      };
-    }
     // abort(reason) can reject with a raw string lacking `name`/`status`; classify
     // it through isLocalStreamLifecycleError so it maps to 499 rather than the
     // 502 provider-failure default.
