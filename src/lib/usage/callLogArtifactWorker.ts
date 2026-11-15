@@ -1,5 +1,25 @@
 import { parentPort } from "node:worker_threads";
 
+// nnd.48: worker stdout discipline. This worker opens its own SQLite
+// connection (#212 sanitize-in-worker reads feature-flag settings), and the DB
+// layer's boot/heal diagnostics ("[DB] Driver …", "[DB] Added … column") print
+// via console.log on the WORKER's console — which shares the host process's
+// stdout. A host that spawns the writer and parses its stdout as a protocol
+// (upstream .53 call-log-artifact-worker-native asserts JSON) would choke.
+// Route any "[DB] "-prefixed line to stderr: still visible in logs, never on
+// the stdout contract. Installed before the first write message arrives (the
+// DB opens lazily on first query, never at import time).
+{
+  const originalLog = console.log.bind(console);
+  console.log = (...args: unknown[]) => {
+    if (typeof args[0] === "string" && args[0].startsWith("[DB] ")) {
+      console.warn(...(args as []));
+      return;
+    }
+    originalLog(...(args as []));
+  };
+}
+
 import { protectErrorPayloadForLog, protectPayloadForLog } from "../logPayloads.ts";
 import {
   writeCallArtifact,
