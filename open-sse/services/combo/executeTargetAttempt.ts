@@ -54,7 +54,6 @@ import type { ProviderProfile } from "../accountFallback.ts";
 import {
   MAX_FALLBACK_WAIT_MS,
   classifyQualityFailure,
-  clampDeadlineFailureBudget,
   clampGlobalAttempts,
   shouldSkipForPredictedTtft,
   shouldRecordProviderBreakerFailure,
@@ -77,8 +76,6 @@ import { buildBudgetExhaustedResponse } from "./budgetExhaustion.ts";
 import { advanceNativeCodexTurnGeneration, pinNativeCodexTurn } from "./nativeCodexTurnPin.ts";
 import { recordComboDecision } from "./decisionTrace.ts";
 import { recordProviderCooldown } from "../providerCooldownTracker.ts";
-import { recordCrashFailure } from "../crashStormBreaker.ts";
-import { glmWindowStaggerExtraMs } from "../glmWindowStagger.ts";
 import {
   validateResponseQuality,
   releaseQualityClone,
@@ -117,8 +114,6 @@ import type { ProtectedPriorityStopCause } from "./protectedPriorityStopStatus.t
 import { isProviderProbeResponse } from "../../../src/shared/utils/providerProbeResult.ts";
 import { recordLocalCircuitRefusal } from "./localCircuitRefusal.ts";
 import { getStrategyTraits } from "./strategyRegistry.ts";
-import { classify429, shouldInternalize429, buildPoolExhaustedResponse } from "./quota429Internalizer.ts";
-import { classifyTransient5xx } from "./transient5xxInternalizer.ts";
 import {
   handleEmptyContentRetry,
   isEmptyContentResponse,
@@ -157,41 +152,6 @@ export async function executeTargetAttempt(
   const targetSignal = state.abortControllers.get(i)?.signal;
   const cooldownWait = resolveRetryCooldownWait(deps);
   const familyTried = new Set<string>();
-  // nnd.42d (#224 residual): never dispatch INTO an active model lockout. The
-  // wall lock (locked-until-reset) and the dispatch loop lived on different
-  // shelves — the retry-loop gate checks isModelLocked, but the MAIN dispatch
-  // path did not, so a walled account still got dispatched ~once per restart
-  // era (2026-11-08T14:03/15:09: locks on file for 12d/51min, still dispatched,
-  // 429 re-hit + 8-9s rotation). Same advance contract as the internalized
-  // 429 path: null + fallbackCount++ moves to the next target (nnd.41b).
-  // nnd.44 ③ (#213): the 42d guard is conditionally released for the
-  // request's single LAST-RESORT dispatch — re-checking it would re-skip the
-  // exact lock that dispatch exists to retry past. The last-resort selector
-  // has already refused upstreamReset walls and ISO planned blackouts, so
-  // what reaches here is a synthetic/backoff lock only. Every other guard
-  // (circuit breaker, crash storm, persisted-cooldown encoding gate) still
-  // applies unchanged (note 3).
-  if (
-    provider &&
-    rawModel &&
-    target.connectionId &&
-    !opts.lastResort &&
-    isModelLocked(provider, target.connectionId, rawModel)
-  ) {
-    deps.log.info(
-      "COMBO",
-      `Skipping ${modelStr} — locked (wall/cooldown active), pre-dispatch (#224)`
-    );
-    recordComboDecision(deps.traceInvocationId, {
-      step: target.executionKey,
-      target: modelStr,
-      decision: "skipped_before_dispatch",
-      reason: "model_lockout",
-    });
-    state.recordedAttempts++;
-    state.fallbackCount++;
-    return null;
-  }
   // #16438 opt-in (EMPTY_STREAM_SIBLING_RECOVERY_ENABLED): an empty_content turn spends
   // this loop's existing retry on a sibling connection with no lockout. Off = release path.
   const emptyStreamSiblingRecovery = isEmptyStreamSiblingRecoveryEnabled();
@@ -199,11 +159,7 @@ export async function executeTargetAttempt(
   const preContentTransportRecovery =
     deps.clientRequestedStream && deps.resilienceSettings.streamRecovery.enabled === true;
   // Retry loop for transient errors
-  // nnd.44 ③ (#213): the last-resort attempt gets exactly ONE pass — the
-  // cost ceiling (at most one upstream attempt per request) must hold even
-  // when the combo config allows per-target retries.
-  const attemptRetryCeiling = opts.lastResort ? 0 : deps.maxRetries;
-  for (let retry = 0; retry <= attemptRetryCeiling; retry++) {
+  for (let retry = 0; retry <= deps.maxRetries; retry++) {
     // Fix #1681: Bail out immediately if the client has disconnected
     if (deps.signal?.aborted) {
       deps.log.info("COMBO", `Client disconnected — aborting combo loop before model ${modelStr}`);
@@ -508,16 +464,7 @@ export async function executeTargetAttempt(
           !(emptyStreamSiblingRecovery && quality.upstreamFailure?.emptyContent)
         ) {
           const mlSettings = resolveModelLockoutSettings(deps.settings);
-          // nnd.19: quality 502s are our own stream judgement (empty-content
-          // reclassification, no-recognized-content peek), not an upstream HTTP
-          // status — locking on them fanned one soft failure out into minutes of
-          // ALL_TARGETS_SKIPPED (2026-09-07 glm-5.3 storm). Opt back in via
-          // settings.modelLockout.qualityFailureLockout (default false).
-          if (
-            mlSettings.enabled &&
-            mlSettings.qualityFailureLockout &&
-            mlSettings.errorCodes.includes(qualityFailure.status)
-          ) {
+          if (mlSettings.enabled && mlSettings.errorCodes.includes(qualityFailure.status)) {
             recordModelLockoutFailure(
               provider,
               target.connectionId || "",
@@ -933,107 +880,6 @@ export async function executeTargetAttempt(
     // not decide whether fallback happens, including for generic 400 responses.
     const scopedFailure = isScopedFailure(result, errorText, structuredError);
 
-    // #113-B: 429 quota-wall internalization — a single-account quota 429
-    // should never surface to the client while other pool members have quota.
-    // Classify and internalize (rotate to next target) instead.
-    if (result.status === 429) {
-      const remainingTargets = state.orderedTargets.length - state.fallbackCount - 1;
-      const q429 = classify429(errorText, String(target.connectionId ?? ""), Math.max(0, remainingTargets));
-      // nnd.41: the early returns below skip the standard model-lockout path
-      // further down, so an internalized 429 left its target immediately
-      // re-dispatchable — a monthly-walled ark account got hit 3× in 12s
-      // (2026-11-05 00:53). Record the pacing lockout here — but ONLY for
-      // actionable classifications: a not-quota 429 falls through to the
-      // standard path, whose scoped/structured reset handling (e.g. Claude
-      // scoped quota locks) must not be shadowed by a generic lockout
-      // recorded first (combo lock tests pin this).
-      const mlSettings429 = resolveModelLockoutSettings(deps.settings);
-      if (
-        q429.kind !== "not-quota" &&
-        mlSettings429.enabled &&
-        mlSettings429.errorCodes.includes(429) &&
-        provider &&
-        target.connectionId
-      ) {
-        const quotaWall = q429.kind === "single-account" || q429.kind === "pool-exhausted";
-        let exactCooldownMs: number | null = null;
-        if (quotaWall) {
-          const resetAt =
-            q429.kind === "single-account" ? q429.resetAtMs : q429.earliestResetAt;
-          if (typeof resetAt === "number" && resetAt > Date.now()) {
-            // Honor the parsed upstream reset EXACTLY — a floor here would
-            // override scoped resets shorter than it (combo lock tests pin
-            // this; a 60s floor broke them). Only cap, per #7940 prose
-            // discipline. No reset info → leave null and let the standard
-            // quota_exhausted default (until-midnight) apply.
-            exactCooldownMs = Math.min(resetAt - Date.now(), 30 * 24 * 3_600_000);
-          }
-        } else if (q429.kind === "rate-limit" && q429.retryAfterMs && q429.retryAfterMs > 0) {
-          exactCooldownMs = Math.min(q429.retryAfterMs + 1_000, 10 * 60_000);
-        }
-        recordModelLockoutFailure(
-          provider,
-          target.connectionId,
-          rawModel,
-          quotaWall ? "quota_exhausted" : "rate_limited",
-          429,
-          mlSettings429.baseCooldownMs,
-          profile ?? null,
-          {
-            exactCooldownMs,
-            maxCooldownMs: mlSettings429.maxCooldownMs,
-            // nnd.42: a wall 429 whose prose carried a FULL timestamp
-            // ("reset at 2026-11-09 00:00:00 +0800") is authoritative enough
-            // in this fork — honoring it past maxCooldownMs stops the
-            // 30-min re-hit loop (ark-13668996989 weekly wall: 17 re-hits
-            // over one day at 30-40min spacing, 2026-11-06). Rate limits and
-            // stampless walls keep the #7940 cap; the 30-day sanity ceiling
-            // above still bounds this path.
-            exactCooldownIsUpstreamReset: quotaWall && exactCooldownMs !== null,
-          }
-        );
-      }
-      if (shouldInternalize429(q429)) {
-        deps.log.info("COMBO",
-          `POOL_429_INTERNALIZED: ${q429.kind} on ${modelStr} (${String(errorText).slice(0, 80)}) — rotating to next target (${remainingTargets} remaining)`
-        );
-        // Return contract (nnd.41b): {ok:false,response} in the speculative
-        // loop means FATAL — globalResolve(response) surfaces it to the
-        // client and aborts the combo. Advancing to the next target requires
-        // returning null with fallbackCount incremented (the model-lockout
-        // path below uses exactly this shape). The old `{ok:false,response:
-        // result}` here surfaced the raw wall-429 to users despite the
-        // internalize log (2026-11-05 12:03/12:24 leaks, both with
-        // "rotating to next target" logged immediately before).
-        state.recordedAttempts++;
-        state.fallbackCount++;
-        return null;
-      }
-      if (q429.kind === "pool-exhausted") {
-        const poolResp = buildPoolExhaustedResponse(deps.combo.name, q429.earliestResetAt);
-        deps.log.warn("COMBO", `POOL_EXHAUSTED: ${poolResp.message}`);
-        state.recordedAttempts++;
-        return { ok: false, response: errorResponse(poolResp.status, poolResp.message) };
-      }
-    }
-
-    // #113-C: transient 5xx internalization — GLM [1234] network errors etc.
-    // should retry on the next target instead of surfacing as terminal.
-    if (result.status >= 500) {
-      const t5xx = classifyTransient5xx(result.status, errorText);
-      if (t5xx.shouldRetry) {
-        deps.log.info("COMBO",
-          `TRANSIENT_5XX_INTERNALIZED: ${t5xx.reason} on ${modelStr} — retrying on next target`
-        );
-        // Same return contract as the 429 internalize above (nnd.41b):
-        // null + fallbackCount++ advances the combo; {ok:false,response}
-        // would surface the raw 5xx as terminal.
-        state.recordedAttempts++;
-        state.fallbackCount++;
-        return null;
-      }
-    }
-
     // #8375: input-bound request-scoped failures (context_length_exceeded) are
     // deterministic for the same input — retrying on other accounts of the same
     // model will fail identically. Short-circuit the combo immediately with the
@@ -1345,29 +1191,6 @@ export async function executeTargetAttempt(
       ) {
         const mlSettings = resolveModelLockoutSettings(deps.settings);
         if (mlSettings.enabled && mlSettings.errorCodes.includes(result.status)) {
-          // nnd.30 GLM window de-sync (#90): on a verified 1308 upstream reset,
-          // add this connection's pool-order stagger so the seven GLM 5h windows
-          // stop bottoming out in the same minute (root of the 2026-09-21 pool-wide
-          // 503). glmWindowStaggerExtraMs guards provider=glm-cn + verified reset,
-          // so synthetic estimates are never stretched.
-          const hintedCooldownMs =
-            modelScopedClaudeCooldownMs ?? selectLockoutCooldownMs(lockoutHintMs, mlSettings);
-          const staggerExtraMs =
-            hintedCooldownMs != null
-              ? glmWindowStaggerExtraMs({
-                  provider,
-                  connectionId: targetWithConnection.connectionId || "",
-                  upstreamResetVerified: lockoutHintVerified,
-                })
-              : 0;
-          if (staggerExtraMs > 0) {
-            deps.log.info(
-              "COMBO",
-              `GLM window stagger: extending ${modelStr} lockout by ${(
-                staggerExtraMs / 60000
-              ).toFixed(0)}min past upstream reset (desync 5h windows across pool)`
-            );
-          }
           recordModelLockoutFailure(
             provider,
             targetWithConnection.connectionId || "",
@@ -1382,9 +1205,7 @@ export async function executeTargetAttempt(
               // maxCooldownMs cap only applies to synthetic values — a verified
               // upstream reset (including a cached Claude reset) bypasses it.
               exactCooldownMs:
-                staggerExtraMs > 0 && hintedCooldownMs != null
-                  ? hintedCooldownMs + staggerExtraMs
-                  : hintedCooldownMs,
+                modelScopedClaudeCooldownMs ?? selectLockoutCooldownMs(lockoutHintMs, mlSettings),
               maxCooldownMs: mlSettings.maxCooldownMs,
               // A 403 with no quota proof locks the exact model, not the quota
               // family — a restricted key/forbidden route must not park sibling
@@ -1456,44 +1277,7 @@ export async function executeTargetAttempt(
       kind: classifyComboOutcome(result.status, errorText),
       code: structuredError?.code,
     });
-    // nnd.25 崩溃风暴熔断取证主河道（9-14 移植；chatCore 侧钩覆盖不到
-    // /v1/messages 经 src handleChat 进来的主河道）。质量 502（nnd.19 教训）
-    // 与 body-specific 400 两个姊妹分支故意不喂；recordCrashFailure 内部
-    // 仅记 5xx 且含签名归一化。
-    recordCrashFailure(provider, errorText || String(result.status), result.status);
     state.lastStatus = result.status;
-    // nnd.20: readiness-deadline failure budget (replayed onto the upstream
-    // decomposition per 156 §五). A stalled upstream (zero first byte / no
-    // non-ping SSE) would otherwise rotate through every target and amplify
-    // the stall; after the budget is exhausted the combo terminates with a
-    // 504 instead. clampDeadlineFailureBudget reads
-    // OMNIROUTE_COMBO_MAX_DEADLINE_FAILURES (default budget per comboPredicates).
-    {
-      const deadlineFailure =
-        result.status === 504 &&
-        (errorText.includes("STREAM_READINESS_TIMEOUT") ||
-          errorText.includes("no non-ping SSE event"));
-      if (deadlineFailure) {
-        state.deadlineFailures++;
-        const maxDeadlineFailures = clampDeadlineFailureBudget(
-          process.env.OMNIROUTE_COMBO_MAX_DEADLINE_FAILURES
-        );
-        if (state.deadlineFailures >= maxDeadlineFailures) {
-          deps.log.warn?.(
-            "COMBO",
-            `Readiness-deadline failure budget (${maxDeadlineFailures}) exhausted — terminating combo instead of rotating further targets`
-          );
-          state.lastStatus = 504;
-          return {
-            ok: false,
-            response: errorResponse(
-              504,
-              `Readiness deadline failed on ${state.deadlineFailures} targets — terminating to avoid amplifying a stalled upstream; retry shortly`
-            ),
-          };
-        }
-      }
-    }
     state.fallbackCount++;
     // Wire combo failures into the resilience dashboard (model-level lockout)
     // alongside the provider-level cooldown below — they govern different scopes.
