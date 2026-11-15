@@ -727,7 +727,7 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
     !metadataOnly &&
     !noLogEnabled &&
     (rawRequestBody !== null ||
-      rawResponseBody !== null,
+      rawResponseBody !== null ||
       protectedError !== null ||
       protectedPipelinePayloads !== null);
 

@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+const { updateSettings } = await import("../../src/lib/db/settings.ts");
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-audio-combo-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -118,7 +119,6 @@ test("an unknown bare name is still rejected with the format hint", async () => 
   assert.match(body, /Invalid transcription model/);
 });
 
-const { updateSettings } = await import("../../src/lib/db/settings.ts");
 
 for (const [name, settings, requested] of [
   ["exact", { modelAliases: { "client-stt": "alias-audio/whisper-1" } }, "client-stt"],
