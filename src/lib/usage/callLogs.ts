@@ -50,7 +50,7 @@ import { pickDisplayValue } from "@/shared/utils/maskEmail";
 import { getCallLogsDir, type CallLogArtifact, type CallLogDetailState } from "./callLogArtifacts";
 import { closeCallLogArtifactWriter, writeCallArtifactAsync } from "./callLogArtifactWriter";
 import { isWriteLockError, scheduleWriteRetry } from "./usageWriteRetry";
-import { aggregateChunkTiming } from "./chunkTimingStats.ts";
+import { aggregateChunkTiming, type ChunkTimingAggregates, type ChunkTimingSample } from "./chunkTimingStats.ts";
 import {
   toNumber,
   toStringOrNull,
@@ -662,6 +662,8 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
     account,
     connectionId,
     duration: entry.duration || 0,
+    // nnd.44 ②b (#232): forwarded-chunk epoch sample riding the row.
+    chunkTiming: (entry as { chunkTiming?: ChunkTimingSample | null }).chunkTiming ?? null,
     // #13130: TTFT (ms to first forwarded stream chunk) when the streaming
     // pipeline measured it; null for non-streaming rows. The dashboard TPS
     // divides by duration - ttft so queueing/prefill wait does not drag the
@@ -877,6 +879,23 @@ function insertCallLogRow(prepared: PreparedCallLogRow): void {
   if (!prepared.metadataOnly) resetResilienceActions();
 }
 
+function updateCallLogChunkTimingColumns(
+  db: PreparedCallLogRow["db"],
+  id: string,
+  stats: ChunkTimingAggregates
+): void {
+  try {
+    if (!hasCallLogsColumn("chunk_itl_p99_ms")) return;
+    db.prepare(
+      `UPDATE call_logs
+         SET chunk_itl_p99_ms = ?, chunk_pause_2s_count = ?, first_content_at = ?
+       WHERE id = ?`
+    ).run(stats.itlP99Ms, stats.pause2sCount, stats.firstContentAt, id);
+  } catch {
+    // swallow — observability columns must never fail the row pipeline
+  }
+}
+
 /** Write the inserted row's artifact and publish it, or make the row terminal missing. */
 async function publishCallLogDetail(prepared: PreparedCallLogRow): Promise<void> {
   const { db, logEntry, buildDetailArtifact, responseId } = prepared;
@@ -884,9 +903,18 @@ async function publishCallLogDetail(prepared: PreparedCallLogRow): Promise<void>
   if (buildDetailArtifact) {
     const id = String(logEntry.id);
     try {
-      const artifactResult = await writeCallArtifactAsync(buildDetailArtifact());
+      // nnd.44 ②b (#232): the chunk-epoch sample rides the same postMessage;
+      // the worker returns the aggregates with the write result and the row's
+      // chunk columns are filled from the reply.
+      const artifactResult = await writeCallArtifactAsync(
+        buildDetailArtifact(),
+        (logEntry.chunkTiming as ChunkTimingSample | null | undefined) ?? null
+      );
       if (artifactResult && publishPendingCallLogDetail(db, id, artifactResult)) {
         detailState = "ready";
+      }
+      if (artifactResult?.chunkStats) {
+        updateCallLogChunkTimingColumns(db, id, artifactResult.chunkStats);
       }
     } finally {
       // A null result or a thrown write must not strand the export cursor.
