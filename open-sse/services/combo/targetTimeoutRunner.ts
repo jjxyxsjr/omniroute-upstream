@@ -133,6 +133,8 @@ interface FirstOutputGateParams {
     target?: SingleModelTarget
   ) => Promise<number | undefined> | number | undefined;
   log: ComboLogger;
+  /** nnd.48: fast-fail the gate on a pre-content upstream error event (recovery off). */
+  fastFailOnPreContentError?: boolean;
 }
 
 /**
@@ -151,6 +153,7 @@ async function gateFirstOutput(params: FirstOutputGateParams): Promise<Response>
     timeoutController,
     resolveDeclaredTargetBudgetMs,
     log,
+    fastFailOnPreContentError,
   } = params;
   if (!dispatched.ok || !isEventStreamResponse(dispatched)) return dispatched;
 
@@ -161,7 +164,8 @@ async function gateFirstOutput(params: FirstOutputGateParams): Promise<Response>
   const gate = await awaitFirstOutput(
     dispatched,
     firstOutputBudgetMs - (Date.now() - startedAt),
-    timeoutController.signal
+    timeoutController.signal,
+    { fastFailOnPreContentError }
   );
   if (gate.kind === "output") return gate.response;
 
@@ -169,6 +173,20 @@ async function gateFirstOutput(params: FirstOutputGateParams): Promise<Response>
     // Cancelled from outside (hedge winner, client disconnect) or the body closed empty.
     // Neither is the target's fault, so the response goes back with its body unread and the
     // existing empty/cancel handling classifies it — never as combo_target_timeout.
+    if (gate.reason === "cancelled") {
+      // nnd.48: upstream never reaches an abort-driven discard here — its
+      // first-output budget (310s) always fires before the 10-min loop safety,
+      // so the budget branch below owns teardown and cancels the body. The
+      // fork's 240s combo budget (nnd.23 #55 wake-up via nnd.35 #95 wiring)
+      // fires FIRST, so "cancelled" is a live discard path for us — and its
+      // teardown must not depend on the body honoring the abort signal
+      // (synthetic streams / signal-ignoring adapters would leak the upstream
+      // socket). Every "cancelled" cause (client disconnect, hedge
+      // supersession, loop-safety expiry) discards the response, so release it
+      // explicitly, mirroring the budget branch. "empty" bodies are already
+      // closed and must stay readable for the empty-response checks.
+      void dispatched.body?.cancel(COMBO_PER_MODEL_TIMEOUT_REASON).catch(() => undefined);
+    }
     log.debug?.(
       "COMBO",
       `Model ${modelStr} stream ended before output (${gate.reason}) after ${Date.now() - startedAt}ms — not counted as a timeout`
@@ -233,6 +251,8 @@ export function buildTargetTimeoutRunner(deps: {
   resolveDeclaredTargetBudgetMs?: (
     target?: SingleModelTarget
   ) => Promise<number | undefined> | number | undefined;
+  /** nnd.48: fast-fail the first-output gate on a pre-content upstream error event. */
+  fastFailOnPreContentError?: boolean;
 }): (
   b: Record<string, unknown>,
   modelStr: string,
@@ -244,6 +264,7 @@ export function buildTargetTimeoutRunner(deps: {
     log,
     resolveTargetTimeoutMs,
     resolveDeclaredTargetBudgetMs,
+    fastFailOnPreContentError,
   } = deps;
   ensureDiagnosticListener();
   return async (
@@ -360,6 +381,7 @@ export function buildTargetTimeoutRunner(deps: {
         timeoutController,
         resolveDeclaredTargetBudgetMs,
         log,
+        fastFailOnPreContentError,
       });
     } finally {
       // The parent hedge can cancel this target at any point up to here, including while the

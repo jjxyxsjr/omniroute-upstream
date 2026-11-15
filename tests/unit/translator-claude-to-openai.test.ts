@@ -27,10 +27,12 @@ test("Claude -> OpenAI maps system blocks, parameters, tool declarations and too
 
   assert.equal(result.model, "gpt-4o");
   assert.equal(result.stream, true);
-  // adjustMaxTokens lifts tool-carrying requests to the 16384 agentic floor,
-  // which coincides with gpt-4o's registered output cap — either force lands
-  // on 16384. Clamping semantics live in max-tokens-clamp-nnd12.test.ts.
-  assert.equal(result.max_tokens, 16384);
+  // nnd.48 DR: upstream v3.8.53 #16711 honors an explicit client max_tokens even
+  // with tools (a 1-token prompt-cache warm request stays 1 token) — the old
+  // nnd.12-era "lift to the 16384 agentic floor" expectation relied on pre-.53
+  // behavior and is gone. Fork 011 (nnd.12) only clamps OVERSIZED caps; that
+  // semantics lives on in max-tokens-clamp-nnd12.test.ts.
+  assert.equal(result.max_tokens, 1000);
   assert.equal(result.temperature, 0.4);
   assert.equal(result.top_p, 0.7);
   assert.deepEqual(result.stop, ["DONE"]);

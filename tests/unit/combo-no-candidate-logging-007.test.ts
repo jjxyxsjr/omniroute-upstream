@@ -102,10 +102,12 @@ test("strategy path blocked-pool exit emits COMBO_NO_CANDIDATE warn with combo n
     log,
   } as Parameters<typeof handleComboChat>[0]);
 
-  // nnd.30 (161): the strategy path's all-skipped exit is blocked-pool
-  // semantics — default 429 (OMNIROUTE_BLOCKED_POOL_STATUS=503 restores the
-  // hot anchor). The round-robin path above still asserts its legacy 503.
-  assert.equal(result.status, 429);
+  // nnd.48 DR: nnd.30/#161 时代 strategy 全跳过终局毯式 429；v3.8.53 融合后默认
+  // 采上游精化语义——429 仅在存在瞬态恢复信号（连接 rateLimitedUntil /
+  // transient 模型锁）时给出，无信号的全不可用池回 503。热锚
+  // OMNIROUTE_BLOCKED_POOL_STATUS=429 可整体回滚。007-a2 的主断言（结构化
+  // warn 日志）不受影响；round-robin 路径仍为 503。
+  assert.equal(result.status, 503);
   const hit = warnings.find((w) => w.tag === "COMBO_NO_CANDIDATE");
   assert.ok(hit, `expected COMBO_NO_CANDIDATE warn, got: ${JSON.stringify(warnings)}`);
   const extra = hit.extra as { combo?: string } | undefined;

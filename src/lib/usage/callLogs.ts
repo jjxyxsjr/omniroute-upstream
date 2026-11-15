@@ -525,19 +525,29 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
     : entry.connectionId || apiKeyContext?.connectionId || null;
   const noLogEnabled = Boolean(entry.noLog) || (apiKeyId ? isNoLog(apiKeyId) : false);
 
-  const protectedRequestBody = noLogEnabled ? null : protectPayloadForLog(entry.requestBody);
-  // nnd fork (#92/011 lineage): summaries and has_request_body read the RAW
-  // input (search-only, small; buildRequestSummary sanitizes its own output)
-  // while artifacts keep the protected pipeline.
+  // nnd.42 ① (#212): the two big bodies are NO LONGER deep-cloned + sanitized
+  // on the main thread. That walk (structuredClone clone + 4 sanitize passes,
+  // then ANOTHER structured clone in postMessage) was the event-loop freeze —
+  // 9 stalls/day worst 120.3s with heap spikes to 441MB under 650k-token
+  // sessions (2026-11-06). The RAW bodies now cross to the artifact worker
+  // via the single postMessage structured clone, and the worker applies
+  // protectPayloadForLog / protectErrorPayloadForLog before serializing.
+  // Main-thread consumers below only need NULLNESS (has_* flags,
+  // detailExpected) — protect never turns a non-null payload into null, so
+  // the raw value carries the identical answer — and requestSummary reads the
+  // raw input (search-only, small; buildRequestSummary sanitizes its own
+  // output). Pipeline payloads stay synchronous here:
+  // seedPendingContinuationState must be callable before any await.
+  // nnd.48 DR: the v3.8.53 merge resurrected upstream's protectedRequestBody/
+  // protectedResponseBody walk here AND kept the worker-side protect, so every
+  // body was protected twice — a non-JSON string body (e.g. "[binary 4 bytes]")
+  // got normalizePayloadForLog-wrapped into { _rawText: ... } on the second
+  // pass (provider-connection-test-error-boundaries fixture). Restored the
+  // nnd.46 shape: raw crosses, worker protects once.
   const rawRequestBody = noLogEnabled ? null : (entry.requestBody ?? null);
-  const rawResponseBody = noLogEnabled ? null : (entry.responseBody ?? null);
   const responseStatus = Number(entry.status);
   const failedResponse = Number.isFinite(responseStatus) && responseStatus >= 400;
-  const protectedResponseBody = noLogEnabled
-    ? null
-    : failedResponse
-      ? protectErrorPayloadForLog(entry.responseBody)
-      : protectPayloadForLog(entry.responseBody);
+  const rawResponseBody = noLogEnabled ? null : (entry.responseBody ?? null);
   const protectedPipelinePayloads = noLogEnabled
     ? null
     : protectPipelinePayloads(
@@ -782,7 +792,7 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
     artifactSizeBytes: null,
     artifactSha256: null,
     hasRequestBody: rawRequestBody !== null ? 1 : 0,
-    hasResponseBody: protectedResponseBody !== null ? 1 : 0,
+    hasResponseBody: rawResponseBody !== null ? 1 : 0,
     resilienceActions,
     hasPipelineDetails: protectedPipelinePayloads ? 1 : 0,
     requestSummary,
@@ -797,10 +807,13 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
     responseId: typeof logEntry.responseId === "string" ? logEntry.responseId : null,
     buildDetailArtifact: detailExpected
       ? () =>
+          // nnd.42 ①: RAW bodies cross to the worker; sanitize happens there
+          // (see callLogArtifactWorker). Fidelity is byte-identical — the
+          // same protect chain runs, just off the request-serving thread.
           buildArtifact(
             logEntry,
-            protectedRequestBody,
-            protectedResponseBody,
+            rawRequestBody,
+            rawResponseBody,
             protectedError,
             protectedPipelinePayloads
           )

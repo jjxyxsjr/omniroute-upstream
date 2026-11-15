@@ -984,7 +984,15 @@ export function prepareClaudeRequest(
     }
   }
 
-  if (supportsRedactedThinking) dropUnsignedAnthropicThinking(body);
+  // nnd.48 DR: upstream #18036 (.53) drops unsigned thinking blocks and never
+  // synthesizes the hardcoded redacted placeholder — adopted as the fork
+  // DEFAULT. But an explicit #76 node declaration overrides that default:
+  // "text" nodes need the injected plain thinking block to SURVIVE (it is
+  // unsigned by nature), and "none" nodes pin the client's blocks verbatim.
+  // Skip the drop whenever the node declares a replay mode.
+  if (supportsRedactedThinking && !thinkingReplayOverride) {
+    dropUnsignedAnthropicThinking(body);
+  }
 
   // 3. Tools: remove all cache_control, add only to the last non-deferred tool
   // Tools with defer_loading=true cannot have cache_control (API rejects it)

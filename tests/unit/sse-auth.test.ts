@@ -871,9 +871,13 @@ test("getProviderCredentials retains rate-limited accounts when allowSuppressedC
 });
 
 test("getProviderCredentials retains rate-limited accounts when allowRateLimitedConnections is enabled", async () => {
+  // nnd.48 DR: fork nnd.44 ①b (#189 iid 231) — allowRateLimitedConnections only
+  // exempts REAL 429 cooldowns (numeric epoch encoding); a raw ISO string is
+  // planned-blackout policy (windowAnchorGuard / operator dashboard) and refuses
+  // the exemption. Seed the epoch encoding a real 429 writes, not futureIso().
   const connection = await seedConnection("openai", {
     name: "allow-rate-limit-option",
-    rateLimitedUntil: futureIso(),
+    rateLimitedUntil: String(Date.now() + 60_000),
   });
 
   const blocked = await auth.getProviderCredentials("openai");

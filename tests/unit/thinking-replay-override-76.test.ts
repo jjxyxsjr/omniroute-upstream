@@ -63,7 +63,12 @@ describe("#76 thinkingReplay capability declaration (modelCompatOverrides)", () 
       MODEL
     );
     const types = assistantBlockTypes(out);
-    assert.ok(types.includes("redacted_thinking"), `expected redacted precursor, got ${types}`);
+    // nnd.48 DR: upstream v3.8.53 #18036 ("never replay the hardcoded
+    // redacted_thinking placeholder") replaced the old default — the nnd.26
+    // synthesized precursor is GONE for anthropic-compatible nodes too; the
+    // default is now bare tool_use + dropUnsignedAnthropicThinking. The fork's
+    // #76 surface that still matters is the explicit "text"/"none" override.
+    assert.deepEqual(types, ["tool_use"], `no synthesized precursor expected, got ${types}`);
   });
 
   test('"none": no synthesized precursor at all, history untouched', () => {
@@ -106,7 +111,9 @@ describe("#76 thinkingReplay capability declaration (modelCompatOverrides)", () 
       MODEL
     );
     const types = assistantBlockTypes(out);
-    assert.ok(types.includes("redacted_thinking"), `default restored: ${types}`);
+    // nnd.48 DR: "unset" now reverts to the upstream #18036 default (no
+    // synthesized precursor), not the pre-.53 redacted synthesis.
+    assert.deepEqual(types, ["tool_use"], `upstream default restored: ${types}`);
   });
 });
 

@@ -23,6 +23,7 @@ import { createSSEDataLineNormalizer } from "../../utils/streamHelpers.ts";
 import {
   createTransportReplayObserver,
   inspectTransportReplayPayload,
+  isStreamingUpstreamError,
 } from "./preContentTransportFailure.ts";
 
 /** Floor for the gate window, so a dispatch that ate the whole budget cannot abandon a live target. */
@@ -40,8 +41,15 @@ const MAX_PENDING_REPLAY_LINES = 256;
  *   target failure, and the caller must not charge it to the model.
  * - `empty`: the body closed before producing anything. Left to the existing empty-response
  *   handling so its classification and retry behaviour still apply.
+ * - `failed` (nnd.48): the target already concluded with a pre-content upstream error event
+ *   (`response.failed` / `error` / substantive `error` envelope). Waiting out the first-output
+ *   budget for a target that has definitively failed only delays failover — upstream .53 parks
+ *   these for the full 310s budget because its 600s loop safety always outlives the gate; the
+ *   fork's 240s combo budget (nnd.23 #55) fires FIRST, so the gate must hand the response back
+ *   immediately and let quality validation classify + fall over (the pre-.53 fork behaviour,
+ *   42ms). The body goes back unread, exactly like `empty`.
  */
-export type FirstOutputStallReason = "budget" | "cancelled" | "empty";
+export type FirstOutputStallReason = "budget" | "cancelled" | "empty" | "failed";
 
 export type FirstOutputResult =
   { kind: "output"; response: Response } | { kind: "stalled"; reason: FirstOutputStallReason };
@@ -84,8 +92,18 @@ export class SseOutputScanner {
   private replayInspectionDisabled = false;
   private replayOverflowed = false;
   private replayEventType = "";
+  // nnd.48: main-path `event:` framing type for the current (unfinished) event,
+  // consumed when the event's data payload completes — mirrors the replay
+  // observer's replayEventType bookkeeping.
+  private pendingFailureEventType = "";
+  private upstreamFailureSeen = false;
 
   constructor(private readonly observeReplay?: () => void) {}
+
+  /** nnd.48: a completed event was a pre-content upstream error (see `failed`). */
+  sawUpstreamFailure(): boolean {
+    return this.upstreamFailureSeen;
+  }
 
   /** Feed decoded text; true once an event has shown output. */
   push(text: string): boolean {
@@ -142,8 +160,12 @@ export class SseOutputScanner {
     const payload = this.dataLines.join("\n");
     this.dataLines = [];
     const ready = payload.length > 0 && carriesOutput(payload);
-    if (ready) this.observeReplay?.();
-    return ready;
+    if (ready) {
+      this.observeReplay?.();
+      return true;
+    }
+    this.noteUpstreamFailureIfMatched(payload);
+    return false;
   }
 
   private consumeLine(line: string, splitCrLf = false): boolean {
@@ -160,14 +182,42 @@ export class SseOutputScanner {
       const payload = this.dataLines.join("\n");
       this.dataLines = [];
       const ready = payload.length > 0 && carriesOutput(payload);
-      if (ready) this.observeReplay?.();
-      return ready;
+      if (ready) {
+        this.observeReplay?.();
+        return true;
+      }
+      this.noteUpstreamFailureIfMatched(payload);
+      this.pendingFailureEventType = "";
+      return false;
+    }
+    if (line.startsWith("event:")) {
+      const type = line.slice(6).trim();
+      this.pendingFailureEventType = type.length <= 64 ? type : "";
+      return false;
     }
     if (!line.startsWith("data:")) return false;
     const value = line.slice(5);
     const data = value.startsWith(" ") ? value.slice(1) : value;
     this.dataLines.push(data);
     return false;
+  }
+
+  /**
+   * nnd.48: flag a completed event as a pre-content upstream failure using the
+   * same predicate quality validation applies (`isStreamingUpstreamError`), so
+   * the gate only ever hands a body back early that quality is guaranteed to
+   * reject — the classification itself stays quality validation's call.
+   */
+  private noteUpstreamFailureIfMatched(payload: string): void {
+    if (this.upstreamFailureSeen || payload.length === 0) return;
+    try {
+      const parsed = JSON.parse(payload.replace(/\n/g, " ")) as unknown;
+      if (isStreamingUpstreamError(parsed, this.pendingFailureEventType)) {
+        this.upstreamFailureSeen = true;
+      }
+    } catch {
+      /* not JSON — framing the quality scanner will classify */
+    }
   }
 
   private resetReplayFrame(): void {
@@ -234,11 +284,17 @@ export class SseOutputScanner {
  *   checks (quality validation, trusted empty turns) read exactly what they read without the gate.
  * - `cancelled`: whoever aborted `signal` owns the teardown; the runner passes the target's
  *   abort signal, which already releases the upstream request.
+ *
+ * nnd.48: `fastFailOnPreContentError` gates the `failed` outcome. It must stay OFF while
+ * pre-content transport recovery owns the request (its lost-frame passthrough + replay-veto
+ * contract needs the gate to keep reading to the transport cut); with recovery off (the
+ * default) an open failure stream would otherwise idle out the whole first-output budget.
  */
 export async function awaitFirstOutput(
   response: Response,
   budgetMs: number,
-  signal?: AbortSignal | null
+  signal?: AbortSignal | null,
+  options?: { fastFailOnPreContentError?: boolean }
 ): Promise<FirstOutputResult> {
   const peekBody = response.clone().body;
   if (!peekBody) return { kind: "output", response };
@@ -265,17 +321,34 @@ export async function awaitFirstOutput(
       signal.addEventListener("abort", () => finish("cancelled"), { once: true });
     }
     void (async () => {
+      const fastFail = options?.fastFailOnPreContentError === true;
       try {
         for (;;) {
           const { done, value } = await reader.read();
           if (done) {
             // A body that closed still counts if its last event never got a terminator.
-            finish(scanner.flush() ? "output" : "empty");
+            if (scanner.flush()) {
+              finish("output");
+              return;
+            }
+            // nnd.48: a closed tail that was a pre-content failure event is a
+            // conclusion, not silence — hand it back for quality classification.
+            if (fastFail && scanner.sawUpstreamFailure()) {
+              finish("failed");
+              return;
+            }
+            finish("empty");
             return;
           }
           if (!value) continue;
           if (scanner.push(decoder.decode(value, { stream: true }))) {
             finish("output");
+            return;
+          }
+          // nnd.48: the target concluded with a pre-content upstream error —
+          // stop waiting for output that will never come (see `failed`).
+          if (fastFail && scanner.sawUpstreamFailure()) {
+            finish("failed");
             return;
           }
           if (scanner.overflowedWithoutOutput()) {
@@ -286,7 +359,15 @@ export async function awaitFirstOutput(
       } catch {
         // A read error is the target's own failure; take what arrived as final rather than
         // inventing a second failure mode here.
-        finish(scanner.flush() ? "output" : "empty");
+        if (scanner.flush()) {
+          finish("output");
+          return;
+        }
+        if (fastFail && scanner.sawUpstreamFailure()) {
+          finish("failed");
+          return;
+        }
+        finish("empty");
       }
     })();
   });

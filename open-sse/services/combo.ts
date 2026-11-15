@@ -902,6 +902,13 @@ async function handleComboChatInner({
         log
       ),
     resolveDeclaredTargetBudgetMs: (target) => resolveDeclaredTargetBudgetMs(config, target, log),
+    // nnd.48: with transport recovery off (the default) the first-output gate
+    // fast-fails a pre-content upstream error event instead of idling out its
+    // whole budget — the fork's 240s combo budget (nnd.23 #55) fires before the
+    // gate's ~310s budget, so without this the combo crystallizes a blunt 504
+    // instead of falling over. Recovery-on keeps the upstream gate semantics
+    // (lost-frame passthrough + replay veto read to the transport cut).
+    fastFailOnPreContentError: !preContentTransportRecovery,
     log,
   });
 

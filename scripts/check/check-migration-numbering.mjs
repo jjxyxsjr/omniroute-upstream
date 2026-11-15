@@ -98,10 +98,26 @@ export function findMigrationAnomalies(filenames, knownDuplicates, knownGaps) {
   // Gaps: buracos na sequência min..max que não estão na allowlist.
   const versions = [...byVersion.keys()].map((v) => parseInt(v, 10)).sort((a, b) => a - b);
   const gaps = [];
-  if (versions.length > 0) {
-    const min = versions[0];
-    const max = versions[versions.length - 1];
-    const present = new Set(versions);
+  // nnd.48 DR: fork stacked 9xxx series — nnd.47 #241 renumbered the fork's
+  // former 213-216 migrations into 9213-9216 (registered in
+  // RENAMED_MIGRATION_COMPATIBILITY, src/lib/db/migrationRunner/constants.ts)
+  // to defuse upstream slot collisions. Those files are a separate numbering
+  // series: the min..max sweep must not count the span between the upstream
+  // series and the fork 9xxx series as thousands of gaps. Each series is
+  // swept independently (KNOWN_GAPS applies within the upstream series as
+  // before). Upstream-only trees (no file >= 9000) behave exactly as before.
+  const FORK_STACKED_SERIES_MIN = 9000;
+  const hasStacked = versions.some((v) => v >= FORK_STACKED_SERIES_MIN);
+  const seriesList = hasStacked
+    ? [
+        versions.filter((v) => v < FORK_STACKED_SERIES_MIN),
+        versions.filter((v) => v >= FORK_STACKED_SERIES_MIN),
+      ].filter((s) => s.length > 0)
+    : [versions];
+  const present = new Set(versions);
+  for (const series of seriesList) {
+    const min = series[0];
+    const max = series[series.length - 1];
     for (let n = min + 1; n < max; n++) {
       if (present.has(n)) continue;
       const padded = pad3(n);

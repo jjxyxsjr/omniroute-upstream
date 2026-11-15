@@ -9,15 +9,21 @@ import { parentPort } from "node:worker_threads";
 // Route any "[DB] "-prefixed line to stderr: still visible in logs, never on
 // the stdout contract. Installed before the first write message arrives (the
 // DB opens lazily on first query, never at import time).
+// nnd.48 DR: console.debug and console.info are also STDOUT aliases in Node —
+// driverFactory's "[DB] Sync driver '…' failed to open" probe line uses
+// console.debug and leaked onto the stdout protocol; wrap every stdout-seated
+// console method, not just console.log.
 {
-  const originalLog = console.log.bind(console);
-  console.log = (...args: unknown[]) => {
-    if (typeof args[0] === "string" && args[0].startsWith("[DB] ")) {
-      console.warn(...(args as []));
-      return;
-    }
-    originalLog(...(args as []));
-  };
+  for (const method of ["log", "info", "debug"] as const) {
+    const original = console[method].bind(console);
+    console[method] = (...args: unknown[]) => {
+      if (typeof args[0] === "string" && args[0].startsWith("[DB] ")) {
+        console.warn(...(args as []));
+        return;
+      }
+      original(...(args as []));
+    };
+  }
 }
 
 import { protectErrorPayloadForLog, protectPayloadForLog } from "../logPayloads.ts";

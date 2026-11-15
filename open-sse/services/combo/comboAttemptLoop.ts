@@ -820,6 +820,14 @@ export async function dispatchWithCooldownRetry(opts: {
             finishComboTrace(deps.traceInvocationId, { status: lastResortB.status });
             return lastResortB;
           }
+          // 007-a2 (replay): this 503 used to be silent — no log line existed,
+          // so lockout/cooldown cascades were invisible until the connection DB
+          // was inspected by hand. Greppable warn + session for triage.
+          deps.log.warn("COMBO_NO_CANDIDATE", "All combo targets skipped by pre-dispatch filters", {
+            combo: deps.combo.name,
+            sessionId: deps.effectiveSessionId ?? null,
+            code: "ALL_TARGETS_SKIPPED",
+          });
           notifyWebhookEvent("request.failed", {
             combo: deps.combo.name,
             reason: "ALL_TARGETS_SKIPPED",
@@ -891,6 +899,11 @@ export async function dispatchWithCooldownRetry(opts: {
           reason: "ALL_ACCOUNTS_INACTIVE",
           latencyMs,
           fallbackCount: state.fallbackCount,
+        });
+        // 007-a2 (replay): same silent-503 gap for the no-connection variant.
+        deps.log.warn("COMBO_NO_CANDIDATE", "All combo candidates inactive — no connection survived filtering", {
+          combo: deps.combo.name,
+          sessionId: deps.effectiveSessionId ?? null,
         });
         recordComboFailure(deps.effectiveSessionId, deps.combo.name);
         const inactiveRateLimitedUntil = await computeEarliestSkippedRateLimitedUntil(

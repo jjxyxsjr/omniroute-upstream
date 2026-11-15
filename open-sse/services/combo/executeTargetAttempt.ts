@@ -466,7 +466,16 @@ export async function executeTargetAttempt(
           !(emptyStreamSiblingRecovery && quality.upstreamFailure?.emptyContent)
         ) {
           const mlSettings = resolveModelLockoutSettings(deps.settings);
-          if (mlSettings.enabled && mlSettings.errorCodes.includes(qualityFailure.status)) {
+          // nnd.19: quality 502s are our own stream judgement (empty-content
+          // reclassification, no-recognized-content peek), not an upstream HTTP
+          // status — locking on them fanned one soft failure out into minutes of
+          // ALL_TARGETS_SKIPPED (2026-09-07 glm-5.3 storm). Opt back in via
+          // settings.modelLockout.qualityFailureLockout (default false).
+          if (
+            mlSettings.enabled &&
+            mlSettings.qualityFailureLockout &&
+            mlSettings.errorCodes.includes(qualityFailure.status)
+          ) {
             recordModelLockoutFailure(
               provider,
               target.connectionId || "",

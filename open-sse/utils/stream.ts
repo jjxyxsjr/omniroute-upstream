@@ -101,6 +101,7 @@ import { buildUsageOnlyChunk } from "./usageOnlyChunk.ts";
 import { createSSEOutputSink } from "./sseOutputSink.ts";
 import { normalizeArrayContentChunk } from "./arrayContentDelta.ts";
 import { drainTranslateFlushTail } from "./translateFlushTail.ts";
+import { stripInternalReasoningPlaceholder } from "./reasoningPlaceholder.ts"; // nnd.26 #78 (replayed nnd.48)
 import { restoreResponsesToolNames } from "../translator/helpers/responsesToolNameRestore.ts";
 
 function isLateOutputProbeEnabled(): boolean {
@@ -1095,10 +1096,16 @@ export function createSSEStream(options: StreamOptions = {}) {
   let idleTimer: ReturnType<typeof setInterval> | null = null;
   let streamTimedOut = false;
   const claudeEmptyResponseLifecycle = createClaudeEmptyResponseLifecycle();
-  // #12398: `timing.firstByteAt` doubles as "any upstream chunk ever arrived".
+  // #12398: "any upstream chunk ever arrived" for the truly-empty abort below.
+  // nnd.48 DR: upstream used `timing.firstByteAt !== null` as that signal, but
+  // fork nnd.44 ②a (#227) marks the byte moment AT CONSTRUCTION (headers-
+  // accepted instant), so firstByteAt is always set and the zero-byte abort
+  // never fired — a truly empty stream completed as a fabricated 200. Track
+  // real chunk arrival locally instead; firstByteAt keeps its ②a audit meaning.
+  let sawUpstreamChunk = false;
   const shouldAbortClaudeStream = () =>
     clientExpectsClaudeStream &&
-    shouldAbortEmptyClaudeStream(claudeEmptyResponseLifecycle, timing.firstByteAt !== null);
+    shouldAbortEmptyClaudeStream(claudeEmptyResponseLifecycle, sawUpstreamChunk);
   // `event:` framing is only part of the SSE protocol for OpenAI Responses API
   // and Claude Messages API passthrough; a plain OpenAI Chat-Completions-format
   // client has no `event:` field at all, so it is dropped to stop upstream
@@ -1551,6 +1558,7 @@ export function createSSEStream(options: StreamOptions = {}) {
       transform(chunk, controller) {
         if (streamTimedOut) return;
         const now = Date.now();
+        sawUpstreamChunk = true; // nnd.48 DR: real-arrival signal for the #12398 truly-empty abort (see declaration).
         timing.markByte();
         lastChunkTime = now;
         const text = decoder.decode(chunk, { stream: true });
@@ -3152,7 +3160,12 @@ export function createSSEStream(options: StreamOptions = {}) {
                   role: "assistant",
                   content: content || null,
                 };
-                const reasoning = passthroughAccumulatedReasoning.trim();
+                // nnd.26 #78 (replayed nnd.48): the internal "(prior reasoning
+                // summary unavailable)" sentinel must never leak into the
+                // aggregated reasoning_content the client sees.
+                const reasoning = stripInternalReasoningPlaceholder(
+                  passthroughAccumulatedReasoning.trim()
+                );
                 if (reasoning) {
                   message.reasoning_content = reasoning;
                 }
@@ -3567,7 +3580,11 @@ export function createSSEStream(options: StreamOptions = {}) {
               } else if (containsMalformedTextualToolCall(content, allowedToolNames)) {
                 content = "";
               }
-              const reasoning = (state?.accumulatedReasoning ?? "").trim();
+              // nnd.26 #78 (replayed nnd.48): strip the internal placeholder
+              // sentinel from the aggregated reasoning_content (translated path).
+              const reasoning = stripInternalReasoningPlaceholder(
+                (state?.accumulatedReasoning ?? "").trim()
+              );
               const message: Record<string, unknown> = {
                 role: "assistant",
                 content: content || null,

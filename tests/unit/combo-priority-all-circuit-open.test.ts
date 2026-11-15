@@ -123,11 +123,12 @@ test("a pool not entirely behind open breakers keeps the generic ALL_TARGETS_SKI
   const calls: string[] = [];
 
   const res = await run(calls);
-  // nnd.30 blocked-pool contract: a mixed pool whose non-breaker targets sit in
-  // model lockouts (600s — past the 10s park cap) exits with rate-limit
-  // semantics (429 + ALL_TARGETS_SKIPPED + Retry-After) instead of a bare 503
-  // that invites client hammering.
-  assert.equal(res.status, 429);
+  // nnd.48 DR: nnd.30 时代任意 in-memory 模型锁超帽即 429；v3.8.53 融合后停泊门
+  // env 门控（OMNIROUTE_POOL_WAIT_CAP_MS 未设=关，契约由 pool-gate-*-30 测试在
+  // env 门控下覆盖），默认走上游精化语义——仅 transient 白名单锁(rate_limit/
+  // overloaded/server_error/circuit_open…)带刻 429，"unknown" 锁 fail-closed →
+  // 503，与纯上游期望对齐。
+  assert.equal(res.status, 503);
   assert.deepEqual(calls, []);
   const body = (await res.json()) as { error: { code?: string } };
   assert.equal(body.error.code, "ALL_TARGETS_SKIPPED");
