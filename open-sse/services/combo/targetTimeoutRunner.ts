@@ -173,7 +173,7 @@ async function gateFirstOutput(params: FirstOutputGateParams): Promise<Response>
     // Cancelled from outside (hedge winner, client disconnect) or the body closed empty.
     // Neither is the target's fault, so the response goes back with its body unread and the
     // existing empty/cancel handling classifies it — never as combo_target_timeout.
-    if (gate.reason === "cancelled") {
+    if (gate.reason === "cancelled" && target?.modelAbortSignal?.aborted !== true) {
       // nnd.48: upstream never reaches an abort-driven discard here — its
       // first-output budget (310s) always fires before the 10-min loop safety,
       // so the budget branch below owns teardown and cancels the body. The
@@ -181,10 +181,12 @@ async function gateFirstOutput(params: FirstOutputGateParams): Promise<Response>
       // fires FIRST, so "cancelled" is a live discard path for us — and its
       // teardown must not depend on the body honoring the abort signal
       // (synthetic streams / signal-ignoring adapters would leak the upstream
-      // socket). Every "cancelled" cause (client disconnect, hedge
-      // supersession, loop-safety expiry) discards the response, so release it
-      // explicitly, mirroring the budget branch. "empty" bodies are already
-      // closed and must stay readable for the empty-response checks.
+      // socket). Client disconnect and loop-safety expiry discard the response,
+      // so release it explicitly, mirroring the budget branch. A cancel that
+      // the TARGET's own modelAbortSignal already carries (hedge supersession)
+      // keeps the upstream contract: body handed back unread, the signal owns
+      // the release. "empty" bodies are already closed and must stay readable
+      // for the empty-response checks.
       void dispatched.body?.cancel(COMBO_PER_MODEL_TIMEOUT_REASON).catch(() => undefined);
     }
     log.debug?.(
