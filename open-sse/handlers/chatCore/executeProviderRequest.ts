@@ -67,7 +67,11 @@ import {
   serializeBodyForDeadlineTier,
 } from "../../utils/directResponseStartTimeout.ts";
 import { acquireMany as acquireConcurrencyGates } from "../../services/accountSemaphore.ts";
-import { rethrowAdmissionError, remainingQueueBudgetMs } from "./queueBudget.ts";
+import {
+  rethrowAdmissionError,
+  remainingQueueBudgetMs,
+  resolveSeatQueueSwapBudgetMs,
+} from "./queueBudget.ts";
 import { deduplicate } from "../../services/requestDedup.ts";
 import { isLocalStreamLifecycleError } from "@/shared/utils/circuitBreaker";
 import {
@@ -365,6 +369,13 @@ export async function executeProviderRequest(
             undefined,
             attemptConnectionId ?? undefined
           );
+          // nnd.49 ⑤ (iid 250): per-seat queue clamp——排队预算钳制。饱和席位的
+          // admission 门与 limiter 队列不得吃满组合死线：钳到
+          // OMNIROUTE_SEAT_QUEUE_SWAP_MS（默认 30s；总闸 =0 回到 nnd.48 行为），
+          // 到期快速失败为可信本地 503（SEAT/LEGACY_QUEUE_TIMEOUT 族），
+          // comboAttemptLoop 按瞬态换席轮转——池语义：哪里有资源去哪排。
+          const seatMaxWaitMs = resolveSeatQueueSwapBudgetMs(maxWaitMs);
+          const seatClampBinding = seatMaxWaitMs < maxWaitMs;
           const gateStartedAt = Date.now();
           const releaseAccountSemaphore = await acquireConcurrencyGates(
             [
@@ -386,13 +397,13 @@ export async function executeProviderRequest(
               },
             ],
             {
-              timeoutMs: maxWaitMs,
+              timeoutMs: seatMaxWaitMs,
               maxQueueSize: resilienceSettings.requestQueue.maxQueueDepth,
               signal: streamController.signal,
             }
-          ).catch(rethrowAdmissionError);
-          const remainingAfterGate = remainingQueueBudgetMs(maxWaitMs, gateStartedAt);
-          trace("post_semaphore", { maxWaitMs, remainingAfterGate });
+          ).catch((error: unknown) => rethrowAdmissionError(error, seatClampBinding));
+          const remainingAfterGate = remainingQueueBudgetMs(seatMaxWaitMs, gateStartedAt);
+          trace("post_semaphore", { maxWaitMs, seatMaxWaitMs, remainingAfterGate });
           updatePendingScope(pendingScope, {
             stage: "waiting_rate_limit",
           });

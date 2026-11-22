@@ -2097,6 +2097,8 @@ Fork-only operational knobs (nnd fork; re-registered nnd.48 after the v3.8.53 me
 | `OMNIROUTE_BASE_STREAM_READINESS` | unset | Base stream readiness gate override for `anthropic-compatible*` executors (fork #77/#80 family): `0` disables the gate, `auto` scales the deadline from request body size, a positive number fixes it in ms; unset keeps the glm-identical default gate. Used by open-sse/executors/baseStreamReadiness.ts. |
 | `OMNIROUTE_BLOCKED_POOL_STATUS` | unset | Blocked-pool response status operator override (fork #161 × upstream #16319 fusion): when set it wins over the transient-lock 429 / quota-wall 503 split. Used by open-sse/services/combo/comboAttemptLoop.ts. |
 | `OMNIROUTE_POOL_WAIT_CAP_MS` | unset | Opt-in bounded park (ms) for in-memory model locks (nnd.30 #89, .53 fusion): requests past the cap get the honest blocked-pool response instead of parking further; quota/auth walls are excluded. Used by open-sse/services/combo/comboAttemptLoop.ts. |
+| `OMNIROUTE_SEAT_QUEUE_SWAP_MS` | `30000` | Per-seat queue-wait clamp (nnd.49 ⑤, iid 250): saturated seats fail fast into next-seat rotation; clamped [1000, 300000]. Used by open-sse/handlers/chatCore/queueBudget.ts. |
+| `OMNIROUTE_SEAT_QUEUE_SWAP` | `1` | Master switch for the seat queue clamp: `0` restores pre-nnd.49 queue-wait behavior without a rebuild. |
 
 ## Session tracking
 

@@ -250,7 +250,6 @@ export function createStreamTiming(options: StreamTimingOptions = {}): StreamTim
   // the first content delta, so past the early window every frame is probed
   // (cheap via the prefilter, see observeContent).
   const contentDecoder = new TextDecoder();
-  let contentProbed = 0;
   const carriesContent = (bytes: Uint8Array): boolean =>
     sseChunkCarriesContent(contentDecoder.decode(bytes));
   const timing: StreamTiming = {
@@ -319,7 +318,6 @@ export function createStreamTiming(options: StreamTimingOptions = {}): StreamTim
     },
     observeContent(bytes) {
       if (this.firstContentAt !== null) return;
-      contentProbed += 1;
       // Past the 64-frame early window, probe EVERY frame — sseChunkCarries-
       // Content's substring prefilter (nnd.44 ②-fix) makes a negative probe
       // ~one decode + one includes(), so a deep-think prefix costs almost

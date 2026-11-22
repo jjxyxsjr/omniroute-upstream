@@ -130,6 +130,7 @@ import {
 import { isEmptyStreamSiblingRecoveryEnabled } from "../streamRecovery.ts";
 import { waitForCooldownAwareRetry } from "../../../src/sse/services/cooldownAwareRetry.ts";
 import { isVertexSharedCapacityResponse } from "../vertexSharedCapacity.ts";
+import { getTrustedLocalRateLimitResponse } from "../rateLimitManager/errors.ts";
 
 /**
  * Executes an admitted target with configured retries and response validation. Returns a
@@ -1359,7 +1360,12 @@ export async function executeTargetAttempt(
     // /v1/messages 经 src handleChat 进来的主河道）。质量 502（nnd.19 教训）
     // 与 body-specific 400 两个姊妹分支故意不喂；recordCrashFailure 内部
     // 仅记 5xx 且含签名归一化。
-    recordCrashFailure(provider, errorText || String(result.status), result.status);
+    // nnd.49 ⑤ (iid 250)：可信本地限流失败（含 SEAT_QUEUE_TIMEOUT 503）同样
+    // 不喂——本地排队不是上游崩溃；否则饱和事件的换席 503 洪峰会把熔断
+    // 误触成全池断路（与换席语义正相反）。
+    if (getTrustedLocalRateLimitResponse(result) === null) {
+      recordCrashFailure(provider, errorText || String(result.status), result.status);
+    }
     state.lastStatus = result.status;
     // nnd.20 → 上游收编（nnd.49 G1 采上游形态）：上游版本把退出挪到
     // lockout/cooldown 记账之后（耗尽预算的 target 与前序同样计费）；

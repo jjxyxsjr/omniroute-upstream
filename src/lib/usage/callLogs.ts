@@ -47,11 +47,7 @@ import {
   resolveUsageProvenance,
 } from "./callContentProvenance";
 import { isNoLog } from "../compliance/noLog";
-import {
-  parseStoredPayload,
-  protectErrorPayloadForLog,
-  protectPayloadForLog,
-} from "../logPayloads";
+import { parseStoredPayload } from "../logPayloads";
 import { pickDisplayValue } from "@/shared/utils/maskEmail";
 import {
   getCallLogsDir,
