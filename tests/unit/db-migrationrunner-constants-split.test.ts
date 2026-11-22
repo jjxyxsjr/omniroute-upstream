@@ -77,10 +77,10 @@ describe("migrationRunner/constants — exact small-table snapshots", () => {
 // ── large tables — count + shape + spot-checks (corruption guard) ─────────────
 
 describe("migrationRunner/constants — large-table integrity", () => {
-  // nnd.49 (v3.8.54 merge): upstream's 111-entry array + the fork's four 9xxx
-  // entries = 115. The fork block stays the array tail (slice(-4) below).
-  it("RENAMED_MIGRATION_COMPATIBILITY has 115 well-formed entries", () => {
-    assert.equal(RENAMED_MIGRATION_COMPATIBILITY.length, 115);
+  // nnd.49 (.54+.55 合并)：上游 113 条 + fork 四条 9xxx 殿后 = 117（实跑核）。
+  // The fork block stays the array tail (slice(-4) below).
+  it("RENAMED_MIGRATION_COMPATIBILITY has 117 well-formed entries", () => {
+    assert.equal(RENAMED_MIGRATION_COMPATIBILITY.length, 117);
     assert.deepEqual(
       RENAMED_MIGRATION_COMPATIBILITY.filter(
         (entry) => entry.fromName === "usage_history_calculated_cost"

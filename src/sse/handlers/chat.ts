@@ -1,4 +1,4 @@
-import { hasQoderCallerTools } from "@omniroute/open-sse/services/qoderCapabilities";
+import { requiresQoderHttpTransport } from "@omniroute/open-sse/services/qoderCapabilities";
 import { getRequestedModelEndpointMismatch } from "@/lib/providerModels/modelEndpointGuard";
 import { randomUUID } from "crypto";
 import { resolveChatRequestBody } from "./requestBody";
@@ -42,6 +42,7 @@ import {
 import { estimateTokens } from "@omniroute/open-sse/services/contextManager.ts";
 import { maybeForceClientStreaming } from "@omniroute/open-sse/handlers/chatCore/forceClientStreaming";
 import { createLifecycle, markFailed } from "@omniroute/open-sse/handlers/chatCore/requestLifecycle";
+import { getCodexPlanType } from "@omniroute/open-sse/services/codexPlanEligibility.ts";
 import { getCombo, getComboForModel, getModelInfo } from "../services/model";
 import { stripContextWindowSuffix } from "@omniroute/open-sse/services/model.ts";
 import { resolveBareModelToConnectionDefault } from "@omniroute/open-sse/services/model.ts";
@@ -1273,7 +1274,7 @@ async function handleChatImplementation(
         resolvedModel,
         {
           connectionRestrictionSources: restrictions.sources,
-          requireToolCalling: hasQoderCallerTools(body),
+          requireToolCalling: requiresQoderHttpTransport(body),
           sessionKey: sessionAffinityKey,
           preferredConnectionIds: apiKeyInfo?.preferredConnections ?? null,
           ...(target?.allowRateLimitedConnection ? { allowRateLimitedConnections: true } : {}),
@@ -1750,8 +1751,10 @@ async function handleSingleModelChat(
             // A probe stays a probe through the redirect, so each target is gated as one.
             automatedProbe: runtimeOptions.automatedProbe === true,
             authorizationContextModel: runtimeOptions.authorizationContextModel ?? modelStr,
-            forcedConnectionId: runtimeOptions?.forcedConnectionId ?? null,
-            allowedConnectionIds: null,
+            // The redirected combo's own target pin and allow-list win over the caller's pin.
+            forcedConnectionId:
+              resolvedTarget?.connectionId ?? runtimeOptions?.forcedConnectionId ?? null,
+            allowedConnectionIds: resolvedTarget?.allowedConnectionIds ?? null,
             comboStepId: null,
             comboExecutionKey: null,
             skipUpstreamRetry: resolvedTarget?.failoverBeforeRetry === true,
@@ -1954,6 +1957,7 @@ async function handleSingleModelChat(
   // without cooling or excluding its connection ID; never replay a successful response.
   let staleCodexReselected = false;
   let accountFallbacks = 0;
+  let selectedConnectionPlan: string | null = null;
   let sameAccountRetries = 0;
   let routingWaitMs = 0;
   const accountFallbackReasons: string[] = [];
@@ -1965,6 +1969,7 @@ async function handleSingleModelChat(
   };
   const routingTelemetry = () => ({
     accountFallbacks,
+    selectedConnectionPlan,
     accountFallbackReasons,
     sameAccountRetries,
     routingWaitMs,
@@ -2040,7 +2045,7 @@ async function handleSingleModelChat(
           model,
           {
             connectionRestrictionSources: restrictions.sources,
-            requireToolCalling: hasQoderCallerTools(body),
+            requireToolCalling: requiresQoderHttpTransport(body),
             sessionKey: museOwner ? null : occupancySessionKey,
             preferredConnectionIds: apiKeyInfo?.preferredConnections ?? null,
             reserveOAuthSession: true,
@@ -2221,6 +2226,8 @@ async function handleSingleModelChat(
           excludedConnectionIds.size > 0
             ? Array.from(excludedConnectionIds)[excludedConnectionIds.size - 1]
             : null;
+        // No account was selected for this response; don't report a previous attempt's plan.
+        selectedConnectionPlan = null;
         // #72 (nnd.38 restore): when the failure that exhausted the pool was a
         // stream-readiness timeout, pass through the gate's typed 504
         // (STREAM_READINESS_TIMEOUT + Retry-After + any-byte-at header) rather
@@ -2255,6 +2262,9 @@ async function handleSingleModelChat(
         }
         pendingStreamRetryConnectionId = null;
       }
+      // Refresh on every selected credential so fallback never reports a stale plan.
+      selectedConnectionPlan =
+        provider === "codex" ? getCodexPlanType(credentials.providerSpecificData) : null;
       const accountId = credentials.connectionId.slice(0, 8);
       const releaseOAuthSession = credentials.releaseOAuthSession ?? (() => {});
       // Undefined whenever the lease flag is off, which makes every release/hold below a no-op.
@@ -2293,16 +2303,23 @@ async function handleSingleModelChat(
         requestBody = { ...body, model: modelStr };
       }
       if (!runtimeOptions.reasoningDecision && runtimeOptions.reasoningIntent) {
-        const connectionRouting = await applyConnectionReasoningRule({
-          requestBody,
-          provider,
-          effectiveModel,
-          credentials,
-          apiKeyInfo,
-          reasoningIntent: runtimeOptions.reasoningIntent,
-          reasoningDecision: runtimeOptions.reasoningDecision,
-          requestRoutingTags: runtimeOptions.reasoningRequestTags,
-        }).catch(agyLease.releasingRethrow(leaseId));
+        let connectionRouting;
+        try {
+          connectionRouting = await applyConnectionReasoningRule({
+            requestBody,
+            provider,
+            effectiveModel,
+            credentials,
+            apiKeyInfo,
+            reasoningIntent: runtimeOptions.reasoningIntent,
+            reasoningDecision: runtimeOptions.reasoningDecision,
+            requestRoutingTags: runtimeOptions.reasoningRequestTags,
+          }).catch(agyLease.releasingRethrow(leaseId));
+        } catch (error) {
+          // The slot was taken above; a rule-store error must not keep the account occupied.
+          releaseOAuthSession();
+          throw error;
+        }
         if (connectionRouting.response) {
           releaseOAuthSession();
           agyLease.release(leaseId);
@@ -2558,6 +2575,8 @@ async function handleSingleModelChat(
         correlationId: rotationAttributionOn ? (runtimeOptions?.correlationId ?? null) : null,
       });
 
+      // An in-pipeline account rotation rewrites refreshedCredentials, not credentials.
+      const servedConnectionId = refreshedCredentials?.connectionId || credentials.connectionId;
       if (result.success) {
         // nnd.43 #188 (iid 224 white-hit root fix A+B): a successful request
         // does not erase a quota wall the upstream declared open until a
@@ -2575,11 +2594,13 @@ async function handleSingleModelChat(
         // response (superseded selection) must not clear locks / mark quota
         // healthy either. Both guards compose; clearing uses our #188
         // exempting variant instead of upstream's plain clearModelLock.
+        // nnd.49 (.55 半场)：锁/健康标记随上游改挂 servedConnectionId（管线内
+        // 轮换已改写 refreshedCredentials，老 credentials.connectionId 会标错号）。
         const isInternalTestProbe =
           request?.headers?.get?.("x-internal-test") === "combo-health-check";
         if (!isInternalTestProbe && isCodexResponseCurrent(result.response, true)) {
-          clearModelLockExemptingUpstreamResets(provider, credentials.connectionId, model);
-          markQuotaHealthy(credentials.connectionId);
+          clearModelLockExemptingUpstreamResets(provider, servedConnectionId, model);
+          markQuotaHealthy(servedConnectionId);
         }
         // Acquired probes were settled inside execute(); other successes settle here or in combo.
         if (
@@ -2595,7 +2616,7 @@ async function handleSingleModelChat(
         if (telemetry) telemetry.endPhase();
         const successResponse = withRoutingTelemetry(
           museOwner ? muse.museRecordOutput(museOwner, result.response) : result.response,
-          credentials?.connectionId
+          servedConnectionId
         );
         if (requestBody.stream === true) {
           return inheritResponsePolicies(

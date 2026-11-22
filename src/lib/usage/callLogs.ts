@@ -1010,6 +1010,7 @@ async function publishCallLogDetail(prepared: PreparedCallLogRow): Promise<void>
   let detailState = prepared.detailState;
   if (buildDetailArtifact) {
     const id = String(logEntry.id);
+    let published = false;
     try {
       // nnd.49 (v3.8.54 merge) fusion here:
       // - upstream's disk-room guard adopted: a skipped write ends like a failed
@@ -1023,15 +1024,19 @@ async function publishCallLogDetail(prepared: PreparedCallLogRow): Promise<void>
             (logEntry.chunkTiming as ChunkTimingSample | null | undefined) ?? null
           )
         : null;
-      if (artifactResult && publishPendingCallLogDetail(db, id, artifactResult)) {
-        detailState = "ready";
+      // nnd.49 融合：上游 published 标志（finally 悬挂游标清理）× 我方 detailState
+      // 追踪（continuation 桥清理）+ nnd.44 ②b chunk 计时搭车三态并存。
+      if (artifactResult) {
+        published = publishPendingCallLogDetail(db, id, artifactResult);
+        if (published) detailState = "ready";
       }
       if (artifactResult?.chunkStats) {
         updateCallLogChunkTimingColumns(db, id, artifactResult.chunkStats);
       }
     } finally {
-      // A null result or a thrown write must not strand the export cursor.
-      failPendingCallLogDetail(db, id);
+      // A null result, a thrown write or a publish that lost its pending window must not strand
+      // the export cursor. A successful publish already left 'pending', so it needs no UPDATE.
+      if (!published) failPendingCallLogDetail(db, id);
     }
   }
 
