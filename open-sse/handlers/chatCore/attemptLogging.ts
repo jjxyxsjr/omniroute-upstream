@@ -376,7 +376,6 @@ export type PersistAttemptLogsContext = {
    * call site (streaming completion AND the many non-stream error exits)
    * reports queueing without threading the value through each one.
    */
-  getQueueWaitMs?: () => number | null;
   /**
    * nnd.34 #93 (deploy/docs/157 §六-1): lazily-read wire-form head of the
    * error response (first 512 chars, escape forms preserved — captured in
@@ -570,7 +569,6 @@ export function persistAttemptLogs(args: PersistAttemptLogsArgs, ctx: PersistAtt
     apiKeyInfo,
     noLogEnabled,
     correlationId,
-    getQueueWaitMs,
     getErrorRawHead,
     modelPinned,
     sessionTag,
@@ -695,7 +693,8 @@ export function persistAttemptLogs(args: PersistAttemptLogsArgs, ctx: PersistAtt
           (pipelinePayloads.streamChunks as { client?: string[] } | undefined) ?? {};
         pipelinePayloads.streamChunks = {
           ttftMs: nonNegativeMs(ttftMs),
-          queueWaitMs: nonNegativeMs(getQueueWaitMs?.()),
+          // nnd.49 R2: fork 闭包通道（2g-a #94）摘除——统一走上游 ALS dispatch 戳通道
+          queueWaitMs: queueWaitMsFromDispatch(readUpstreamDispatchedAt(), startTime),
           ...existingStreamChunks,
           client: [...earlyClientBytes, ...(existingStreamChunks.client ?? [])],
         };
@@ -752,10 +751,8 @@ export function persistAttemptLogs(args: PersistAttemptLogsArgs, ctx: PersistAtt
                 : null,
           }
         : null,
-    // 2g-a: the nnd.31 rebuild dropped this entry-level field (only the
-    // streamChunks copy survived), silencing queue_wait_ms for three days —
-    // restored (#94). Lazily read so every error exit reports it too.
-    queueWaitMs: nonNegativeMs(getQueueWaitMs?.()),
+    // nnd.49 R2: queue_wait 统一上游 ALS 通道（upstreamDispatchedAt 上方已读）。
+    queueWaitMs: queueWaitMsFromDispatch(upstreamDispatchedAt, startTime),
     // nnd.34 #93 (157 §六-1): wire-form error head, pre-JSON.parse — lazily
     // read so every error exit persists it without threading values through.
     errorRawHead: (() => {

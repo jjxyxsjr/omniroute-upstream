@@ -1089,8 +1089,6 @@ async function handleChatCoreInner({
       // client explicitly sent x-omniroute-session-id. The raw header remains a
       // fallback for any caller that somehow bypassed conversationId resolution.
       sessionTag: conversationId || explicitSessionIdHeader,
-      getQueueWaitMs: () =>
-        upstreamDispatchedAt !== null ? upstreamDispatchedAt - startTime : null,
       getErrorRawHead: () => errorRawHead,
       // #12150 P1b surface 1: undefined for every non-video request (byte-identical
       // to before this param existed) — see applyVideoBridgeLogRedaction.
