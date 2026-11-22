@@ -888,12 +888,6 @@ export function createSSEStream(options: StreamOptions = {}) {
   // #16927 opt-in: keep probing for late visible output past the first 64 chunks (fail
   // closed: any flag-resolution error keeps the release 64-chunk window).
   const timing: StreamTiming = createStreamTiming({ probeLateOutput: isLateOutputProbeEnabled() });
-  // nnd.44 ②a (#227 fix): mark the byte moment AT CONSTRUCTION — construction
-  // time is the "upstream accepted (headers)" instant first_byte_at documents;
-  // the transform's own markByte() is the lower-bound fallback (only records
-  // while unset). Without this the two columns collapse to one instant.
-  timing.markByte();
-
   // Drop internal commentary-phase Responses output before forwarding (#6199).
   // Explicit option wins; otherwise read the feature flag (default on) — resolved once per stream.
   const shouldDropResponsesCommentary =
@@ -1169,16 +1163,12 @@ export function createSSEStream(options: StreamOptions = {}) {
   };
   let streamTimedOut = false;
   const claudeEmptyResponseLifecycle = createClaudeEmptyResponseLifecycle();
-  // #12398: "any upstream chunk ever arrived" for the truly-empty abort below.
-  // nnd.48 DR: upstream used `timing.firstByteAt !== null` as that signal, but
-  // fork nnd.44 ②a (#227) marks the byte moment AT CONSTRUCTION (headers-
-  // accepted instant), so firstByteAt is always set and the zero-byte abort
-  // never fired — a truly empty stream completed as a fabricated 200. Track
-  // real chunk arrival locally instead; firstByteAt keeps its ②a audit meaning.
-  let sawUpstreamChunk = false;
+  // #12398: `timing.firstByteAt` doubles as "any upstream chunk ever arrived".
+  // nnd.49 R3 成对回退：#227 建流刻标记已零消费者（first_forward_at 走 chatCore
+  // getUpstreamDispatchedAt 闭包），firstByteAt 恢复上游「真实首块」语义。
   const shouldAbortClaudeStream = () =>
     clientExpectsClaudeStream &&
-    shouldAbortEmptyClaudeStream(claudeEmptyResponseLifecycle, sawUpstreamChunk);
+    shouldAbortEmptyClaudeStream(claudeEmptyResponseLifecycle, timing.firstByteAt !== null);
   // `event:` framing is only part of the SSE protocol for OpenAI Responses API
   // and Claude Messages API passthrough; a plain OpenAI Chat-Completions-format
   // client has no `event:` field at all, so it is dropped to stop upstream
@@ -1680,7 +1670,6 @@ export function createSSEStream(options: StreamOptions = {}) {
       transform(chunk, controller) {
         if (streamTimedOut) return;
         const now = Date.now();
-        sawUpstreamChunk = true; // nnd.48 DR: real-arrival signal for the #12398 truly-empty abort (see declaration).
         timing.markByte();
         lastChunkTime = now;
         const nextPendingLineBytes = advancePendingLineBytes(pendingLineBytes, chunk);
