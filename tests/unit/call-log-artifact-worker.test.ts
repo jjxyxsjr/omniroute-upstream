@@ -347,7 +347,14 @@ test("#20449 an unusable module URL skips module-relative workers instead of gue
           return fs.existsSync(candidate);
         },
       });
-      assert.deepEqual(resolved, { workerFile: cwdTs, execArgv: [] }, moduleUrl);
+      // nnd.49 DR (fork 保留 tsx loader)：.ts worker 源走 tsx/esm——裸 node
+      // strip-types 解不了无扩展名 import（piiSanitizer 等），dev/test 语境
+      // worker 静默不写。上游 #20449 原断言 execArgv:[] 属上游 native-TS 形态。
+      assert.deepEqual(
+        resolved,
+        { workerFile: cwdTs, execArgv: ["--import", "tsx/esm"] },
+        moduleUrl
+      );
       assert.ok(
         probed.every((candidate) => candidate.startsWith(layoutRoot)),
         `only cwd-relative candidates are probed for ${moduleUrl}: ${probed.join(", ")}`

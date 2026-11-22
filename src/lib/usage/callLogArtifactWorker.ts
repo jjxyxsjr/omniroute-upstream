@@ -26,7 +26,11 @@ import { parentPort } from "node:worker_threads";
   }
 }
 
-import { protectErrorPayloadForLog, protectPayloadForLog } from "../logPayloads.ts";
+import {
+  protectErrorPayloadForLog,
+  protectRequestBodyForLog,
+  protectPayloadForLog,
+} from "../logPayloads.ts";
 import {
   writeCallArtifact,
   type CallLogArtifact,
@@ -48,7 +52,10 @@ import { aggregateChunkTiming, type ChunkTimingAggregates, type ChunkTimingSampl
  */
 function protectArtifactBodiesInPlace(artifact: CallLogArtifact): void {
   if (artifact.requestBody !== null && artifact.requestBody !== undefined) {
-    artifact.requestBody = protectPayloadForLog(artifact.requestBody);
+    // nnd.49：requestBody 用 protectRequestBodyForLog（含 inline 图片 redact——
+    // 上游 #inline-image 测试暴露 nnd.42① worker 化以来漏了这层：大截图曾以
+    // 原样进 artifact）。响应体仍走 protect(Payload/Error) 原链。
+    artifact.requestBody = protectRequestBodyForLog(artifact.requestBody);
   }
   const failedResponse = Number(artifact.summary?.status) >= 400;
   if (artifact.responseBody !== null && artifact.responseBody !== undefined) {
