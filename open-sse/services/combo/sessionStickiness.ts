@@ -67,6 +67,8 @@ import type { ResolvedComboTarget } from "./types.ts";
 export const STICKINESS_HEADROOM_THRESHOLD = 0.15;
 
 /**
+ * nnd.49 融合判定＝保我方（DR 见 155）：上游 .54 将 TTL 定回 15 min 固定值并
+ * 明确解耦 sessionManager env——方向冲突按「生产验证过的故意行为保我方」裁。
  * Sticky-binding TTL. Was 15 min (aligned with sessionManager) — but coding-agent
  * turns regularly space 20-40 min apart (thinking, tool execution, user reading
  * the diff). Every expiry forced the next turn onto a cold-prefix account
@@ -74,6 +76,8 @@ export const STICKINESS_HEADROOM_THRESHOLD = 0.15;
  * production data). Now env-tunable, default 60 min, still bounded by
  * MAX_ENTRIES LRU + the headroom/terminal/quota gates so a long-lived pin can
  * never hold a dead connection.
+ * 上游解耦洞察成立：OMNIROUTE_SESSION_TTL_MIN 只管 sessionManager 映射；
+ * combo 绑定走独立 env OMNIROUTE_STICKINESS_TTL_MIN（默认 60）。
  */
 const TTL_MS = resolveTtlMsFromEnv("OMNIROUTE_STICKINESS_TTL_MIN", 60);
 
@@ -84,6 +88,7 @@ const MAX_ENTRIES = 500;
 
 interface StickyEntry {
   connectionId: string;
+  modelStr?: string;
   createdAt: number;
   lastUsedAt: number;
   /** Combo identity that owns this binding (matches `scopeMessageHash` namespace). */
@@ -367,22 +372,51 @@ function evict(): void {
 export function recordStickyBinding(
   messageHash: string,
   connectionId: string,
-  namespace?: string
+  namespace?: string,
+  modelStr?: string
 ): void {
   const existing = stickyMap.get(messageHash);
   if (existing) {
     existing.connectionId = connectionId;
+    existing.modelStr = modelStr;
     existing.lastUsedAt = Date.now();
     if (namespace) existing.namespace = namespace;
   } else {
     evict();
     stickyMap.set(messageHash, {
       connectionId,
+      ...(modelStr ? { modelStr } : {}),
       createdAt: Date.now(),
       lastUsedAt: Date.now(),
       ...(namespace ? { namespace } : {}),
     });
   }
+}
+
+/**
+ * Record the successful attempt's sticky binding. Every strategy except `jev` keeps the
+ * pre-#15279 behavior exactly: bind the declared target connection, no namespace. `jev`
+ * binds the account that actually served (the selected-connection header) together with
+ * the model Jev chose, scoped to the combo, so the next turn stays on both.
+ */
+export function recordSuccessfulComboStickyBinding(
+  context: {
+    sticky: { messageHash: string | null };
+    combo: { name: string };
+    strategy: string;
+  },
+  declaredConnectionId: string | null | undefined,
+  effectiveConnectionId: string,
+  modelStr: string
+): void {
+  const { messageHash } = context.sticky;
+  if (!messageHash) return;
+  if (context.strategy !== "jev") {
+    if (declaredConnectionId) recordStickyBinding(messageHash, declaredConnectionId);
+    return;
+  }
+  if (!effectiveConnectionId) return;
+  recordStickyBinding(messageHash, effectiveConnectionId, context.combo.name, modelStr);
 }
 
 /** Remove a binding (e.g. after the connection is confirmed unhealthy). */
@@ -417,6 +451,28 @@ export function clearStickyBindingsForCombo(namespace: string): void {
  */
 export function peekStickyConnectionId(messageHash: string): string | null {
   return stickyMap.get(messageHash)?.connectionId ?? null;
+}
+
+/**
+ * Read the request's combo-scoped sticky binding without refreshing its TTL or
+ * clearing a live binding whose target has not been expanded into the current
+ * pool. An expired entry is evicted on read so peek-heavy callers (the Jev
+ * preview paths) keep the store self-cleaning even when no writer runs.
+ */
+export function peekSessionStickinessBinding(
+  messages: Array<{ role?: string; content?: unknown }> | null | undefined,
+  namespace?: string
+): { messageHash: string | null; connectionId: string | null; modelStr: string | null } {
+  const rawMessageHash = deriveMessageHash(messages);
+  if (!rawMessageHash) return { messageHash: null, connectionId: null, modelStr: null };
+  const messageHash = scopeMessageHash(rawMessageHash, namespace);
+  const entry = stickyMap.get(messageHash);
+  if (!entry) return { messageHash, connectionId: null, modelStr: null };
+  if (Date.now() - entry.lastUsedAt > TTL_MS) {
+    stickyMap.delete(messageHash);
+    return { messageHash, connectionId: null, modelStr: null };
+  }
+  return { messageHash, connectionId: entry.connectionId, modelStr: entry.modelStr ?? null };
 }
 
 /** Reset the entire store (for testing). */
@@ -519,7 +575,11 @@ export async function applySessionStickiness(
     const { connectionId } = existing;
 
     // Find the target that matches the sticky connection
-    const stickyIdx = orderedTargets.findIndex((t) => t.connectionId === connectionId);
+    const stickyIdx = orderedTargets.findIndex(
+      (target) =>
+        target.connectionId === connectionId &&
+        (!existing.modelStr || target.modelStr === existing.modelStr)
+    );
     if (stickyIdx === -1) {
       // Connection gone from pool — clear binding, fall through
       clearStickyBinding(messageHash);

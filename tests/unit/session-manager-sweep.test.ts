@@ -18,11 +18,14 @@ test("MAX_SESSIONS constant exists and is 200", () => {
   assert.equal(Number(match[1]), 200, "MAX_SESSIONS must be 200");
 });
 
-test("SESSION_TTL_MS is 15 minutes (15 * 60 * 1000)", () => {
+test("SESSION_TTL_MS resolves from OMNIROUTE_SESSION_TTL_MIN with the nnd.17 fork default of 60 minutes", () => {
   // nnd fork (nnd.17, 2026-09-06): production-verified stickiness TTL raised
   // 15→60 minutes (cache warmth — first-token p50 4.6s→3.2s), operator-tunable
   // via OMNIROUTE_SESSION_TTL_MIN. Upstream's literal 15*60*1000 assertion is
   // superseded by the fork default; guard the fork shape instead.
+  // nnd.49 (v3.8.54 merge): upstream adopted the env knob (PR 收编) with a
+  // 15-min default; the fork keeps 60 — implementation stays 60 and the
+  // behavioral tests below remain 60-min scale.
   assert.ok(
     src.includes('resolveTtlMsFromEnv("OMNIROUTE_SESSION_TTL_MIN", 60)'),
     "SESSION_TTL_MS should resolve from OMNIROUTE_SESSION_TTL_MIN with the nnd.17 fork default of 60 minutes"
@@ -276,7 +279,9 @@ test("cleanup timer is unref'd to avoid blocking process exit", () => {
 // ── Source-level: eviction uses lastActive not createdAt ──────────────────────
 
 test("eviction loop sorts by lastActive, not createdAt", () => {
-  const evictBlock = src.match(/while\s*\(sessions\.size\s*>\s*MAX_SESSIONS\)[\s\S]*?sessions\.delete\(oldestKey\)/);
+  const evictBlock = src.match(
+    /while\s*\(sessions\.size\s*>\s*MAX_SESSIONS\)[\s\S]*?sessions\.delete\(oldestKey\)/
+  );
   assert.ok(evictBlock, "hard-cap eviction loop must exist");
   assert.ok(
     evictBlock[0].includes("entry.lastActive"),

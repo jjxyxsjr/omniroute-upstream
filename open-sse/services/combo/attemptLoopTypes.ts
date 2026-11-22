@@ -28,6 +28,10 @@ export type ExecuteTargetResult = { ok: boolean; response?: Response } | null;
 export type AttemptLoopState = {
   orderedTargets: ResolvedComboTarget[];
   fallbackCount: number;
+  /** Readiness-deadline failures seen this run (sub-budget counter for
+   *  OMNIROUTE_COMBO_MAX_DEADLINE_FAILURES; only consulted when the env is
+   *  set — see clampDeadlineFailureBudget). nnd.20 溯源：fork 首创，上游收编。 */
+  deadlineFailures: number;
   recordedAttempts: number;
   comboErrors: ComboErrorEntry[];
   lastError: string | null;
@@ -51,9 +55,6 @@ export type AttemptLoopState = {
   earliestCircuitOpenRetryMs: number;
   /** Mutable attempt budget shared with dispatchWithCooldownRetry (Task 4). */
   globalAttempts: number;
-  /** nnd.20: readiness-deadline failure budget counter — consumed in
-   * executeTargetAttempt's failure classification; init/reset with the loop. */
-  deadlineFailures: number;
   /** Quota-trust accumulators; persist across set retries and cooldown re-dispatch. */
   observedFailure: boolean;
   allObservedFailuresQuota: boolean;
@@ -147,7 +148,7 @@ export type AttemptLoopDeps = {
   getWeightedStepKeyForTarget?: (target: ResolvedComboTarget) => string | null;
   universalHandoffConfig?: UniversalHandoffConfig;
   sourceFormat?: string | null;
-  relayOptions?: { sessionId?: string | null } | null;
+  relayOptions?: { sessionId?: string | null; apiKeyId?: string | null } | null;
   relayConfig?: ContextRelayConfig | null;
 };
 

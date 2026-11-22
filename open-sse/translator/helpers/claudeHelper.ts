@@ -1,6 +1,10 @@
 // Claude helper functions for translator
 import { DEFAULT_THINKING_CLAUDE_SIGNATURE } from "../../config/defaultThinkingSignature.ts";
-import { lookupReasoning, recordReplay } from "../../services/reasoningCache.ts";
+import {
+  buildToolCallCacheKey,
+  lookupReasoning,
+  recordReplay,
+} from "../../services/reasoningCache.ts";
 import { getModelTargetFormat } from "../../config/providerModels.ts";
 import { NON_ANTHROPIC_THINKING_PLACEHOLDER } from "../../utils/reasoningPlaceholder.ts";
 import { sanitizeToolId } from "./schemaCoercion.ts";
@@ -541,6 +545,70 @@ function bodyHasAnyCacheControl(body: ClaudeRequestBody): boolean {
   return false;
 }
 
+/** Marks the last block Anthropic accepts a breakpoint on, walking back from the
+ * tail: it rejects `cache_control` on thinking, redacted_thinking and blank text
+ * blocks, which would turn a working request into a 400. */
+function markLastCacheableBlock(
+  blocks: ClaudeContentBlock[],
+  cacheControl: { type: string; ttl?: string }
+): boolean {
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const block = blocks[i];
+    if (isThinkingLike(block) || !isNonEmptyClaudeBlock(block)) continue;
+    block.cache_control = { ...cacheControl };
+    return true;
+  }
+  return false;
+}
+
+/** Prompt-cache rescue for the pure claude→claude passthrough branch
+ * (chatCore passthrough-trust): marker-less Anthropic-format clients (e.g.
+ * Cursor) ship zero cache breakpoints through passthrough, re-billing the full
+ * prefix every turn. Injects breakpoints ONLY when the body carries none
+ * anywhere — a client that manages its own markers (Claude Code) is returned
+ * byte-untouched. Placement mirrors the standard heuristic:
+ *   - system tail: provider default TTL (system prompt changes rarely)
+ *   - second-to-last user turn + last assistant turn: conversation-tail TTL on
+ *     the stable rolling prefix (the last user turn stays unmarked — it is the
+ *     working set and would invalidate on every turn).
+ * Mutates in place and returns the same body reference. */
+export function ensurePassthroughCacheBreakpoints(
+  body: ClaudeRequestBody,
+  provider?: string | null
+): ClaudeRequestBody {
+  // Client already manages its cache markers — must stay byte-untouched.
+  if (bodyHasAnyCacheControl(body)) return body;
+
+  // Normalize string content to block arrays up front so markers attach to
+  // blocks and the passthrough body keeps one consistent shape.
+  const messages = Array.isArray(body.messages) ? body.messages : [];
+  for (const msg of messages) {
+    ensureMessageContentArray(msg);
+  }
+
+  if (Array.isArray(body.system)) {
+    markLastCacheableBlock(body.system, createDefaultClaudeCacheControl(provider));
+  }
+
+  const tailCacheControl = createClaudeTailCacheControl(provider);
+  const userTurnIndices: number[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    if (messages[i]?.role === "user") userTurnIndices.push(i);
+  }
+
+  if (userTurnIndices.length >= 2) {
+    const secondToLastUser = messages[userTurnIndices[userTurnIndices.length - 2]];
+    markLastCacheableBlock(ensureMessageContentArray(secondToLastUser), tailCacheControl);
+  }
+  // A thinking-only turn has nothing to mark, so take the closest earlier assistant turn.
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.role !== "assistant") continue;
+    if (markLastCacheableBlock(ensureMessageContentArray(messages[i]), tailCacheControl)) break;
+  }
+
+  return body;
+}
+
 // Prepare request for Claude format endpoints
 // - Cleanup cache_control (unless preserveCacheControl=true for passthrough)
 // - Filter empty messages
@@ -551,7 +619,7 @@ export function prepareClaudeRequest(
   provider: string | null = null,
   preserveCacheControl = false,
   model: string | null = null,
-  opts: { fallbackToHeuristicWhenNoMarkers?: boolean } = {}
+  opts: { fallbackToHeuristicWhenNoMarkers?: boolean; reasoningCacheScope?: string | null } = {}
 ): ClaudeRequestBody {
   // 0. Strip Anthropic `output_config` for providers that reject it on their
   // Claude-compatible endpoints (MiniMax). Must run before any downstream
@@ -608,9 +676,10 @@ export function prepareClaudeRequest(
     !noRedactedProviders.has(String(provider || "")) &&
     (supportsPromptCaching || modelTargetsClaude);
 
-  // #76 (nnd.26): per-node thinking-replay declaration overrides the provider-prefix
-  // assumption. "none" → synthesize nothing & leave replayed blocks untouched;
-  // "text" → force the plain-text branch (upstream needs non-empty thinking text).
+  // #76 (nnd.26) — per-node thinking-replay declaration (modelCompatOverrides
+  // entry field `thinkingReplay`) overrides the provider-prefix assumption:
+  //   "none" → synthesize nothing & leave replayed thinking blocks untouched
+  //   "text" → force the plain-text branch (upstream needs non-empty thinking text)
   const thinkingReplayOverride = getThinkingReplayOverride(provider, model);
   const redactedAllowed =
     supportsRedactedThinking &&
@@ -919,7 +988,9 @@ export function prepareClaudeRequest(
                 if (!text) {
                   const pairedToolUseId = toolUseIds[thinkingBlockIdx];
                   if (pairedToolUseId) {
-                    const cached = lookupReasoning(pairedToolUseId);
+                    const cached = lookupReasoning(
+                      buildToolCallCacheKey(opts.reasoningCacheScope, pairedToolUseId)
+                    );
                     if (cached) {
                       text = cached;
                       recordReplay();
@@ -955,9 +1026,6 @@ export function prepareClaudeRequest(
           if (thinkingReplayOverride === "none") {
             // #76: declared no-precursor — synthesize nothing (LKEAP-verified bare tool_use passes)
           } else if (redactedAllowed) {
-            console.info(
-              `[INJECT] kind=thinking_precursor mode=redacted provider=${provider} model=${model}`
-            );
             // Inject nothing (see dropUnsignedAnthropicThinking below).
           } else if (isKimiCoding) {
             content.unshift({
@@ -968,7 +1036,9 @@ export function prepareClaudeRequest(
             let text = "";
             const firstToolUseId = toolUseIds[0];
             if (firstToolUseId) {
-              const cached = lookupReasoning(firstToolUseId);
+              const cached = lookupReasoning(
+                buildToolCallCacheKey(opts.reasoningCacheScope, firstToolUseId)
+              );
               if (cached) {
                 text = cached;
                 recordReplay();
@@ -984,15 +1054,12 @@ export function prepareClaudeRequest(
     }
   }
 
-  // nnd.48 DR: upstream #18036 (.53) drops unsigned thinking blocks and never
-  // synthesizes the hardcoded redacted placeholder — adopted as the fork
-  // DEFAULT. But an explicit #76 node declaration overrides that default:
-  // "text" nodes need the injected plain thinking block to SURVIVE (it is
-  // unsigned by nature), and "none" nodes pin the client's blocks verbatim.
-  // Skip the drop whenever the node declares a replay mode.
-  if (supportsRedactedThinking && !thinkingReplayOverride) {
-    dropUnsignedAnthropicThinking(body);
-  }
+  // #76/nnd.48 DR: "text" and "none" node declarations skip this drop via
+  // redactedAllowed (an injected plain thinking block is unsigned by nature
+  // and must survive; "none" pins the client's blocks verbatim). An explicit
+  // "redacted" declaration means Anthropic-native handling, where dropping
+  // unsigned blocks IS the declared contract — upstream #18036 semantics.
+  if (redactedAllowed) dropUnsignedAnthropicThinking(body);
 
   // 3. Tools: remove all cache_control, add only to the last non-deferred tool
   // Tools with defer_loading=true cannot have cache_control (API rejects it)

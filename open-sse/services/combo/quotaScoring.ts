@@ -31,6 +31,7 @@ const RESET_AWARE_DEFAULTS = {
   weeklyWeight: 0.65,
   tieBandPercent: 5,
   exhaustionGuardPercent: 10,
+  noQuotaFloor: 0.5,
 };
 const RESET_WINDOW_DEFAULT_TIE_BAND_MS = 60_000;
 
@@ -50,6 +51,26 @@ function getPercentConfig(value: unknown, fallback: number): number {
   const numericValue = finiteNumberOrNull(value);
   if (numericValue === null) return fallback;
   return Math.max(0, Math.min(100, numericValue));
+}
+
+function getUnitConfig(value: unknown, fallback: number): number {
+  // null means "unset" here, matching resolveComboConfig(), which strips null
+  // before the cascade merge — Number(null) would otherwise turn it into 0.
+  if (value === null || value === undefined) return fallback;
+  const numericValue = finiteNumberOrNull(value);
+  if (numericValue === null) return fallback;
+  return Math.max(0, Math.min(1, numericValue));
+}
+
+/**
+ * nnd.49 D4 融合（18435，接续 003-arkscore / nnd.18）：无配额 fetcher 连接的
+ * 全局地板 env。优先级链＝per-combo resetAwareNoQuotaFloor > 本 env > 上游默认
+ * 0.5。clamp [0,1]——手滑值（2/-1）要么复活 Ark 钉死 bug 要么令连接永不可选。
+ * 每次解析现读（非模块级缓存），与既有测试动态设 env 的形态一致。
+ */
+function envResetAwareNoQuotaFloor(): number | null {
+  const raw = finiteNumberOrNull(Number(process.env.OMNIROUTE_RESET_AWARE_NO_QUOTA_FLOOR));
+  return raw != null ? Math.min(1, Math.max(0, raw)) : null;
 }
 
 function getWeightConfig(value: unknown, fallback: number): number {
@@ -89,6 +110,11 @@ export function resolveResetAwareConfig(config: Record<string, unknown> | null |
       ) / 100,
     quotaCacheTtlMs: getDurationConfig(config?.resetAwareQuotaCacheTtlMs, 0, 300_000),
     quotaCacheMaxStaleMs: getDurationConfig(config?.resetAwareQuotaCacheMaxStaleMs, 0, 3_600_000),
+    noQuotaFloor: getUnitConfig(
+      // nnd.49 D4 (18435)：per-combo 覆盖其上，未配置回落全局 env，再回落默认
+      config?.resetAwareNoQuotaFloor ?? envResetAwareNoQuotaFloor(),
+      RESET_AWARE_DEFAULTS.noQuotaFloor
+    ),
   };
 }
 
@@ -352,21 +378,10 @@ export function scoreResetAwareQuota(
   quota: unknown,
   config: ReturnType<typeof resolveResetAwareConfig>
 ) {
-  // 003-arkscore (003b, 2026-08-24 晚): providers without a quota fetcher (e.g.
-  // anthropic-compatible Ark) used to sit at the upstream 0.5 constant —
-  // outranking every real GLM session score and pinning traffic. The floor is
-  // dialable via OMNIROUTE_RESET_AWARE_NO_QUOTA_FLOOR so operators can tune the
-  // no-fetcher share WITHOUT rebuilding the image:
-  //   0.35 → joins the 30% tie band only once the best GLM account is ~half
-  //          drained (conservative, near-fallback);
-  //   0.65 → inside the band against HEALTHY accounts (sessionWeight=1 scores
-  //          ~0.9+), i.e. a standing ~1/(N+1) rotation share that grows as GLM
-  //          depletes (per-connection max_concurrent stays the hard fuse).
-  const rawFloor = finiteNumberOrNull(Number(process.env.OMNIROUTE_RESET_AWARE_NO_QUOTA_FLOOR));
-  // nnd.18: clamp to [0,1] — a typo like 2 or -1 would either outrank every real
-  // score (reviving the original Ark-pinning bug) or make the connection unselectable.
-  const noQuotaFloor = rawFloor != null ? Math.min(1, Math.max(0, rawFloor)) : null;
-  if (!quota || !isRecord(quota)) return { score: noQuotaFloor ?? 0.35 };
+  // nnd.49 D4 融合（18435）：003-arkscore 的 env 地板被上游收编为 per-combo
+  // resetAwareNoQuotaFloor；融合后优先级=config 覆盖 > 全局 env > 上游默认 0.5
+  //（env 回落逻辑见 resolveResetAwareConfig 的 envResetAwareNoQuotaFloor）。
+  if (!quota || !isRecord(quota)) return { score: config.noQuotaFloor };
   if (quota.limitReached === true) return { score: -Infinity };
 
   const {

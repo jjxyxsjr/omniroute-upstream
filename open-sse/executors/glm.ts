@@ -656,24 +656,35 @@ export class GlmExecutor extends DefaultExecutor {
         body: JSON.stringify(transformedBody),
         signal: combinedSignal || undefined,
       };
+      // nnd.49 fusion: v3.8.54 routes the wire transport through
+      // this.dispatchRequest (guarded redirect handling + connect guard, see
+      // executors/dispatchPin.ts) instead of a bare fetch. Keep that door on
+      // BOTH arms below so the guarded dispatch survives the merge — the
+      // bounded wrapper composes over it as its fetchImpl.
+      const dispatch = (
+        dispatchUrl: string,
+        dispatchOpts: RequestInit
+      ): Promise<Response> =>
+        this.dispatchRequest(dispatchUrl, dispatchOpts, input.credentials);
       // nnd.14: non-streaming requests previously had NO response-start bound (301s
       // client-timeout hangs, 2026-09-03 storm's 17 rows). Streaming keeps its existing
       // readiness/deadline machinery — only the non-stream fetch gets the direct bound.
       // nnd.22 补丁①: the bound is a TOTAL outer budget sized to the inner worst case,
-      // NOT a flat copy of the pooled window. The global fetch here is proxyFetch —
-      // its direct path already runs the two-segment logic internally (45s pooled
-      // poisoning probe → fresh socket up to the stream-readiness ceiling). The old
-      // flat 45s outer bound short-circuited all of that: non-stream bodies needing
-      // >45s to first byte got a single-shot wall on every rotated account
-      // (2026-09-10 11:25-12:05 BJ storm, 124KB context-handoff bodies on
-      // glm-5.3-flash). Worst case now = pooled + fresh + 5s slack (prod ≈170s),
-      // preserving nnd.14's anti-hang intent.
+      // NOT a flat copy of the pooled window. The dispatch above resolves to the
+      // ambient patched fetch (proxyFetch) — its direct path already runs the
+      // two-segment logic internally (45s pooled poisoning probe → fresh socket up
+      // to the stream-readiness ceiling). The old flat 45s outer bound short-circuited
+      // all of that: non-stream bodies needing >45s to first byte got a single-shot
+      // wall on every rotated account (2026-09-10 11:25-12:05 BJ storm, 124KB
+      // context-handoff bodies on glm-5.3-flash). Worst case now = pooled + fresh
+      // + 5s slack (prod ≈170s), preserving nnd.14's anti-hang intent.
       response = input.stream
-        ? await fetch(url, fetchOpts)
+        ? await dispatch(url, fetchOpts as RequestInit)
         : await directFetchWithBoundedResponseStart(
             url,
             fetchOpts as RequestInit,
-            fetch,
+            (dispatchUrl, dispatchOpts) =>
+              dispatch(dispatchUrl as string, dispatchOpts as RequestInit),
             // nnd.35 #96: bind the body (fetchOpts.body is the serialized
             // transformedBody) so the floor carries #88 volume tiers +
             // reasoning-effort awareness — the bare call flat-45s'ed large
@@ -700,7 +711,8 @@ export class GlmExecutor extends DefaultExecutor {
         model: input.model,
         body: transformedBody,
         fetchOptions: { method: "POST", headers, signal: combinedSignal || undefined },
-        fetchFn: (fetchUrl, fetchOpts) => fetch(fetchUrl, fetchOpts),
+        fetchFn: (fetchUrl, fetchOpts) =>
+          this.dispatchRequest(fetchUrl, fetchOpts, input.credentials),
         log: input.log,
       });
       response = recovery.response;
@@ -712,7 +724,8 @@ export class GlmExecutor extends DefaultExecutor {
         model: input.model,
         body: transformedBody,
         fetchOptions: { method: "POST", headers, signal: combinedSignal || undefined },
-        fetchFn: (fetchUrl, fetchOpts) => fetch(fetchUrl, fetchOpts),
+        fetchFn: (fetchUrl, fetchOpts) =>
+          this.dispatchRequest(fetchUrl, fetchOpts, input.credentials),
         serializeBody: (value) => JSON.stringify(value),
         strippedFields: new Set<string>(),
         log: input.log,
