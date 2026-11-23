@@ -44,16 +44,22 @@ type SharpFactory = {
   (opts: SharpCreateOptions): { png(): SharpInstance; jpeg(opts?: { quality?: number }): SharpInstance };
 };
 
+// nnd.49：门已内化为 opt-in（PR #18740 收编），直调 walker 的用例在此统一开门；
+// env-contract 用例自带 env 对象不受影响。
+process.env.OMNIROUTE_IMAGE_NORMALIZATION = "1";
+
 const sharp = (await import("sharp").then((m) => m.default ?? m).catch(() => null)) as
   | SharpFactory
   | null;
 
-test("2c env switch: default on; 0/false disables; 1/true enables", () => {
-  assert.equal(resolveVisionImageNormalization({}), true);
+test("2c env switch (nnd.49 DR 155#35): opt-in default off; 1/true enables; 0/false explicit off", () => {
+  // nnd.49：上游收编 PR #18740 后 opt-in（unset=off）。生产保持默认开=
+  // 生产 env 下发 OMNIROUTE_IMAGE_NORMALIZATION=1（切换补丁单在册）。
+  assert.equal(resolveVisionImageNormalization({}), false);
   assert.equal(resolveVisionImageNormalization({ OMNIROUTE_IMAGE_NORMALIZATION: "0" }), false);
   assert.equal(resolveVisionImageNormalization({ OMNIROUTE_IMAGE_NORMALIZATION: "false" }), false);
   assert.equal(resolveVisionImageNormalization({ OMNIROUTE_IMAGE_NORMALIZATION: "1" }), true);
-  assert.equal(resolveVisionImageNormalization({ OMNIROUTE_IMAGE_NORMALIZATION: "" }), true);
+  assert.equal(resolveVisionImageNormalization({ OMNIROUTE_IMAGE_NORMALIZATION: "" }), false);
 });
 
 const sharpMissing = !sharp && "sharp native module unavailable on this host — vision normalization cases run in CI/container";

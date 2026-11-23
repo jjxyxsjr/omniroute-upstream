@@ -20,17 +20,23 @@ const tunedConfig = resolveResetAwareConfig({
   resetAwareWeeklyWeight: 0,
 });
 
-test("no quota data defaults to the 0.35 floor (003-arkscore 003b)", () => {
+test("no quota data defaults to the upstream 0.5 floor (nnd.49 D4/18435 fusion)", () => {
+  // nnd.49 D4：003b 的 env 地板被上游收编为 per-combo resetAwareNoQuotaFloor，
+  // 优先级链＝combo config > OMNIROUTE_RESET_AWARE_NO_QUOTA_FLOOR > 上游默认 0.5。
+  // 生产现值经 env 下发 0.05（原 0.35 常量时代结束）。
+  const bare = resolveResetAwareConfig(null);
   for (const quota of [null, undefined, 42, "quota"]) {
-    const { score } = scoreResetAwareQuota(quota, config);
-    assert.equal(score, 0.35, `expected 0.35 floor for ${JSON.stringify(quota)}`);
+    const { score } = scoreResetAwareQuota(quota, bare);
+    assert.equal(score, 0.5, `expected 0.5 upstream floor for ${JSON.stringify(quota)}`);
   }
 });
 
 test("OMNIROUTE_RESET_AWARE_NO_QUOTA_FLOOR overrides the floor (003b dial)", () => {
   process.env.OMNIROUTE_RESET_AWARE_NO_QUOTA_FLOOR = "0.65";
   try {
-    const { score } = scoreResetAwareQuota(null, config);
+    // nnd.49 D4：env 在 resolveResetAwareConfig 内解析——设 env 后须重建 config
+    const dialConfig = resolveResetAwareConfig(null);
+    const { score } = scoreResetAwareQuota(null, dialConfig);
     assert.equal(score, 0.65, "env dial must set the no-data floor");
   } finally {
     delete process.env.OMNIROUTE_RESET_AWARE_NO_QUOTA_FLOOR;
