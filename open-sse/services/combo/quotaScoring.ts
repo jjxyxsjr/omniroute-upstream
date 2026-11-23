@@ -111,7 +111,11 @@ export function resolveResetAwareConfig(config: Record<string, unknown> | null |
     quotaCacheTtlMs: getDurationConfig(config?.resetAwareQuotaCacheTtlMs, 0, 300_000),
     quotaCacheMaxStaleMs: getDurationConfig(config?.resetAwareQuotaCacheMaxStaleMs, 0, 3_600_000),
     noQuotaFloor: getUnitConfig(
-      // nnd.49 D4 (18435)：per-combo 覆盖其上，未配置回落全局 env，再回落默认
+      // nnd.49 D4 (18435)：per-combo 覆盖其上，未配置回落全局 env，再回落默认。
+      // nnd.49b：上游把默认 0.5 写进了 DEFAULT_COMBO_CONFIG，级联后的 config 该键恒有值，
+      // 本 `??` 只对未经级联的 config（{} / null，即直调本函数的单测）生效；生产路径
+      // （applyStrategyOrdering → 两个 orderer）传入的都是级联 config，env 由
+      // comboConfig.ts 的 envResetAwareNoQuotaFloorLayer 注入默认层。
       config?.resetAwareNoQuotaFloor ?? envResetAwareNoQuotaFloor(),
       RESET_AWARE_DEFAULTS.noQuotaFloor
     ),

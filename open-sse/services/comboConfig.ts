@@ -311,6 +311,25 @@ export function resolveComboQueueDepth(config: Record<string, unknown> | null | 
 }
 
 /**
+ * nnd.49b (fix/coldstart-fallback-first，接续 003c / nnd.49 D4)：
+ * OMNIROUTE_RESET_AWARE_NO_QUOTA_FLOOR 是「无配额抓取器席位」reset-aware 静态分的全局旋钮。
+ * 上游 #18435 把地板收编为 per-combo 字段 resetAwareNoQuotaFloor，并把默认 0.5 写进
+ * DEFAULT_COMBO_CONFIG——级联合并后的 config 里该键因此恒有值（0.5），
+ * resolveResetAwareConfig 的 `config.resetAwareNoQuotaFloor ?? env` 永远到不了 env。
+ * 生产地板于是静默回到 0.5：按量付费兜底席（恒 0.5）反超一切健康 GLM 账号（满分上限 0.45），
+ * 每个组合重启后的首笔请求（rr 计数器=0、不轮转）由兜底领衔。
+ *
+ * env 只顶替「内置默认」这一层：comboDefaults / providerOverrides / combo.config 任一显式层
+ * 仍优先（显式配置优先的不变量不变）。未设或非法值 → 空对象，维持上游默认。每次现读
+ * （非模块级缓存）；clamp 与 quotaScoring.ts 的 envResetAwareNoQuotaFloor 同形，两处须同步改。
+ */
+function envResetAwareNoQuotaFloorLayer(): { resetAwareNoQuotaFloor?: number } {
+  const raw = Number(process.env.OMNIROUTE_RESET_AWARE_NO_QUOTA_FLOOR);
+  const floor = Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : null;
+  return floor === null ? {} : { resetAwareNoQuotaFloor: floor };
+}
+
+/**
  * Resolve effective config for a combo, applying cascade:
  *   DEFAULT_COMBO_CONFIG → settings.comboDefaults → settings.providerOverrides[provider] → combo.config
  *
@@ -343,6 +362,8 @@ export function resolveComboConfig(
 
   const merged = {
     ...DEFAULT_COMBO_CONFIG,
+    // nnd.49b：全局 env 只顶替内置默认层，其后的显式层照旧覆盖（见 envResetAwareNoQuotaFloorLayer）
+    ...envResetAwareNoQuotaFloorLayer(),
     ...cleanGlobal,
     ...cleanProviderOverride,
     ...cleanComboConfig,
@@ -384,6 +405,9 @@ export function resolveComboConfig(
 export function getDefaultComboConfig() {
   return {
     ...DEFAULT_COMBO_CONFIG,
+    // nnd.49b：与 resolveComboConfig 同层——无 settings 分支（resolveComboSetupConfig /
+    // roundRobinCombo）也从这里取默认，漏掉这里 env 在这些路径上同样失效。
+    ...envResetAwareNoQuotaFloorLayer(),
     // Mirror resolveComboConfig's opt-in flag so a deepEqual against the
     // default stays consistent (#10217 round-4 fix). With no cascade layer
     // setting the flag, it is a genuine non-opt-in → false.
