@@ -31,7 +31,22 @@ import { parseModel } from "../model.ts";
 import { getProviderAlias, resolveProviderId } from "../../../src/shared/constants/providers.ts";
 import { getCachedProviderConnections } from "../../../src/lib/db/readCache.ts";
 import { errorResponseWithComboDiagnostics } from "../../utils/error.ts";
+import { normalizeConnectionStatus } from "./comboPredicates.ts";
 import type { ComboLike } from "./types.ts";
+
+/**
+ * nnd.49（上游 v3.8.55 db53e1369b 暴露的 nnd.44①c 缺口）：终态账号
+ * （banned/deactivated/expired/credits_exhausted）到点不会恢复，其 ISO 锁
+ * 不是诚实的计划封禁恢复时刻——扫描时跳过，让空池落回 legacy 404。
+ * 刻意不含 rate_limited：锚定守护写 ISO 时不动 test_status，真实封禁载体
+ * 的 testStatus 通常为空/健康，把它也跳过会压制诚实 429。
+ */
+const TERMINAL_ACCOUNT_STATUSES = new Set([
+  "banned",
+  "deactivated",
+  "expired",
+  "credits_exhausted",
+]);
 
 /** Earliest FUTURE planned blackout (ISO encoding) among the combo's providers. */
 export async function findEarliestPlannedBlackout(
@@ -73,6 +88,13 @@ export async function findEarliestPlannedBlackout(
         ids.map((id) => getCachedProviderConnections({ provider: id, isActive: true }))
       );
       for (const connection of rows.flat()) {
+        // nnd.49：终态账号的 ISO 冷却不构成计划封禁（上游 db53e1369b 语义）
+        if (
+          TERMINAL_ACCOUNT_STATUSES.has(
+            normalizeConnectionStatus((connection as { testStatus?: unknown }).testStatus)
+          )
+        )
+          continue;
         const raw = (connection as { rateLimitedUntil?: unknown }).rateLimitedUntil;
         if (!isPlannedBlackoutRateLimitedUntil(raw)) continue;
         const untilMs = cooldownUntilMs(raw as string);
