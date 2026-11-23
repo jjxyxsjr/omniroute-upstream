@@ -1160,7 +1160,9 @@
     "tokensPageTitle": "Token",
     "tokensPageDescription": "Gửi token giữa các khóa API, chia sẻ mã mời và kết nối máy chủ cộng đồng.",
     "tokensServerUrlLabel": "URL máy chủ",
-    "table": "Bảng"
+    "table": "Bảng",
+    "localOnlyTitle": "Only available on the local machine",
+    "localOnlyDescription": "This feature is limited to the computer where OmniRoute is installed. Open the dashboard there (localhost or your local network) to use it."
   },
   "disabled": "Đã tắt",
   "featureFlagOmnirouteEmergencyFallbackDescription": "Định tuyến các yêu cầu đã hết ngân sách đến nhà cung cấp/mô hình dự phòng khẩn cấp miễn phí.",
@@ -2450,7 +2452,9 @@
     "searchAnalyticsFreeTier": "<strong>Có gói miễn phí:</strong> Serper (2,500/tháng), Brave (2,000/tháng), Exa (1,000/tháng), Tavily (1,000/tháng) — tổng cộng hơn 6,500 lượt tìm kiếm miễn phí mỗi tháng với cơ chế chuyển đổi dự phòng tự động.",
     "autoRoutingNoDataAvailable": "Không có dữ liệu phân tích định tuyến tự động. Gửi yêu cầu với tiền tố auto/ để xem số liệu.",
     "defaultVariantLabel": "Mặc định",
-    "freeTierAvailable": "Có gói miễn phí sẵn có"
+    "freeTierAvailable": "Có gói miễn phí sẵn có",
+    "usedInPeriodTitle": "Used in this period",
+    "usedInPeriodHint": "Accounts, providers, API keys and models that handled at least one request in the selected period. Connections and keys without traffic are not counted."
   },
   "apiManager": {
     "tabGeneral": "Chung",
@@ -2974,7 +2978,10 @@
     "existingConnection": "Kết nối hiện có",
     "openrouterSttDescription": "Mô hình chuyển đổi giọng nói thành văn bản của OpenRouter sử dụng kết nối OpenRouter đã được cấu hình của bạn. Không cần thông tin xác thực riêng biệt.",
     "modalityTabsAria": "Loại phương tiện",
-    "serviceKindsAria": "Loại dịch vụ"
+    "serviceKindsAria": "Loại dịch vụ",
+    "providerNotConnectedOption": "{name} (not connected)",
+    "providerNotConnected": "<provider></provider> is not connected. <connect>Connect this provider</connect> or pick another one to generate.",
+    "noProviderConnected": "No provider for this media type is connected yet. <provider></provider> needs a connection: <connect>Connect this provider</connect> to generate."
   },
   "search": {
     "searchQuery": "Truy vấn tìm kiếm",
@@ -5577,7 +5584,9 @@
     "issueCount": "{count} sự cố",
     "score": "Điểm số",
     "lastRequest": "Yêu cầu gần nhất",
-    "lastError": "Lỗi gần nhất"
+    "lastError": "Lỗi gần nhất",
+    "dbHealthChecking": "Checking…",
+    "dbHealthCheckFailed": "Check failed"
   },
   "telemetry": {
     "title": "Dữ liệu đo từ xa của hệ thống",
@@ -11309,7 +11318,9 @@
     "healthCdw": "Hàng tuần · Thời gian chờ",
     "healthRecentSuccessBypass": "Bộ định tuyến cho phép tài khoản này vì một yêu cầu đã thành công gần đây.",
     "healthPurchasedBalanceBypass": "Số dư đã mua cho phép tiếp tục sử dụng sau khi hết hạn mức đi kèm.",
-    "healthCutoffAtRequest": "Ngưỡng hạn mức trực tiếp được kiểm tra khi định tuyến yêu cầu."
+    "healthCutoffAtRequest": "Ngưỡng hạn mức trực tiếp được kiểm tra khi định tuyến yêu cầu.",
+    "suiteBuilderCaseModelHint": "Used when a run targets \"{target}\". If empty, the case runs on {fallback}.",
+    "suiteBuilderCasePromptRequired": "Add a system prompt or a user prompt"
   },
   "modals": {
     "waitingAuth": "Đang chờ ủy quyền",
@@ -12866,7 +12877,9 @@
       "runButton": "Chạy",
       "promptPlaceholder": "Nhập tin nhắn của bạn… (Enter để gửi, Shift+Enter để xuống dòng)"
     },
-    "playgroundTabs": "Chế độ playground"
+    "playgroundTabs": "Chế độ playground",
+    "streamFailed": "The provider returned an error before replying. Check that the selected model's provider is connected, or try another model.",
+    "emptyResponse": "The model returned an empty response. Check that the selected model's provider is connected, or try another model."
   },
   "miniPlayground": {
     "endpoint": "Điểm cuối",
@@ -15267,7 +15280,91 @@
     "unknown": "không xác định",
     "unknownProvider": "nhà cung cấp không xác định",
     "unknownModel": "mô hình không xác định",
-    "resolvedTargetMetrics": "{requests} yêu cầu · {success} thành công · {latency} · hạn ngạch {quota}"
+    "resolvedTargetMetrics": "{requests} yêu cầu · {success} thành công · {latency} · hạn ngạch {quota}",
+    "runtimeConfigLabel": {
+      "responseValidation": "Response validation",
+      "strategy": "Strategy",
+      "maxRetries": "Max retries",
+      "retryDelayMs": "Retry delay (ms)",
+      "fallbackDelayMs": "Fallback delay (ms)",
+      "timeoutMs": "Request timeout (ms)",
+      "targetTimeoutMs": "Target timeout (ms)",
+      "comboTimeoutMs": "Combo timeout (ms)",
+      "concurrencyPerModel": "Concurrency per model",
+      "queueTimeoutMs": "Queue timeout (ms)",
+      "queueDepth": "Queue depth",
+      "stickyRoundRobinLimit": "Round-robin sticky limit",
+      "disableSessionStickiness": "Disable session stickiness",
+      "stickyWeightedLimit": "Weighted sticky limit",
+      "healthCheckEnabled": "Health check",
+      "healthCheckTimeoutMs": "Health check timeout (ms)",
+      "handoffThreshold": "Handoff threshold",
+      "handoffModel": "Handoff summary model",
+      "handoffProviders": "Handoff providers",
+      "maxMessagesForSummary": "Max messages for summary",
+      "maxComboDepth": "Max nested combo depth",
+      "maxGlobalAttempts": "Max attempts per request",
+      "nestedComboMode": "Nested combo mode",
+      "trackMetrics": "Track metrics",
+      "reasoningTokenBufferEnabled": "Reasoning token buffer",
+      "outputLimitAdvisory": "Output limit is advisory",
+      "reasoningTransportFallback": "Reasoning transport fallback",
+      "compressionMode": "Compression mode",
+      "comboCooldownWaitEnabled": "Wait for cooldown",
+      "failoverBeforeRetry": "Failover before retry",
+      "maxSetRetries": "Max set retries",
+      "setRetryDelayMs": "Set retry delay (ms)",
+      "zeroLatencyOptimizationsEnabled": "Zero-latency optimizations",
+      "hedging": "Hedging",
+      "hedgeDelayMs": "Hedge delay (ms)",
+      "fallbackCompressionMode": "Fallback compression mode",
+      "fallbackCompressionThreshold": "Fallback compression threshold",
+      "predictiveTtftMs": "Predictive TTFT (ms)",
+      "relayMode": "Relay mode",
+      "candidatePool": "Candidate pool",
+      "accountPreferences": "Account preferences",
+      "weights": "Scoring weights",
+      "modePack": "Mode pack",
+      "budgetCap": "Budget cap (USD / request)",
+      "explorationRate": "Exploration rate",
+      "routerStrategy": "Router strategy",
+      "slaTargetP95Ms": "SLA target p95 (ms)",
+      "slaMaxErrorRate": "SLA max error rate",
+      "slaMaxCostPer1MTokens": "SLA max cost per 1M tokens",
+      "slaHardConstraints": "SLA hard constraints",
+      "sla": "SLA policy",
+      "nadir": "Nadir router",
+      "compositeTiers": "Composite tiers",
+      "resetAwareSessionWeight": "Reset-aware session weight",
+      "resetAwareWeeklyWeight": "Reset-aware weekly weight",
+      "resetAwareTieBandPercent": "Reset-aware tie band (%)",
+      "resetAwareExhaustionGuardPercent": "Reset-aware exhaustion guard (%)",
+      "resetAwareNoQuotaFloor": "Reset-aware no-quota floor",
+      "quotaWeightedFloorPercent": "Quota-weighted floor (%)",
+      "quotaWeightedScoring": "Quota-weighted scoring",
+      "resetAwareQuotaCacheTtlMs": "Reset-aware quota cache TTL (ms)",
+      "resetAwareQuotaCacheMaxStaleMs": "Reset-aware quota cache max stale (ms)",
+      "resetWindowWindows": "Reset windows",
+      "resetWindowIncludeSession": "Include session window",
+      "resetWindowTieBandMs": "Reset window tie band (ms)",
+      "resetWindowQuotaCacheTtlMs": "Reset window quota cache TTL (ms)",
+      "resetWindowQuotaCacheMaxStaleMs": "Reset window quota cache max stale (ms)",
+      "connectionAwareExpansion": "Connection-aware expansion",
+      "connectionAwareExpansionMaxPerTarget": "Connection-aware expansion: max per target",
+      "shadowRouting": "Shadow routing",
+      "evalRouting": "Eval routing",
+      "judgeModel": "Judge model",
+      "fusionTuning": "Fusion tuning",
+      "agenticOrchestration": "Agentic orchestration",
+      "contextRequirements": "Context requirements",
+      "service_tier": "Service tier",
+      "serviceTier": "Service tier",
+      "modelSort": "Model sort",
+      "auto": "Automatic routing",
+      "chaos": "Chaos mode",
+      "failClosedWhenEmpty": "Fail when the pool is empty",
+      "preserveRungOrder": "Keep the pool order"
+    }
   },
   "usageLimits": {
     "usdUsageQuota": "Hạn ngạch sử dụng USD",
@@ -16715,5 +16812,9 @@
     "recoveryHelp": "Khôi phục sử dụng lại dữ liệu và khóa ban đầu. Sau khi tải lại trang, hãy khôi phục đúng điểm cuối, kết nối, phương thức truyền và đầu vào. Tạo kết quả mới là một yêu cầu tính phí riêng. Tab này lưu tối đa 20 biên nhận.",
     "streamIncomplete": "Luồng đã kết thúc mà chưa nhận được sự kiện hoàn tất đầy đủ. Chưa xác định được trạng thái hoàn tất phía nhà cung cấp.",
     "streamError": "Nhà cung cấp báo lỗi trong luồng. Các tệp đã nhận vẫn có thể tải xuống."
+  },
+  "formValidation": {
+    "required": "{field} là bắt buộc",
+    "maxLength": "{field} có tối đa {max, number} ký tự (hiện có {count, number})"
   }
 }

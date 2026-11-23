@@ -1160,7 +1160,9 @@
     "tokensPageTitle": "令牌",
     "tokensPageDescription": "在 API 密钥之间发送令牌、共享邀请码并连接社区服务器。",
     "tokensServerUrlLabel": "服务器 URL",
-    "table": "表格"
+    "table": "表格",
+    "localOnlyTitle": "仅本机可用",
+    "localOnlyDescription": "此功能仅限安装 OmniRoute 的电脑使用。请在该机器上打开仪表盘（localhost 或局域网地址）进行操作。"
   },
   "disabled": "已禁用",
   "featureFlagOmnirouteEmergencyFallbackDescription": "将预算耗尽的请求路由到紧急免费备用提供者/模型。",
@@ -2450,7 +2452,9 @@
     "searchAnalyticsFreeTier": "<strong>可用的免费套餐：</strong> Serper (每月 2,500 次)，Brave (每月 2,000 次)，Exa (每月 1,000 次)，Tavily (每月 1,000 次) — 每月总计 6,500 次以上的免费搜索，带自动故障转移。",
     "autoRoutingNoDataAvailable": "没有可用的自动路由分析。使用 auto/ 前缀发出请求以查看指标。",
     "defaultVariantLabel": "默认",
-    "freeTierAvailable": "免费套餐可用"
+    "freeTierAvailable": "免费套餐可用",
+    "usedInPeriodTitle": "本期使用情况",
+    "usedInPeriodHint": "所选周期内至少处理过一次请求的账号、提供商、API Key 与模型。无流量的连接与 Key 不计入。"
   },
   "apiManager": {
     "tabGeneral": "常规",
@@ -2974,7 +2978,10 @@
     "existingConnection": "现有连接",
     "openrouterSttDescription": "OpenRouter 语音转文本模型使用您配置的 OpenRouter 连接。无需单独的凭据。",
     "modalityTabsAria": "媒体类型",
-    "serviceKindsAria": "服务类型"
+    "serviceKindsAria": "服务类型",
+    "providerNotConnectedOption": "{name}（未连接）",
+    "providerNotConnected": "<provider></provider> 尚未连接。<connect>连接该提供商</connect>或选择其他提供商后再生成。",
+    "noProviderConnected": "该媒体类型尚无已连接的提供商。<provider></provider> 需要连接：<connect>连接该提供商</connect>后方可生成。"
   },
   "search": {
     "searchQuery": "搜索词",
@@ -5577,7 +5584,9 @@
     "issueCount": "{count} 个问题",
     "score": "评分",
     "lastRequest": "最近请求",
-    "lastError": "最近错误"
+    "lastError": "最近错误",
+    "dbHealthChecking": "检查中…",
+    "dbHealthCheckFailed": "检查失败"
   },
   "telemetry": {
     "title": "系统遥测",
@@ -11309,7 +11318,9 @@
     "healthCdw": "周冷却",
     "healthRecentSuccessBypass": "此账号刚有请求成功，路由暂时放行。",
     "healthPurchasedBalanceBypass": "套餐内额度耗尽后，仍可使用已购余额。",
-    "healthCutoffAtRequest": "实时额度阈值在路由请求时检查。"
+    "healthCutoffAtRequest": "实时额度阈值在路由请求时检查。",
+    "suiteBuilderCaseModelHint": "运行目标为“{target}”时使用的模型。留空则该用例运行在 {fallback} 上。",
+    "suiteBuilderCasePromptRequired": "请至少填写系统提示词或用户提示词之一"
   },
   "modals": {
     "waitingAuth": "等待授权",
@@ -12866,7 +12877,9 @@
       "runButton": "运行",
       "promptPlaceholder": "输入您的消息…（按 Enter 发送，Shift+Enter 换行）"
     },
-    "playgroundTabs": "Playground 模式"
+    "playgroundTabs": "Playground 模式",
+    "streamFailed": "提供商在应答前返回了错误。请检查所选模型的提供商是否已连接，或更换模型重试。",
+    "emptyResponse": "模型返回了空响应。请检查所选模型的提供商是否已连接，或更换模型重试。"
   },
   "miniPlayground": {
     "endpoint": "端点",
@@ -15267,7 +15280,91 @@
     "unknown": "未知",
     "unknownProvider": "未知提供者",
     "unknownModel": "未知模型",
-    "resolvedTargetMetrics": "{requests} 请求 · {success} 成功 · {latency} · 配额 {quota}"
+    "resolvedTargetMetrics": "{requests} 请求 · {success} 成功 · {latency} · 配额 {quota}",
+    "runtimeConfigLabel": {
+      "responseValidation": "响应校验",
+      "strategy": "路由策略",
+      "maxRetries": "最大重试次数",
+      "retryDelayMs": "重试延迟（毫秒）",
+      "fallbackDelayMs": "回退延迟（毫秒）",
+      "timeoutMs": "请求超时（毫秒）",
+      "targetTimeoutMs": "目标超时（毫秒）",
+      "comboTimeoutMs": "组合超时（毫秒）",
+      "concurrencyPerModel": "单模型并发数",
+      "queueTimeoutMs": "队列超时（毫秒）",
+      "queueDepth": "队列深度",
+      "stickyRoundRobinLimit": "轮询粘性上限",
+      "disableSessionStickiness": "禁用会话粘性",
+      "stickyWeightedLimit": "加权粘性上限",
+      "healthCheckEnabled": "健康检查",
+      "healthCheckTimeoutMs": "健康检查超时（毫秒）",
+      "handoffThreshold": "交接阈值",
+      "handoffModel": "交接摘要模型",
+      "handoffProviders": "交接提供商",
+      "maxMessagesForSummary": "摘要最大消息数",
+      "maxComboDepth": "嵌套组合最大深度",
+      "maxGlobalAttempts": "单请求最大尝试数",
+      "nestedComboMode": "嵌套组合模式",
+      "trackMetrics": "指标追踪",
+      "reasoningTokenBufferEnabled": "推理 token 缓冲",
+      "outputLimitAdvisory": "输出上限仅作建议",
+      "reasoningTransportFallback": "推理传输回退",
+      "compressionMode": "压缩模式",
+      "comboCooldownWaitEnabled": "等待冷却",
+      "failoverBeforeRetry": "先回退再重试",
+      "maxSetRetries": "集合最大重试数",
+      "setRetryDelayMs": "集合重试延迟（毫秒）",
+      "zeroLatencyOptimizationsEnabled": "零延迟优化",
+      "hedging": "对冲",
+      "hedgeDelayMs": "对冲延迟（毫秒）",
+      "fallbackCompressionMode": "回退压缩模式",
+      "fallbackCompressionThreshold": "回退压缩阈值",
+      "predictiveTtftMs": "预测首字延迟（毫秒）",
+      "relayMode": "中继模式",
+      "candidatePool": "候选池",
+      "accountPreferences": "账号偏好",
+      "weights": "评分权重",
+      "modePack": "模式包",
+      "budgetCap": "预算上限（美元/请求）",
+      "explorationRate": "探索率",
+      "routerStrategy": "路由器策略",
+      "slaTargetP95Ms": "SLA 目标 p95（毫秒）",
+      "slaMaxErrorRate": "SLA 最大错误率",
+      "slaMaxCostPer1MTokens": "SLA 每 100 万 token 最大成本",
+      "slaHardConstraints": "SLA 硬约束",
+      "sla": "SLA 策略",
+      "nadir": "Nadir 路由器",
+      "compositeTiers": "复合分层",
+      "resetAwareSessionWeight": "重置感知会话权重",
+      "resetAwareWeeklyWeight": "重置感知周权重",
+      "resetAwareTieBandPercent": "重置感知平局带（%）",
+      "resetAwareExhaustionGuardPercent": "重置感知耗尽守卫（%）",
+      "resetAwareNoQuotaFloor": "重置感知无配额地板",
+      "quotaWeightedFloorPercent": "配额加权地板（%）",
+      "quotaWeightedScoring": "配额加权评分",
+      "resetAwareQuotaCacheTtlMs": "重置感知配额缓存 TTL（毫秒）",
+      "resetAwareQuotaCacheMaxStaleMs": "重置感知配额缓存最大过期（毫秒）",
+      "resetWindowWindows": "重置窗口",
+      "resetWindowIncludeSession": "包含会话窗口",
+      "resetWindowTieBandMs": "重置窗口平局带（毫秒）",
+      "resetWindowQuotaCacheTtlMs": "重置窗口配额缓存 TTL（毫秒）",
+      "resetWindowQuotaCacheMaxStaleMs": "重置窗口配额缓存最大过期（毫秒）",
+      "connectionAwareExpansion": "连接感知扩张",
+      "connectionAwareExpansionMaxPerTarget": "连接感知扩张：单目标上限",
+      "shadowRouting": "影子路由",
+      "evalRouting": "评测路由",
+      "judgeModel": "裁判模型",
+      "fusionTuning": "融合调参",
+      "agenticOrchestration": "代理编排",
+      "contextRequirements": "上下文要求",
+      "service_tier": "服务层级",
+      "serviceTier": "服务层级",
+      "modelSort": "模型排序",
+      "auto": "自动路由",
+      "chaos": "混沌模式",
+      "failClosedWhenEmpty": "池空时失败",
+      "preserveRungOrder": "保持池顺序"
+    }
   },
   "usageLimits": {
     "usdUsageQuota": "美元使用配额",
@@ -16715,5 +16812,9 @@
     "recoveryHelp": "恢复操作会复用原始有效载荷和密钥。重新加载后，请恢复完全一致的端点、连接、传输方式和输入。新建生成会发起单独的计费请求。此标签页最多保留 20 条回执。",
     "streamIncomplete": "流已结束，但未收到完整的最终事件。上游任务是否完成尚不确定。",
     "streamError": "上游流报告了错误。已接收的文件仍然可用。"
+  },
+  "formValidation": {
+    "required": "{field} 为必填项",
+    "maxLength": "{field} 最多可有 {max, number} 个字符（当前 {count, number} 个）"
   }
 }
