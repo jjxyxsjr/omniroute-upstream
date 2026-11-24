@@ -86,10 +86,11 @@ test("opposite-family-only telemetry fails open as unknown", () => {
 
   assert.equal(gemini, null);
   assert.equal(claude, null);
-  // nnd.31: 003-arkscore lowered the no-quota floor from 0.5 to 0.35 so a
-  // provider without a quota fetcher can't pin traffic above real GLM scores.
-  assert.equal(scoreResetAwareQuota(gemini, resolveResetAwareConfig({})).score, 0.35);
-  assert.equal(scoreResetAwareQuota(claude, resolveResetAwareConfig({})).score, 0.35);
+  // nnd.49b: floor 锚点=生产 env 0.05（无 fetcher 席位不再压过健康 GLM）。
+  // 上游默认 0.5 只在 env 与显式 config 均缺席时生效；生产始终带 env。
+  process.env.OMNIROUTE_RESET_AWARE_NO_QUOTA_FLOOR = "0.05";
+  assert.equal(scoreResetAwareQuota(gemini, resolveResetAwareConfig({})).score, 0.05);
+  assert.equal(scoreResetAwareQuota(claude, resolveResetAwareConfig({})).score, 0.05);
 });
 
 test("Claude family excludes unknown weekly buckets", () => {
