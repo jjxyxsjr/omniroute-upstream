@@ -21,7 +21,7 @@
 - **二开车间**＝`rooms/<房间>`（根目录可见，一任务一 worktree 一分支）：所有 nnd 补丁改码只在这里；推 `fork`（GitHub）备份；PR 脚本（`pr-scaffold.sh`/`pr-screen.sh`）必须在 worktree 内跑。
 - **运维后院**＝`deploy/`（独立 git 仓）：台账/skills/脚本全在这里。
 
-**地图同步规矩**：AGENTS.md 规矩变更＝主仓成文提交后，须覆盖同步到活跃 nnd 车间分支——车间会话只看见自己房间的 AGENTS.md 快照（ZCode 实测：工作区 AGENTS.md 按请求热生效，改完下一请求即达）。建车间用 `deploy/skills/omniroute-dev/scripts/fork-worktree.sh new <名>`（自动带入主仓权威版、默认基线取最新 nnd 批次分支），`ls`/`rm` 管查与拆。
+**地图同步规矩**：AGENTS.md 规矩变更＝主仓成文提交后，须覆盖同步到活跃 nnd 车间分支——车间会话只看见自己房间的 AGENTS.md 快照（ZCode 实测：工作区 AGENTS.md 按请求热生效，改完下一请求即达）。建车间用 `deploy/omniroute/skills/omniroute-dev/scripts/fork-worktree.py new <名>`（契约 CLI：new/ls/rm/plan，`--help`/`--schema` 自描述；老 .sh wrapper 保名兼容至 2026-12-25；自动带入主仓权威版、默认基线取最新 nnd 批次分支），`ls`/`rm` 管查与拆。
 
 **cwd 铁律**：跨仓 git 一律显式 `git -C /home/nnd/OmniRoute`（或先 cd 进目标 worktree）——裸 `git` 在 deploy 子仓里会误当主仓操作、在主仓跑会拿错分支，实战已踩坑多次。各 worktree 内的 AGENTS.md 是分支快照，以主仓这份为权威。
 
