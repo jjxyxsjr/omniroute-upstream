@@ -140,6 +140,10 @@ export async function executeTargetAttempt(
   opts: ExecuteTargetAttemptOptions
 ): Promise<ExecuteTargetResult> {
   const { index: i, state, deps, targetForAttempt, protectedPriorityTarget } = opts;
+  // nnd.50 (#111-④): this attempt supersedes whatever target the loop moved on
+  // from last. A gate skip never reaches here, so the digest always names the
+  // latest target actually attempted (see cacheAwareRetry.ts).
+  state.lastAttemptFailure = null;
   const profile = opts.profile as ProviderProfile | undefined;
   const target = state.orderedTargets[i];
   let modelStr = target.modelStr;
@@ -1211,6 +1215,24 @@ export async function executeTargetAttempt(
       !isTokenLimitBreach &&
       (!scopedFailure || isAccountSemaphoreCapacityFailure(structuredError)) &&
       [408, 429, 500, 502, 503, 504].includes(result.status);
+    // nnd.50 (#111-④ cache-aware retry): publish the digest of the upstream
+    // failure about to move the combo on from this target — the next set-try
+    // reads it to return to the warm connection first (cacheAwareRetry.ts).
+    // Every exit below that makes the loop try the NEXT target ("model lockout
+    // active", "done retrying this model") passes this point. `retryable` is
+    // the verdict above minus the shapes that say nothing about the account
+    // that was serving the prompt: request-scoped failures (context overflow,
+    // the local limiter's queue codes, a combo target timeout, an upstream
+    // that answered 200 unusably) and OmniRoute's own seat-queue refusals. A
+    // readiness deadline is already outside `isTransient`; auth and every
+    // other 4xx are dropped by status in cacheAwareRetry.ts.
+    state.lastAttemptFailure = {
+      index: i,
+      executionKey: target.executionKey,
+      connectionId: target.connectionId ?? null,
+      status: result.status,
+      retryable: isTransient && !scopedFailure && getTrustedLocalRateLimitResponse(result) === null,
+    };
     // failoverBeforeRetry means what it says: prefer the next sibling
     // target over hammering this one again. Without this check, a
     // transient error always re-hit the SAME model up to maxRetries

@@ -70,8 +70,17 @@ import {
   resolveDelayMs,
   requestScopedReplayKey,
 } from "./comboPredicates.ts";
-import { collectCircuitOpenExclusions, evaluateExecuteTargetGates } from "./executeTargetGates.ts";
+import {
+  collectCircuitOpenExclusions,
+  evaluateExecuteTargetGates,
+  isTargetPreFilteredBeforeDispatch,
+} from "./executeTargetGates.ts";
 import { executeTargetAttempt } from "./executeTargetAttempt.ts";
+import {
+  isCacheAwareRetryEnabled,
+  promoteCacheAwareCandidate,
+  resolveCacheAwareRetryCandidate,
+} from "./cacheAwareRetry.ts";
 import type { ResolvedComboTarget } from "./types.ts";
 import { buildComboDiag } from "./executeTargetClassify.ts";
 import { attemptCompatRejectedFallback } from "./comboCompatFallback.ts";
@@ -203,6 +212,23 @@ function earliestIsoInstant(a: string | null, b: string | null): string | null {
   return a || b;
 }
 
+/**
+ * nnd.50 (#111-④): may a set retry move `target` to the head of the dispatch
+ * order? False when the state-based pre-dispatch gates would skip it (see
+ * `isTargetPreFilteredBeforeDispatch`). Best-effort by design, like the
+ * helpers above: a gate mirror that throws must not turn a reorder into a new
+ * failure path, so an error answers "leave the order alone".
+ */
+async function isEligibleForSetRetryHead(
+  opts: Parameters<typeof isTargetPreFilteredBeforeDispatch>[0]
+): Promise<boolean> {
+  try {
+    return !(await isTargetPreFilteredBeforeDispatch(opts));
+  } catch {
+    return false;
+  }
+}
+
 export type DispatchWithCooldownRetryExtra = {
   maxSetRetries: number;
   setRetryDelayMs: number;
@@ -248,6 +274,9 @@ export async function dispatchWithCooldownRetry(opts: {
   state.lastError = null;
   state.earliestRetryAfter = null;
   state.lastStatus = null;
+  // nnd.50 (#111-④): same rule for the last attempt's failure digest — a
+  // fresh dispatch has nothing to return to yet.
+  state.lastAttemptFailure = null;
   state.skippedForCircuitOpen = false;
   state.earliestCircuitOpenRetryMs = 0;
   // #11804: the loop-safety timer is armed per setTry iteration but must be
@@ -393,6 +422,51 @@ export async function dispatchWithCooldownRetry(opts: {
           for (const group of groups.values()) {
             if (account < group.length) dispatchIndices.push(group[account]);
           }
+        }
+      } else if (setTry > 0) {
+        // nnd.50 (#111-④ cache-aware retry): a set retry returns to the
+        // connection the previous set-try attempted LAST when its failure was a
+        // transient upstream error and the pre-dispatch gates would still let
+        // it run — the next account has to prefill the whole conversation
+        // again (cacheAwareRetry.ts). Only the dispatch ORDER changes:
+        // `state.orderedTargets` keeps its indices (gates, abort controllers
+        // and `fallbackAttempts` key by index) and the real gate still runs
+        // before the dispatch. Hedged dispatch overlaps targets, so it has no
+        // single "previous attempt" and keeps the order as is.
+        const candidate = resolveCacheAwareRetryCandidate({
+          setTry,
+          order: dispatchIndices,
+          targets: state.orderedTargets,
+          previousFailure: state.lastAttemptFailure,
+          enabled: isCacheAwareRetryEnabled(),
+        });
+        if (
+          candidate &&
+          (await isEligibleForSetRetryHead({
+            target: state.orderedTargets[candidate.index],
+            state,
+            deps,
+          }))
+        ) {
+          dispatchIndices.splice(
+            0,
+            dispatchIndices.length,
+            ...promoteCacheAwareCandidate(dispatchIndices, candidate.index)
+          );
+          deps.log.info(
+            "CACHE_AWARE_RETRY",
+            `Set retry ${setTry}/${extra.maxSetRetries}: trying the previous attempt's connection ` +
+              `first (last failure: transient upstream HTTP ${candidate.status})`,
+            {
+              combo: deps.combo.name,
+              sessionId: deps.effectiveSessionId ?? null,
+              connectionId: candidate.connectionId,
+              model: state.orderedTargets[candidate.index].modelStr,
+              status: candidate.status,
+              setTry,
+              code: "CACHE_AWARE_RETRY",
+            }
+          );
         }
       }
 

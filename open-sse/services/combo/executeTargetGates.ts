@@ -28,7 +28,10 @@ import { evaluateCliproxyPreflightGate } from "../../../src/lib/services/cliprox
 import { lookupPositiveCap } from "./concurrencyCaps.ts";
 import { recordComboDecision } from "./decisionTrace.ts";
 import { recordPersistedSkipBypass } from "../comboMetrics.ts";
-import { getExhaustedTargetSkipReason } from "./comboPredicates.ts";
+import {
+  getExhaustedTargetSkipReason,
+  resolvePersistedConnectionCooldownSkipReason,
+} from "./comboPredicates.ts";
 import { resolveAndRecordPersistedCooldown } from "./persistedConnectionCooldown.ts";
 import { resolveQuotaExhaustionCutoffForTarget } from "./quotaExhaustionCutoff.ts";
 import type { ProtectedPriorityStopCause } from "./protectedPriorityStopStatus.ts";
@@ -547,4 +550,98 @@ export async function evaluateExecuteTargetGates(opts: {
     profile,
     protectedPriorityTarget,
   };
+}
+
+/** The slice of loop state and deps the pre-filter mirror below reads. */
+type PreFilterContext = {
+  state: Pick<
+    AttemptLoopState,
+    | "exhaustedProviders"
+    | "exhaustedConnections"
+    | "transientRateLimitedProviders"
+    | "lastResortPass"
+  >;
+  deps: Pick<AttemptLoopDeps, "resilienceSettings">;
+};
+
+/** Provider cooldown gate: the connection's entry first, then the provider-wide one. */
+function isProviderCooling(target: ResolvedComboTarget, deps: PreFilterContext["deps"]): boolean {
+  const { provider, connectionId } = target;
+  const settings = deps.resilienceSettings;
+  if (!settings.providerCooldown.enabled || !provider || provider === "unknown") return false;
+  return (
+    isProviderInCooldown(provider, connectionId ?? undefined, settings) ||
+    isProviderInCooldown(provider, undefined, settings)
+  );
+}
+
+/** Model lockout gate — released on a last-resort pass only, exactly like the gate. */
+function isModelLockedForGate(
+  target: ResolvedComboTarget,
+  state: PreFilterContext["state"],
+  rawModel: string
+): boolean {
+  if (!target.provider || !rawModel || state.lastResortPass === true) return false;
+  return isModelLocked(target.provider, target.connectionId || "", rawModel);
+}
+
+/** Credential health, then the per-connection concurrency cap. `target` must pin a connection. */
+async function isConnectionRefused(target: ResolvedComboTarget): Promise<boolean> {
+  const { provider, modelStr } = target;
+  // Lift-as-is: combo.ts uses the same `as string | undefined` cast.
+  const connectionId = target.connectionId as string | undefined;
+  if (checkCredentialGate(connectionId, provider, modelStr).allowed === false) return true;
+  const maxConcurrentCap = await lookupPositiveCap(connectionId);
+  return Boolean(
+    maxConcurrentCap && isAccountSemaphoreFull(provider, connectionId, maxConcurrentCap)
+  );
+}
+
+/**
+ * nnd.50 (#111-④ cache-aware retry): would the pre-dispatch gates above skip
+ * this target right now? A side-effect-free mirror, in gate order, of the gates
+ * that read request or process state — circuit breaker, crash storm, provider
+ * cooldown, persisted cooldown, request exhaustion, model lockout, credential
+ * health, concurrency cap. The attempt loop asks before moving a
+ * previously-attempted target to the head of a set retry, so a connection that
+ * is cooling, banned, capped or broken is never promoted back.
+ *
+ * It only ANSWERS: nothing is logged, traced or counted, and the real gate
+ * still runs before the dispatch and stays the authority. The gates left out
+ * (quota cutoff, quota-aware budget, live availability, CLIProxy management
+ * health, admission lane) are per-dispatch checks with their own side effects;
+ * a target they refuse is refused at the head of the set, through the same
+ * skip path it would have met at its original position.
+ */
+export async function isTargetPreFilteredBeforeDispatch(
+  opts: { target: ResolvedComboTarget } & PreFilterContext
+): Promise<boolean> {
+  const { target, state, deps } = opts;
+  const { provider, connectionId } = target;
+  const rawModel = parseModel(target.modelStr).model || target.modelStr;
+  const knownProvider = Boolean(provider && provider !== "unknown");
+
+  if (findOpenCircuitBreaker(provider, connectionId)) return true;
+  if (provider && isCrashStorming(provider)) return true;
+  if (isProviderCooling(target, deps)) return true;
+
+  const allowRateLimitedConnection =
+    knownProvider && state.transientRateLimitedProviders.has(provider);
+  const persistedSkip = target.connectionId
+    ? await resolvePersistedConnectionCooldownSkipReason(
+        target,
+        (id) => readConnectionForCooldownGate(id, false),
+        allowRateLimitedConnection,
+        state.lastResortPass === true
+      )
+    : null;
+  if (persistedSkip) return true;
+
+  if (getExhaustedTargetSkipReason(target, state.exhaustedProviders, state.exhaustedConnections)) {
+    return true;
+  }
+  if (isModelLockedForGate(target, state, rawModel)) return true;
+  if (connectionId && (await isConnectionRefused(target))) return true;
+
+  return false;
 }
