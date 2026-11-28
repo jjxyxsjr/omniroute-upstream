@@ -96,6 +96,13 @@ function sleepAbortable(ms: number, signal?: AbortSignal | null): Promise<boolea
  * Per-request gate. `parkFor` may be called multiple times across combo
  * setTry re-entries (each re-entry re-evaluates); the wait budget is shared
  * across those calls so total park time stays under the cap.
+ *
+ * ⚠️ 语义更正（iid 260 R1 评审）：实现与上行注释不符——本 gate 是
+ * per-invocation 的（comboAttemptLoop 在每次 dispatchWithCooldownRetry 重入
+ * 时新建），redispatch 是递归新调用 → 预算每轮重置为满 capMs，无跨轮总上限
+ * （旧 .53 waiter 有共享预算＋maxAttempts 双界）。当前生产三旋钮未设＝
+ * disabled，差异不可达；若将来显式设 OMNIROUTE_POOL_WAIT_CAP_MS，须先过
+ * 四象限并在此实现真跨轮共享预算。
  */
 export function createPoolBlockageGate(args: {
   comboName: string;

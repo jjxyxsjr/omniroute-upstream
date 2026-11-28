@@ -95,9 +95,17 @@ test("audit sources are DIFFERENT events: output epoch trails the first forwarde
   // 帧距，注入钟会废掉它的立身之本）。
   const fakeDispatchEpoch = epochs.firstByteEpochMs! - 60;
   const auditDelta = epochs.firstOutputEpochMs! - fakeDispatchEpoch;
+  // R2 评审修正：原式 `auditDelta >= forwardToOutput + 60` 在单调钟下等价于
+  // `(firstForward−firstByte) ≥ 0`，形似时差上界实则近乎恒真。改为明示形：
+  // ① 钟不回退（firstForward ≥ firstByte）；② dispatch 偏移恰为 60ms。
   assert.ok(
-    auditDelta >= forwardToOutput + 60,
-    `dispatch→output must span the real forward gap (+60ms dispatch offset), got ${auditDelta}ms vs gap ${forwardToOutput}ms`
+    epochs.firstForwardEpochMs! >= epochs.firstByteEpochMs!,
+    `firstForward (${epochs.firstForwardEpochMs}) must not precede firstByte (${epochs.firstByteEpochMs})`
+  );
+  assert.equal(
+    auditDelta,
+    forwardToOutput + (epochs.firstForwardEpochMs! - epochs.firstByteEpochMs!) + 60,
+    "auditDelta must be the exact composition: forward gap + dispatch offset (+60ms)"
   );
 
   const sample = streamTimingChunkSample(stream);

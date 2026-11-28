@@ -1,4 +1,6 @@
 /**
+ * Run: node --import tsx/esm --test tests/unit/quota-score-no-data-floor-003.test.ts
+ *
  * 003-arkscore (003b): scoreResetAwareQuota's no-quota-data fallback floor —
  * dialable via OMNIROUTE_RESET_AWARE_NO_QUOTA_FLOOR, limitReached short-circuits
  * to -Infinity. Mirrors the 003b source patch (deploy docs/060, 2026-08-24 late

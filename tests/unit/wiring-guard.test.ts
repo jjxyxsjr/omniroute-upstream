@@ -1,4 +1,6 @@
 /**
+ * Run: node --import tsx/esm --test tests/unit/wiring-guard.test.ts
+ *
  * wiring-guard.test.ts — fork 自研模块接线守卫（iid 260 队列⑮）。
  *
  * ── 能力边界（放行前必读，#244 风险登记簿规则）─────────────────────
@@ -21,7 +23,7 @@
  * "import 行消失"本身就是可断言事实）。行号写在注释里但断言锚文本
  * 不锚行号（上游在接线点上方加注释行是常态）。
  */
-import test from "node:test";
+import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
@@ -234,4 +236,59 @@ test("wiring: resolveForceUpstreamStreaming imported and resolved in chatCore", 
     /const upstreamStream =\s*stream \|\| isClaudeCodeCompatible \|\| providerRequiresStreaming \|\|\s*forceUpstreamStreaming;/,
     "upstreamStream OR 链不再携带 #80 条件——强制流化决策断线"
   );
+});
+
+// ── 新工具自身的消费守卫（R2 评审补盲区）────────────────────────────
+// envFlag / hedgeSentinel 是本战役新增的单源工具——如果有人回退到内联
+// 解析/内联文案，单源化就无声失效。这里锚的是"消费方 import 行"。
+describe("iid 260 新工具消费守卫（单源防回退）", () => {
+  const read = (rel: string) =>
+    readFileSync(new URL(`../../${rel}`, import.meta.url), "utf8");
+
+  test("hedgeSentinel: 生产者与排除端都从单源取文案", () => {
+    const producer = read("open-sse/handlers/chatCore/streamingResponse.ts");
+    assert.match(
+      producer,
+      /import \{ HEDGE_SUPERSEDED_MESSAGE \} from "\.\.\/\.\.\/utils\/hedgeSentinel\.ts";/
+    );
+    assert.doesNotMatch(producer, /"Superseded by hedge sibling"/, "生产者不得内联哨兵文案");
+    const consumer = read("open-sse/services/crashStormBreaker.ts");
+    assert.match(
+      consumer,
+      /import \{ HEDGE_SUPERSEDED_PATTERN \} from "\.\.\/utils\/hedgeSentinel\.ts";/
+    );
+    assert.match(consumer, /HEDGE_SUPERSEDED_PATTERN\.test\(/, "排除端必须走共享 pattern");
+    assert.doesNotMatch(consumer, /superseded by hedge\/i/, "不得保留内联正则副本");
+  });
+
+  test("envFlag: 三个布尔开关消费方都走单源解析", () => {
+    for (const [rel, importLine] of [
+      [
+        "open-sse/handlers/chatCore/forceClientStreaming.ts",
+        /import \{ isEnvFlagOn \} from "\.\.\/\.\.\/utils\/envFlag\.ts";/,
+      ],
+      [
+        "open-sse/handlers/chatCore/forceUpstreamStreaming.ts",
+        /import \{ resolveEnvFlag \} from "\.\.\/\.\.\/utils\/envFlag\.ts";/,
+      ],
+      [
+        "src/sse/services/windowAnchorGuard.ts",
+        /import \{ isEnvFlagOn \} from "@omniroute\/open-sse\/utils\/envFlag\.ts";/,
+      ],
+    ] as const) {
+      assert.match(read(rel), importLine, `${rel} 绕过了 envFlag 单源`);
+    }
+    // 漂移哨兵：自研文件里不得再出现手搓的 "1"/"true"/"on" 三连判定
+    for (const rel of [
+      "open-sse/handlers/chatCore/forceClientStreaming.ts",
+      "open-sse/handlers/chatCore/forceUpstreamStreaming.ts",
+      "src/sse/services/windowAnchorGuard.ts",
+    ]) {
+      assert.doesNotMatch(
+        read(rel),
+        /=== "1"\s*\|\|\s*\w+(\.\w+)*\s*===\s*"true"/,
+        `${rel} 出现了内联布尔词表（应使用 utils/envFlag.ts）`
+      );
+    }
+  });
 });

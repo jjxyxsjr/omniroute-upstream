@@ -1,4 +1,6 @@
 /**
+ * Run: node --import tsx/esm --test tests/unit/combo/planned-blackout-gate.test.ts
+ *
  * plannedBlackoutGate 直测（iid 260 队列⑯）——nnd.44 ①c 空池诚实 429 闸。
  *
  * 模块近乎纯函数（唯一外界＝DB 连接行读取 + Date.now()），所以直接喂
