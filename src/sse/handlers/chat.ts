@@ -41,7 +41,6 @@ import {
 } from "@omniroute/open-sse/services/accountFallback/antiAvalanche.ts";
 import { estimateTokens } from "@omniroute/open-sse/services/contextManager.ts";
 import { maybeForceClientStreaming } from "@omniroute/open-sse/handlers/chatCore/forceClientStreaming";
-import { createLifecycle, markFailed } from "@omniroute/open-sse/handlers/chatCore/requestLifecycle";
 import { getCodexPlanType } from "@omniroute/open-sse/services/codexPlanEligibility.ts";
 import { getCombo, getComboForModel, getModelInfo } from "../services/model";
 import { stripContextWindowSuffix } from "@omniroute/open-sse/services/model.ts";
@@ -911,15 +910,8 @@ async function handleChatImplementation(
       true;
   }
 
-  // #116: create lifecycle tracker at admission boundary
-  const lifecycle = createLifecycle(
-    reqId || `req-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    { user: apiKeyInfo?.name || "unknown", model: typeof body?.model === "string" ? body.model : "unknown" }
-  );
-
   const admissionRejection = await admissionContext.acquire(apiKeyInfo?.id, { signal }, body);
   if (admissionRejection) {
-    markFailed(lifecycle, `admission rejected: ${admissionRejection.status}`);
     void logAdmissionRejection(admissionRejection, {
       path: new URL(request.url).pathname,
       model: typeof body?.model === "string" && body.model ? body.model : "-",
