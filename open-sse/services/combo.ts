@@ -14,6 +14,7 @@ import { runComboWithNoReplayLatch } from "./combo/noReplayLatch.ts";
 import { recordComboFailure } from "./combo/failureTracker.ts";
 import { buildRecoveryHint } from "./combo/pinRecovery.ts";
 import { buildPlannedBlackoutResponse } from "./combo/plannedBlackoutGate.ts";
+import { comboScheduleGateResponse } from "./combo/comboScheduleGate.ts"; // iid 258 combo 时间窗（fail-open）
 import { buildTargetTimeoutRunner } from "./combo/targetTimeoutRunner.ts";
 import { costKey, resolvePoolCosts } from "./combo/candidateCost.ts";
 import { getComboMetrics } from "./comboMetrics.ts";
@@ -848,6 +849,9 @@ function projectComboChatOptions(
 export async function handleComboChat(requested: HandleComboChatOptions): Promise<Response> {
   const options = projectComboChatOptions(requested);
   if (options instanceof Response) return options;
+  // iid 258 combo 时间窗开放控制：窗内诚实 429，任何上游调用之前；fail-open（见 comboScheduleGate.ts）。
+  const scheduleGateResponse = await comboScheduleGateResponse(options.combo);
+  if (scheduleGateResponse) return scheduleGateResponse;
   const comboInvocationId = (options.combo as { traceInvocationId?: unknown } | null | undefined)
     ?.traceInvocationId;
   const traceInvocationId =
