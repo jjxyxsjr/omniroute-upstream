@@ -22,6 +22,10 @@ import { extractResetAtMs } from "@omniroute/open-sse/services/combo/quota429Int
 const WALL_429_LIKE =
   "(error_summary LIKE '%usage quota%' OR error_summary LIKE '%5 小时%上限%' OR error_summary LIKE '%[1308]%')";
 
+/** Sanity ceiling shared by exactCooldownMs and maxCooldownMs (same value the
+ * live 429 path caps at). */
+const MAX_RESTORE_LOCK_MS = 30 * 24 * 3_600_000;
+
 export function restoreQuotaWallLockoutsFromHistory(lookbackMs = 3 * 24 * 3_600_000): number {
   const db = getDbInstance();
   const since = new Date(Date.now() - lookbackMs).toISOString();
@@ -55,10 +59,10 @@ export function restoreQuotaWallLockoutsFromHistory(lookbackMs = 3 * 24 * 3_600_
       .prepare("SELECT id FROM provider_connections WHERE TRIM(name) = ? AND provider = ?")
       .get(row.account.trim(), row.provider) as { id: string } | undefined;
     if (!conn) continue;
-    const exactCooldownMs = Math.min(resetAt - now, 30 * 24 * 3_600_000);
+    const exactCooldownMs = Math.min(resetAt - now, MAX_RESTORE_LOCK_MS);
     recordModelLockoutFailure(row.provider, conn.id, row.model, "quota_exhausted", 429, 30_000, null, {
       exactCooldownMs,
-      maxCooldownMs: 30 * 24 * 3_600_000,
+      maxCooldownMs: MAX_RESTORE_LOCK_MS,
       // The reset came from persisted upstream prose — same trust ruling as
       // the live 429 paths (nnd.42b ④, see proseResetHintBypassesMaxCooldownMs).
       exactCooldownIsUpstreamReset: true,
