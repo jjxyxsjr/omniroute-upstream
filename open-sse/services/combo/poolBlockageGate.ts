@@ -11,8 +11,19 @@
  * 本模块只回答一个问题：**现在全池最早恢复时刻在等待帽之内吗？**
  *   - 在 → 请求有界挂起，到点唤醒重走派发（"redispatch"）
  *   - 不在 / 帽关闭 / 队列满 / 客户端断开 → 交给调用方走诚实错误出口
- *     （429 + Retry-After，见 combo.ts ALL_TARGETS_SKIPPED 分支）
+ *     （429 + Retry-After，见 comboAttemptLoop 的零尝试受阻分支）
  *
+ * iid 260 ⑱ 并桩（双实现合一）：comboAttemptLoop 的 .53 融合内联块只保留
+ * 请求态部分（零尝试门槛、earliest 锁扫描、决策映射），有界等待机制全部
+ * 归宿本模块——per-request gate 在 dispatchWithCooldownRetry 顶部创建，
+ * 决策映射契约：redispatch → 重走派发；abort → 499；engaged 下的 timeout →
+ * lastResort exit A 先行、再落诚实 429（exit A 失败体不外露）；**未启用
+ * （opt-in 未设）下的 timeout → 调用方原样落穿到 .53 融合终局路径**——
+ * 这是生产默认零行为变化的锚。
+ *
+ * env 语义（260⑱ 翻转，与 .53 内联版逐形态一致）：OMNIROUTE_POOL_WAIT_CAP_MS
+ * 是 opt-in 总闸——未设/空串/非数（NaN）＝禁用（静默，无 warn）；设了有限数
+ * ＝启用（0/负数＝"启用但永不 park"，秒禁形态，镜像内联 past-cap 恒真）。
  * 约束：单请求只消费自己的等待预算（不做循环重挂——重挂由 combo 的
  * setTry 循环重入驱动，每次重入重新评估）；挂起不占任何席位信号量；
  * 每 combo 挂起数有上限（默认 64，防洪峰变停车场）；全程感知客户端
@@ -24,24 +35,26 @@ type GateLog = {
   warn?: (tag: string, msg: string, extra?: unknown) => void;
 } | null;
 
-export const DEFAULT_POOL_WAIT_CAP_MS = 10_000;
 export const DEFAULT_POOL_PARK_MAX = 64;
 /** Poll slice ceiling: wake at least this often so concurrency-cap releases
  * (no wall-clock readyAt) are picked up without event wiring. */
 const PARK_POLL_SLICE_MS = 1_000;
 
+/**
+ * Opt-in wait cap (iid 260 ⑱). Parse mirrors the .53-fused inline form
+ * verbatim: unset/empty → null; `Number(raw)` finite → that value with NO
+ * range check (0/negative stay as-is — the gate treats capMs <= 0 as "never
+ * park", which is exactly the inline's always-true past-cap comparison);
+ * NaN → null. Disabled is SILENT (the inline never warned) — no fallback
+ * default: the old "unset = 10s park" default is retired; park is opt-in.
+ */
 export function resolvePoolWaitCapMs(
   env: Record<string, string | undefined> = process.env
-): number {
+): number | null {
   const raw = env.OMNIROUTE_POOL_WAIT_CAP_MS;
-  if (raw == null || raw.trim() === "") return DEFAULT_POOL_WAIT_CAP_MS;
+  if (raw == null || raw === "") return null;
   const parsed = Number(raw);
-  if (Number.isFinite(parsed) && parsed >= 0) return Math.floor(parsed);
-  // nnd.18 惯例：无效值回落默认（不是 0——0 是显式关闭）。
-  console.warn(
-    `[poolBlockageGate] OMNIROUTE_POOL_WAIT_CAP_MS="${raw}" is invalid — falling back to ${DEFAULT_POOL_WAIT_CAP_MS}ms`
-  );
-  return DEFAULT_POOL_WAIT_CAP_MS;
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 export function resolvePoolParkMax(
@@ -54,14 +67,28 @@ export function resolvePoolParkMax(
   return DEFAULT_POOL_PARK_MAX;
 }
 
-/** Terminal status for the blocked-pool exit: 429 (default, rate-limit
- * semantics that engage client SDK backoff) or 503 (hot rollback anchor). */
+/**
+ * Terminal status for the blocked-pool exit: 429 (default, rate-limit
+ * semantics that engage client SDK backoff) or 503 (hot rollback anchor).
+ *
+ * `transientLockUntil` (iid 260 ⑱, #161 fusion sink): the combo terminal's
+ * three-way, moved here so the loop no longer reads the env var itself (the
+ * old form read OMNIROUTE_BLOCKED_POOL_STATUS twice — once for presence,
+ * once inside this resolver). Semantics preserved exactly:
+ *   - anchor set to "503" (any case/whitespace) → 503 (operator override)
+ *   - anchor set to anything else non-empty → 429 (operator override)
+ *   - anchor unset/empty + no fusion arg (=== undefined, the plain call) →
+ *     legacy 429 default
+ *   - anchor unset/empty + fusion: transient wall → 429, hard wall → 503
+ */
 export function resolveBlockedPoolStatus(
-  env: Record<string, string | undefined> = process.env
+  env: Record<string, string | undefined> = process.env,
+  transientLockUntil?: string | null
 ): 429 | 503 {
   const raw = (env.OMNIROUTE_BLOCKED_POOL_STATUS || "").trim().toLowerCase();
   if (raw === "503") return 503;
-  return 429;
+  if (raw !== "" || transientLockUntil === undefined) return 429;
+  return transientLockUntil ? 429 : 503;
 }
 
 export type PoolGateDecision = "redispatch" | "timeout" | "abort";
@@ -113,6 +140,12 @@ export function createPoolBlockageGate(args: {
   parkFor: (earliestReadyAtMs: number | null) => Promise<PoolGateDecision>;
   /** True if at least one park happened (for logging/observability). */
   parkedOnce: () => boolean;
+  /** iid 260 ⑱: true iff the operator opted in (OMNIROUTE_POOL_WAIT_CAP_MS
+   * holds a finite number, 0/negative included). When false, parkFor returns
+   * "timeout" immediately without parking, and the CALLER must fall through
+   * to the pre-existing terminal paths (never the honest 429) — that is what
+   * keeps the production default (no env set) byte-identical. */
+  engaged: boolean;
 } {
   const capMs = resolvePoolWaitCapMs(args.env);
   const parkMax = resolvePoolParkMax(args.env);
@@ -121,7 +154,7 @@ export function createPoolBlockageGate(args: {
   const signal = args.signal ?? null;
   const nowMs = args.now ?? Date.now;
   const wait = args.wait ?? sleepAbortable;
-  let budgetLeftMs = capMs;
+  let budgetLeftMs = capMs ?? 0;
   let parked = false;
 
   const releaseSlot = () => {
@@ -131,7 +164,7 @@ export function createPoolBlockageGate(args: {
   };
 
   const parkFor = async (earliestReadyAtMs: number | null): Promise<PoolGateDecision> => {
-    if (capMs <= 0) return "timeout";
+    if (capMs == null || capMs <= 0) return "timeout";
     if (earliestReadyAtMs == null || !Number.isFinite(earliestReadyAtMs)) return "timeout";
     const remaining = earliestReadyAtMs - nowMs();
     if (remaining > budgetLeftMs) return "timeout";
@@ -175,5 +208,5 @@ export function createPoolBlockageGate(args: {
     }
   };
 
-  return { parkFor, parkedOnce: () => parked };
+  return { parkFor, parkedOnce: () => parked, engaged: capMs != null };
 }

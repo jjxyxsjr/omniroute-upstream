@@ -9,6 +9,11 @@
 // 事件循环调度（原 :38 的 ≥140ms/容差 10ms、:48/:63 的 <50ms 真时上界
 // 在大负载下都会抖）。缺省真实现路径由"过去 readyAt"用例＋
 // pool-gate-combo-integration（集成语义，不在此改造范围）继续覆盖。
+//
+// iid 260 ⑱：env 语义翻转——OMNIROUTE_POOL_WAIT_CAP_MS 改 opt-in（未设/
+// 空串/NaN＝禁用，静默），依赖"未设=10s"的用例改显式设帽（测 opt-in 行为
+// 本身），另加"未设→立即 timeout 不 park"的生产默认路径钉；engaged 标志
+// 随创建断言。resolveBlockedPoolStatus 增 #161 融合参，同文件补融合钉。
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -54,12 +59,15 @@ function fakeClock(mode: "auto" | "manual") {
   };
 }
 
-test("env 旋钮：默认值 / 显式值 / 无效值回落 / 0=关闭（nnd.18 惯例）", () => {
-  assert.equal(resolvePoolWaitCapMs({}), 10_000);
+test("env 旋钮：opt-in 翻转（260⑱）/ 显式值 / 非法静默禁用 / 0=启用但永不 park", () => {
+  // 未设＝禁用（opt-in；旧"未设=10s park"默认随 ⑱ 退役——生产 env 三旋钮全未设，
+  // 翻转后与 .53 内联版逐形态一致＝零生产行为变化）。
+  assert.equal(resolvePoolWaitCapMs({}), null);
+  assert.equal(resolvePoolWaitCapMs({ OMNIROUTE_POOL_WAIT_CAP_MS: "" }), null, "空串＝未设（内联 raw !== '' 形态）");
   assert.equal(resolvePoolWaitCapMs({ OMNIROUTE_POOL_WAIT_CAP_MS: "2500" }), 2500);
-  assert.equal(resolvePoolWaitCapMs({ OMNIROUTE_POOL_WAIT_CAP_MS: "0" }), 0);
-  assert.equal(resolvePoolWaitCapMs({ OMNIROUTE_POOL_WAIT_CAP_MS: "abc" }), 10_000);
-  assert.equal(resolvePoolWaitCapMs({ OMNIROUTE_POOL_WAIT_CAP_MS: "-5" }), 10_000);
+  assert.equal(resolvePoolWaitCapMs({ OMNIROUTE_POOL_WAIT_CAP_MS: "0" }), 0, "0＝启用但永不 park（秒禁形态）");
+  assert.equal(resolvePoolWaitCapMs({ OMNIROUTE_POOL_WAIT_CAP_MS: "abc" }), null, "NaN＝静默禁用（无 warn，内联原样）");
+  assert.equal(resolvePoolWaitCapMs({ OMNIROUTE_POOL_WAIT_CAP_MS: "-5" }), -5, "负数＝有限数原样透传（内联 past-cap 恒真→秒禁）");
 
   assert.equal(resolvePoolParkMax({}), 64);
   assert.equal(resolvePoolParkMax({ OMNIROUTE_POOL_PARK_MAX: "8" }), 8);
@@ -68,17 +76,26 @@ test("env 旋钮：默认值 / 显式值 / 无效值回落 / 0=关闭（nnd.18 �
   assert.equal(resolveBlockedPoolStatus({}), 429);
   assert.equal(resolveBlockedPoolStatus({ OMNIROUTE_BLOCKED_POOL_STATUS: "503" }), 503);
   assert.equal(resolveBlockedPoolStatus({ OMNIROUTE_BLOCKED_POOL_STATUS: "garbage" }), 429);
+  // #161 融合参（260⑱ 下沉）：锚未设时瞬态墙→429、硬墙→503；锚显设仍压过融合。
+  assert.equal(resolveBlockedPoolStatus({}, "2026-01-01T00:00:00Z"), 429, "瞬态墙融合 429");
+  assert.equal(resolveBlockedPoolStatus({}, null), 503, "硬墙融合 503");
+  assert.equal(
+    resolveBlockedPoolStatus({ OMNIROUTE_BLOCKED_POOL_STATUS: "503" }, "2026-01-01T00:00:00Z"),
+    503,
+    "操作员锚压过融合"
+  );
 });
 
-test("短阻碍：readyAt 在帽内 → 挂起后 redispatch（假钟，零真等）", async () => {
+test("短阻碍：readyAt 在帽内 → 挂起后 redispatch（假钟，零真等；显式设帽＝测 opt-in 行为）", async () => {
   resetPoolGateStateForTests();
   const clock = fakeClock("auto");
   const gate = createPoolBlockageGate({
     comboName: "t-short",
-    env: {},
+    env: { OMNIROUTE_POOL_WAIT_CAP_MS: "5000" },
     now: clock.now,
     wait: clock.wait,
   });
+  assert.equal(gate.engaged, true, "显式设帽＝engaged");
   const decision = await gate.parkFor(clock.nowMs + 150);
   assert.equal(decision, "redispatch");
   assert.equal(clock.nowMs - 1_000_000, 150, "假钟恰好推进 readyAt 距离（不再依赖真等）");
@@ -87,7 +104,24 @@ test("短阻碍：readyAt 在帽内 → 挂起后 redispatch（假钟，零真�
   assert.equal(gate.parkedOnce(), true);
 });
 
-test("无恢复时刻 / 帽关闭 → 立即 timeout（不挂起，wait 零调用）", async () => {
+test("未设帽（opt-in 默认）→ 立即 timeout 不 park——生产默认路径钉（260⑱）", async () => {
+  resetPoolGateStateForTests();
+  const clock = fakeClock("auto");
+  const gate = createPoolBlockageGate({
+    comboName: "t-unset",
+    env: {},
+    now: clock.now,
+    wait: clock.wait,
+  });
+  assert.equal(gate.engaged, false, "未设帽＝未启用——调用方据此落穿到 .53 融合终局");
+  // readyAt 明明在帽可及范围内，未设帽也绝不挂起：立即 timeout、零等待、不入队。
+  assert.equal(await gate.parkFor(clock.nowMs + 150), "timeout");
+  assert.equal(gate.parkedOnce(), false);
+  assert.deepEqual(clock.calls, [], "禁用态必须秒回——零 wait 调用");
+  assert.equal(parkedCountForCombo("t-unset"), 0, "禁用态绝不入队");
+});
+
+test("无恢复时刻 / 帽关闭（显式 0）→ 立即 timeout（不挂起，wait 零调用）", async () => {
   resetPoolGateStateForTests();
   const clock = fakeClock("auto");
   const off = createPoolBlockageGate({
@@ -96,13 +130,14 @@ test("无恢复时刻 / 帽关闭 → 立即 timeout（不挂起，wait 零调�
     now: clock.now,
     wait: clock.wait,
   });
+  assert.equal(off.engaged, true, "显式 0＝启用（秒禁形态，非禁用）");
   assert.equal(await off.parkFor(clock.nowMs + 100), "timeout");
   assert.equal(off.parkedOnce(), false, "帽关闭绝不入队");
   assert.deepEqual(clock.calls, [], "帽关闭必须秒回——连一次等待都没发起（替代原 <50ms 真时上界）");
 
   const noReady = createPoolBlockageGate({
     comboName: "t-null",
-    env: {},
+    env: { OMNIROUTE_POOL_WAIT_CAP_MS: "5000" },
     now: clock.now,
     wait: clock.wait,
   });
@@ -200,8 +235,9 @@ test("客户端断开：挂起中 abort → 立即返回 abort（注入 abortabl
 
 test("已在过去的 readyAt → 立即 redispatch（零等待）——缺省真实现路径锚", async () => {
   // 唯一不注入假钟的用例：锚"缺省 now/wait＝真实现"的出厂缝未被缝错。
+  // 260⑱：env 须显式设帽（opt-in 后未设＝禁用，会在这里秒 timeout）。
   resetPoolGateStateForTests();
-  const gate = createPoolBlockageGate({ comboName: "t-past", env: {} });
+  const gate = createPoolBlockageGate({ comboName: "t-past", env: { OMNIROUTE_POOL_WAIT_CAP_MS: "10000" } });
   const t0 = Date.now();
   assert.equal(await gate.parkFor(Date.now() - 1000), "redispatch");
   assert.ok(Date.now() - t0 < 50);
