@@ -11,11 +11,20 @@
  * These tests drive the REAL producer (ensureStreamReadiness against
  * controllable streams) and the REAL dual-carrier resolver so a future
  * carrier drop fails here instead of in production.
+ *
+ * nnd20/nnd21 并入 per iid 260 测试并簇，2026-11-28：stream-readiness-anybyte-
+ * nnd20.test.ts（成功路径保 firstContentEventAt）与 stream-readiness-anybyte-
+ * header-nnd21.test.ts（候C 头解析边界 / early-EOF 带头 / 成功且无头）的独有
+ * 断言迁入本文件，旧文件删除，断言一条不丢。
  */
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { ensureStreamReadiness } from "../../open-sse/utils/streamReadiness.ts";
+import {
+  ensureStreamReadiness,
+  ANY_BYTE_AT_HEADER,
+  parseAnyByteAtHeader,
+} from "../../open-sse/utils/streamReadiness.ts";
 import {
   shouldSwitchConnectionOnStreamReadinessTimeout,
   resolveStreamReadinessAnyByteAt,
@@ -43,6 +52,8 @@ function responseWith(body: ReadableStream<Uint8Array>): Response {
   return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
 }
 
+const encoder = new TextEncoder();
+
 // ── Producer: the readiness gate stamps both carriers ───────────────────────
 
 test("producer: zero-byte hang → anyByteAt null + header 'none' + typed 504", async () => {
@@ -67,13 +78,94 @@ test("producer: ping-only stream → anyByteAt timestamp + header carries it", a
   assert.equal(result.ok, false);
   assert.equal(result.code, "STREAM_READINESS_TIMEOUT");
   const anyByteAt = (result as { anyByteAt?: number | null }).anyByteAt;
-  assert.ok(typeof anyByteAt === "number" && anyByteAt >= before, "ping byte timestamp survives");
+  assert.ok(
+    typeof anyByteAt === "number" && anyByteAt >= before && anyByteAt <= Date.now() + 50,
+    "ping byte timestamp survives (nnd.20 bound: not a far-future stamp)"
+  );
   const response = (result as { response?: Response }).response;
+  const headerValue = response?.headers.get("X-OmniRoute-Any-Byte-At");
   assert.match(
-    String(response?.headers.get("X-OmniRoute-Any-Byte-At")),
+    String(headerValue),
     /^\d+$/,
     "header carries the epoch-ms form"
   );
+  // nnd.21 候C: the header must parse back into the same arrival window, not
+  // merely look like digits.
+  const parsed = parseAnyByteAtHeader(headerValue);
+  assert.ok(
+    typeof parsed === "number" && parsed >= before && parsed <= Date.now() + 50,
+    `header parses back into the byte-arrival window, got ${parsed}`
+  );
+});
+
+test("候C: early-EOF failure also carries the header (uniform signal)", async () => {
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      controller.enqueue(encoder.encode(": ping\n\n"));
+      controller.close();
+    },
+  });
+  const result = await ensureStreamReadiness(new Response(stream, { status: 200 }), {
+    timeoutMs: 200,
+    provider: "glm-cn",
+    model: "glm-5.3",
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "STREAM_EARLY_EOF");
+  assert.ok(result.response.headers.get(ANY_BYTE_AT_HEADER) !== null);
+});
+
+// ── Success path: readiness success stays untouched (nnd.20/nnd.21 并入) ────
+
+test("nnd.20 successful readiness keeps firstContentEventAt and stays unaffected", async () => {
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      controller.enqueue(
+        encoder.encode(
+          `data: ${JSON.stringify({ choices: [{ delta: { content: "hi" } }] })}\n\n`
+        )
+      );
+      controller.close();
+    },
+  });
+  const result = await ensureStreamReadiness(new Response(stream, { status: 200 }), {
+    timeoutMs: 500,
+    provider: "glm-cn",
+    model: "glm-5.3-flash",
+  });
+  assert.equal(result.ok, true);
+  assert.ok(typeof (result as { firstContentEventAt?: number }).firstContentEventAt === "number");
+});
+
+test("候C: successful readiness responses stay header-free", async () => {
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      controller.enqueue(
+        encoder.encode(
+          `data: ${JSON.stringify({ choices: [{ delta: { content: "hi" } }] })}\n\n`
+        )
+      );
+      controller.close();
+    },
+  });
+  const result = await ensureStreamReadiness(new Response(stream, { status: 200 }), {
+    timeoutMs: 500,
+    provider: "glm-cn",
+    model: "glm-5.3",
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.response.headers.get(ANY_BYTE_AT_HEADER), null);
+});
+
+// ── Header parser unit edges (nnd.21 候C 并入) ──────────────────────────────
+
+test("候C header parse: none → null, epoch → number, absent → undefined, garbage → undefined", () => {
+  assert.equal(parseAnyByteAtHeader("none"), null);
+  assert.equal(parseAnyByteAtHeader("1773261600000"), 1773261600000);
+  assert.equal(parseAnyByteAtHeader(null), undefined);
+  assert.equal(parseAnyByteAtHeader(""), undefined);
+  assert.equal(parseAnyByteAtHeader("not-a-number"), undefined);
+  assert.equal(parseAnyByteAtHeader("-1"), undefined);
 });
 
 // ── Resolver: either carrier alone revives the signal ───────────────────────
