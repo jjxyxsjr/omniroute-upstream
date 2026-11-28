@@ -28,7 +28,10 @@
  *   - Window entry fields: `days` "*" | JS getDay() number[] (0=Sun); start/end
  *     "HH:MM" (or raw startMinute/endMinute numbers); `timezone` IANA, DEFAULT
  *     Asia/Shanghai (server clock is UTC — the upstream QuotaSchedule default
- *     of server-local would silently shift windows 8h here).
+ *     of server-local would silently shift windows 8h here). A non-empty
+ *     unknown zone is REJECTED at parse (entry dropped + warn): the engine's
+ *     catch-and-fallback would otherwise silently shift the window into a real
+ *     erroneous ban (F11, iid 260).
  *   - end <= start wraps past midnight (days refer to the START day) — same
  *     rule as quota_schedules.
  *
@@ -52,6 +55,43 @@ import type { ComboLike } from "./types.ts";
 
 /** Production-fork semantic: BJ is the operator clock (host runs UTC). */
 const DEFAULT_TIMEZONE = "Asia/Shanghai";
+
+/**
+ * F11 (iid 260): IANA zone allow-list, computed once. A non-empty unknown
+ * timezone must NOT be passed through to the engine: its localDayAndMinute
+ * catches the Intl throw and falls back to server-local (UTC on the production
+ * host), which silently shifts the configured window by hours and can produce
+ * real erroneous bans — a direct violation of this module's fail-open contract.
+ * `Intl.supportedValuesOf` is ES2022; the typeof guard keeps pre-ES2022
+ * runtimes on the probe path instead of crashing the module.
+ */
+type IntlWithSupportedValues = typeof Intl & { supportedValuesOf?: (key: string) => string[] };
+const SUPPORTED_TIMEZONES: readonly string[] | null =
+  typeof (Intl as IntlWithSupportedValues).supportedValuesOf === "function"
+    ? (Intl as IntlWithSupportedValues).supportedValuesOf("timeZone")
+    : null;
+
+/** "Mars/Olympus" → false; "Asia/Shanghai" → true; "UTC" → true (special value). */
+function isKnownIanaTimezone(tz: string): boolean {
+  if (SUPPORTED_TIMEZONES === null) return probeTimezone(tz);
+  return SUPPORTED_TIMEZONES.includes(tz) || probeTimezone(tz);
+}
+
+/**
+ * Probe fallback for zones the canonical list omits but this runtime still
+ * resolves (ES2022 special values like "UTC"/"GMT" are absent from
+ * supportedValuesOf yet honored by the engine's Intl.DateTimeFormat). A zone
+ * that constructs here can never trigger the engine's server-local fallback —
+ * so passing it through keeps 宁放行不误禁 without re-introducing the shift.
+ */
+function probeTimezone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Kill switch: set OMNIROUTE_COMBO_SCHEDULE_GATE=off to bypass the whole gate. */
 function gateDisabledByEnv(): boolean {
@@ -142,9 +182,20 @@ function parseWindowEntry(
     );
     return null;
   }
-  const timezone =
-    typeof raw.timezone === "string" && raw.timezone.trim() ? raw.timezone.trim() : DEFAULT_TIMEZONE;
-  return { mode, days, startMinute, endMinute, timezone };
+  const requestedTz = typeof raw.timezone === "string" ? raw.timezone.trim() : "";
+  if (requestedTz && !isKnownIanaTimezone(requestedTz)) {
+    // F11 (iid 260): an unknown zone string would not throw downstream — the
+    // engine's localDayAndMinute catches and falls back to server-local (UTC
+    // host), silently shifting the window by hours into a real erroneous ban.
+    // Drop the entry (fail-open: requests pass) instead of passing it through.
+    warnEntryDropped(
+      comboName,
+      mode,
+      `unknown IANA timezone "${requestedTz}" would silently shift the window via the engine's server-local fallback`
+    );
+    return null;
+  }
+  return { mode, days, startMinute, endMinute, timezone: requestedTz || DEFAULT_TIMEZONE };
 }
 
 /**

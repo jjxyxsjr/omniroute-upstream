@@ -5,7 +5,9 @@
  *  - 窗内（block 命中/白名单全关）→ 诚实 429（COMBO_SCHEDULED_BLACKOUT），
  *    Retry-After 指向窗结束，任何上游调用之前；
  *  - 边界 [start, end)：end 时刻整分放行；end<=start 跨午夜，days 记起始日；
- *  - fail-open：无 schedule / 非法条目 / 坏 tz / 意外抛错 → 一律放行；
+ *  - fail-open：无 schedule / 非法条目 / 意外抛错 → 一律放行；坏 tz 与
+ *    start===end 零窗条目由 parse 层丢弃＋warn（F10/F11，iid 260）——
+ *    未知 tz 绝不透传（引擎回落服务器本地会静默移窗成真实误禁）；
  *  - 黑名单语义（仅 block）默认放行；出现任一 allow 行即白名单语义；
  *  - kill switch OMNIROUTE_COMBO_SCHEDULE_GATE=off 整体旁路。
  *
@@ -150,11 +152,46 @@ test("fail-open：非法配置一律放行，绝不误禁", async () => {
     null,
     "坏 days 被丢弃（宁不放行不误禁）"
   );
-  assert.equal(
-    await gateCode(comboWith({ block: [{ days: "*", start: "12:00", end: "21:00", timezone: "Mars/Olympus" }] }), FRI(14)),
-    null,
-    "未知 IANA tz 不透传（F11 起由 parse 层丢弃，见专用用例）→ 条目丢弃后无有效窗 → 放行"
-  );
+});
+
+test("F11: 坏 tz 条目丢弃＋warn——不再经 UTC 回落巧合放行（iid 260）", async () => {
+  // 锚点刻意用盖住服务器本地 06:00 的窗：旧行为（未知 tz 透传 → 引擎 catch 回落
+  // 服务器本地=UTC）下 14:00BJ=06:00 local 落在 00:00–23:00 窗内 → 真实误禁，
+  // 恰是违背自身 fail-open 合同的 bug。新合同：未知 tz → parse 层丢弃条目 →
+  // 无有效窗 → 放行 + warn，绝不静默移窗。
+  const badTz = comboWith({
+    block: [{ days: "*", start: "00:00", end: "23:00", timezone: "Mars/Olympus" }],
+  });
+  const { calls, restore } = stubWarn();
+  try {
+    assert.equal(await gateCode(badTz, FRI(14)), null, "坏 tz → 条目丢弃 → 放行（旧语义这里会误禁）");
+    assert.equal(await gateCode(badTz, FRI(6)), null, "BJ 06:00 亦放行（若回落 UTC 会恰在窗内误禁）");
+    assert.equal(calls.length, 2, "每个被丢弃条目恰一条 warn");
+    assert.match(calls[0], /\[comboScheduleGate\] combo "promax"/);
+    assert.match(calls[0], /Mars\/Olympus/);
+    assert.match(calls[0], /unknown IANA timezone/);
+  } finally {
+    restore();
+  }
+});
+
+test("合法 tz Asia/Shanghai：12:00 窗内仍诚实 429，21:00:00.000 放行（校验不伤边界语义）", async () => {
+  const combo = comboWith({
+    block: [{ days: "*", start: "12:00", end: "21:00", timezone: "Asia/Shanghai" }],
+  });
+  assert.equal(await gateCode(combo, FRI(11, 59, 59)), null, "11:59:59 放行");
+  const res = await comboScheduleGateResponse(combo as never, FRI(12, 0, 0));
+  assert.ok(res, "12:00:00 诚实 429");
+  assert.equal(res.status, 429);
+  const body = (await res.json()) as { error: { message: string } };
+  assert.match(body.error.message, /Asia\/Shanghai/, "429 文案点名配置的 tz");
+  assert.notEqual(await gateCode(combo, FRI(20, 59, 59)), null, "20:59:59 拦截");
+  assert.equal(await gateCode(combo, FRI(21, 0, 0)), null, "21:00:00.000 放行（[12:00,21:00) 边界回归）");
+  // 非默认合法 tz 透传且被引擎诚实执行："UTC" 不在 supportedValuesOf 列表
+  // （ES2022 特殊值）但引擎 Intl.DateTimeFormat 可解析 → probe 放行、照常拦截
+  const utcTz = comboWith({ block: [{ days: "*", start: "12:00", end: "21:00", timezone: "UTC" }] });
+  assert.notEqual(await gateCode(utcTz, Date.UTC(2026, 10, 27, 14)), null, "UTC 14:00 窗内 → 拦截");
+  assert.equal(await gateCode(utcTz, Date.UTC(2026, 10, 27, 11, 59, 59)), null, "UTC 11:59:59 放行");
 });
 
 test("F10: start===end 零窗条目被丢弃＋warn——绝不静默变 24h 全天封禁（iid 260）", async () => {
