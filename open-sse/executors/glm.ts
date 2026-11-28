@@ -744,9 +744,15 @@ export class GlmExecutor extends DefaultExecutor {
     // running the SSE readiness verdict on it turned a complete JSON answer
     // into 502 STREAM_EARLY_EOF (chat-cooldown-aware-retry "[flag off]" red).
     // SSE responses keep the full readiness contract.
+    // Anthropic 通道不吃豁免（#208，与上游 PR #21512 审稿修正同源）：该通道自己
+    // 翻译流（finalizeAnthropicTransportResult → translateSseResponse），没有
+    // "流请求回 JSON"的出口——JSON 体若放行会被当 SSE 翻译成空内容 200 流
+    // （假成功，最坏失败形态）。保留就绪判定＝判失败 → 5xx → 换通道重试
+    // （#196② 豁免之前的行为）。
     const isSseResponse =
       (response.headers?.get?.("content-type") || "").toLowerCase().includes("event-stream");
-    if (input.stream && response.ok && isSseResponse) {
+    const needsReadinessVerdict = transport === "anthropic" || isSseResponse;
+    if (input.stream && response.ok && needsReadinessVerdict) {
       const readiness = await ensureStreamReadiness(response, {
         timeoutMs: STREAM_READINESS_TIMEOUT_MS,
         provider: this.provider,
