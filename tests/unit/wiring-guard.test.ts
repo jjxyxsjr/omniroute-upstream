@@ -77,13 +77,25 @@ test("wiring: lastResortDispatch import + both exits in comboAttemptLoop", () =>
   );
 });
 
-// ── 4. poolBlockageGate → comboAttemptLoop.ts（nnd.30，:62 import；调用 :727 / :908）
-test("wiring: resolveBlockedPoolStatus import + two exits in comboAttemptLoop", () => {
+// ── 4. poolBlockageGate → comboAttemptLoop.ts（nnd.30；260⑱ 并桩后形态：
+//      import（factory+resolver）；per-request gate 创建于 dispatch 顶部；
+//      parkFor 薄调用＋决策映射；诚实 429 出口；终局 #161 融合参单源）
+test("wiring: poolBlockageGate import + gate/parkFor + two exits in comboAttemptLoop", () => {
   const src = read("../../open-sse/services/combo/comboAttemptLoop.ts");
   assert.match(
     src,
-    /import \{ resolveBlockedPoolStatus \} from "\.\/poolBlockageGate\.ts";/,
+    /import \{ createPoolBlockageGate, resolveBlockedPoolStatus \} from "\.\/poolBlockageGate\.ts";/,
     "poolBlockageGate import 消失——受阻池退回 0.2s 秒拒 503（9-21 风暴形态）"
+  );
+  assert.match(
+    src,
+    /const poolGate = createPoolBlockageGate\(\{\s*comboName: deps\.combo\.name,\s*log: deps\.log,\s*signal: deps\.signal,\s*\}\);/,
+    "per-request gate 创建行消失——等待预算不再随请求存活（260⑱ 并桩拆桩回归）"
+  );
+  assert.match(
+    src,
+    /const gateDecision = await poolGate\.parkFor\(earliestLockReadyAtMs\);/,
+    "parkFor 薄调用行消失——有界挂起机制与调用方断线（260⑱ 并桩拆桩回归）"
   );
   assert.match(
     src,
@@ -92,8 +104,8 @@ test("wiring: resolveBlockedPoolStatus import + two exits in comboAttemptLoop", 
   );
   assert.match(
     src,
-    /\? resolveBlockedPoolStatus\(\)/,
-    "显式 env 覆盖分支（OMNIROUTE_BLOCKED_POOL_STATUS）未走 resolveBlockedPoolStatus"
+    /const blockedPoolStatus = resolveBlockedPoolStatus\(\s*process\.env,\s*skippedRateLimitedUntil\s*\);/,
+    "终局 #161 融合参（瞬态429/硬墙503＋显式 env 覆盖）未走 resolveBlockedPoolStatus 单源——env 双读回流"
   );
 });
 
