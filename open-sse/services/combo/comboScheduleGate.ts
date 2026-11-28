@@ -48,7 +48,11 @@
  * Retry-After header, diagnostics body, Beijing wall-clock recovery hint.
  * Never silently reroutes: "禁止" must be a deterministic refusal.
  */
-import { resolveActiveSchedule, secondsUntilNextWindow, MINUTES_PER_DAY } from "../../../src/lib/quota/schedules.ts";
+import {
+  resolveActiveSchedule,
+  secondsUntilNextWindow,
+  MINUTES_PER_DAY,
+} from "../../../src/lib/quota/schedules.ts";
 import type { QuotaSchedule } from "../../../src/lib/quota/schedules.ts";
 import { errorResponseWithComboDiagnostics } from "../../utils/error.ts";
 import type { ComboLike } from "./types.ts";
@@ -95,7 +99,11 @@ function probeTimezone(tz: string): boolean {
 
 /** Kill switch: set OMNIROUTE_COMBO_SCHEDULE_GATE=off to bypass the whole gate. */
 function gateDisabledByEnv(): boolean {
-  return String(process.env.OMNIROUTE_COMBO_SCHEDULE_GATE ?? "").trim().toLowerCase() === "off";
+  return (
+    String(process.env.OMNIROUTE_COMBO_SCHEDULE_GATE ?? "")
+      .trim()
+      .toLowerCase() === "off"
+  );
 }
 
 interface ParsedWindow {
@@ -165,9 +173,12 @@ function parseWindowEntry(
       ? raw.endMinute
       : parseHHMM(raw.end);
   if (
-    startMinute === null || endMinute === null ||
-    startMinute < 0 || startMinute >= MINUTES_PER_DAY ||
-    endMinute <= 0 || endMinute > MINUTES_PER_DAY
+    startMinute === null ||
+    endMinute === null ||
+    startMinute < 0 ||
+    startMinute >= MINUTES_PER_DAY ||
+    endMinute <= 0 ||
+    endMinute > MINUTES_PER_DAY
   )
     return null;
   // F10 (iid 260): start === end is a zero-length window by intent, but the
@@ -280,7 +291,7 @@ export async function comboScheduleGateResponse(
       }).formatToParts(new Date(nowMs));
       const hour = Number(parts.find((p) => p.type === "hour")?.value);
       const minute = Number(parts.find((p) => p.type === "minute")?.value);
-      return ((hour % 24) * 60 + minute) || 0;
+      return (hour % 24) * 60 + minute || 0;
     })();
 
     let retryAfterSeconds: number | undefined;
@@ -304,8 +315,7 @@ export async function comboScheduleGateResponse(
       recoveryAt = "next allow window";
       reasonText = "outside its configured allow windows";
     }
-    if (!Number.isFinite(retryAfterSeconds) || (retryAfterSeconds ?? 0) < 1)
-      retryAfterSeconds = 60;
+    if (!Number.isFinite(retryAfterSeconds) || (retryAfterSeconds ?? 0) < 1) retryAfterSeconds = 60;
 
     const tz = verdict.schedule?.timezone ?? DEFAULT_TIMEZONE;
     const message =

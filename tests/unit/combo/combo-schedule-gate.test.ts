@@ -25,9 +25,8 @@ process.env.DATA_DIR = TEST_DATA_DIR;
 process.env.API_KEY_SECRET = process.env.API_KEY_SECRET || "combo-schedule-gate-secret";
 process.env.TZ = "UTC"; // 钉死进程时区：未知 tz 回落路径也可精确断言（生产宿主机就是 UTC）
 
-const { comboScheduleGateResponse } = await import(
-  "../../../open-sse/services/combo/comboScheduleGate.ts"
-);
+const { comboScheduleGateResponse } =
+  await import("../../../open-sse/services/combo/comboScheduleGate.ts");
 
 const BJ = (y: number, m: number, d: number, h: number, min = 0, s = 0) =>
   Date.UTC(y, m - 1, d, h - 8, min, s); // 北京=UTC+8 → 转 UTC 瞬间
@@ -164,8 +163,16 @@ test("F11: 坏 tz 条目丢弃＋warn——不再经 UTC 回落巧合放行（ii
   });
   const { calls, restore } = stubWarn();
   try {
-    assert.equal(await gateCode(badTz, FRI(14)), null, "坏 tz → 条目丢弃 → 放行（旧语义这里会误禁）");
-    assert.equal(await gateCode(badTz, FRI(6)), null, "BJ 06:00 亦放行（若回落 UTC 会恰在窗内误禁）");
+    assert.equal(
+      await gateCode(badTz, FRI(14)),
+      null,
+      "坏 tz → 条目丢弃 → 放行（旧语义这里会误禁）"
+    );
+    assert.equal(
+      await gateCode(badTz, FRI(6)),
+      null,
+      "BJ 06:00 亦放行（若回落 UTC 会恰在窗内误禁）"
+    );
     assert.equal(calls.length, 2, "每个被丢弃条目恰一条 warn");
     assert.match(calls[0], /\[comboScheduleGate\] combo "promax"/);
     assert.match(calls[0], /Mars\/Olympus/);
@@ -186,12 +193,22 @@ test("合法 tz Asia/Shanghai：12:00 窗内仍诚实 429，21:00:00.000 放行�
   const body = (await res.json()) as { error: { message: string } };
   assert.match(body.error.message, /Asia\/Shanghai/, "429 文案点名配置的 tz");
   assert.notEqual(await gateCode(combo, FRI(20, 59, 59)), null, "20:59:59 拦截");
-  assert.equal(await gateCode(combo, FRI(21, 0, 0)), null, "21:00:00.000 放行（[12:00,21:00) 边界回归）");
+  assert.equal(
+    await gateCode(combo, FRI(21, 0, 0)),
+    null,
+    "21:00:00.000 放行（[12:00,21:00) 边界回归）"
+  );
   // 非默认合法 tz 透传且被引擎诚实执行："UTC" 不在 supportedValuesOf 列表
   // （ES2022 特殊值）但引擎 Intl.DateTimeFormat 可解析 → probe 放行、照常拦截
-  const utcTz = comboWith({ block: [{ days: "*", start: "12:00", end: "21:00", timezone: "UTC" }] });
+  const utcTz = comboWith({
+    block: [{ days: "*", start: "12:00", end: "21:00", timezone: "UTC" }],
+  });
   assert.notEqual(await gateCode(utcTz, Date.UTC(2026, 10, 27, 14)), null, "UTC 14:00 窗内 → 拦截");
-  assert.equal(await gateCode(utcTz, Date.UTC(2026, 10, 27, 11, 59, 59)), null, "UTC 11:59:59 放行");
+  assert.equal(
+    await gateCode(utcTz, Date.UTC(2026, 10, 27, 11, 59, 59)),
+    null,
+    "UTC 11:59:59 放行"
+  );
 });
 
 test("F10: start===end 零窗条目被丢弃＋warn——绝不静默变 24h 全天封禁（iid 260）", async () => {

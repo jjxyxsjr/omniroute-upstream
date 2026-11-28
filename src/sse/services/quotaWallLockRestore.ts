@@ -95,14 +95,23 @@ export function restoreQuotaWallLockoutsFromHistory(lookbackMs = 3 * 24 * 3_600_
       .get(row.account.trim(), row.provider) as { id: string } | undefined;
     if (!conn) continue;
     const exactCooldownMs = Math.min(resetAt - now, MAX_RESTORE_LOCK_MS);
-    recordModelLockoutFailure(row.provider, conn.id, row.model, "quota_exhausted", 429, 30_000, null, {
-      exactCooldownMs,
-      maxCooldownMs: MAX_RESTORE_LOCK_MS,
-      // The reset came from persisted upstream prose — same trust ruling as
-      // the live 429 paths (nnd.42b ④, see proseResetHintBypassesMaxCooldownMs).
-      exactCooldownIsUpstreamReset: true,
-      scope: "exact",
-    });
+    recordModelLockoutFailure(
+      row.provider,
+      conn.id,
+      row.model,
+      "quota_exhausted",
+      429,
+      30_000,
+      null,
+      {
+        exactCooldownMs,
+        maxCooldownMs: MAX_RESTORE_LOCK_MS,
+        // The reset came from persisted upstream prose — same trust ruling as
+        // the live 429 paths (nnd.42b ④, see proseResetHintBypassesMaxCooldownMs).
+        exactCooldownIsUpstreamReset: true,
+        scope: "exact",
+      }
+    );
     restored++;
   }
   return restored;

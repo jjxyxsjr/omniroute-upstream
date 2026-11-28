@@ -84,11 +84,7 @@ test("producer: ping-only stream → anyByteAt timestamp + header carries it", a
   );
   const response = (result as { response?: Response }).response;
   const headerValue = response?.headers.get(ANY_BYTE_AT_HEADER);
-  assert.match(
-    String(headerValue),
-    /^\d+$/,
-    "header carries the epoch-ms form"
-  );
+  assert.match(String(headerValue), /^\d+$/, "header carries the epoch-ms form");
   // nnd.21 候C: the header must parse back into the same arrival window, not
   // merely look like digits.
   const parsed = parseAnyByteAtHeader(headerValue);
@@ -121,9 +117,7 @@ test("nnd.20 successful readiness keeps firstContentEventAt and stays unaffected
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       controller.enqueue(
-        encoder.encode(
-          `data: ${JSON.stringify({ choices: [{ delta: { content: "hi" } }] })}\n\n`
-        )
+        encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: "hi" } }] })}\n\n`)
       );
       controller.close();
     },
@@ -141,9 +135,7 @@ test("候C: successful readiness responses stay header-free", async () => {
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       controller.enqueue(
-        encoder.encode(
-          `data: ${JSON.stringify({ choices: [{ delta: { content: "hi" } }] })}\n\n`
-        )
+        encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: "hi" } }] })}\n\n`)
       );
       controller.close();
     },

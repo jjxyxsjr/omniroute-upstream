@@ -62,10 +62,7 @@ import { getCachedProviderConnectionById } from "../../../src/lib/db/readCache.t
 import { parseModel } from "../model.ts";
 import { lookupPositiveCap } from "./concurrencyCaps.ts";
 import type { ResolvedComboTarget } from "./types.ts";
-import type {
-  AttemptLoopDeps,
-  AttemptLoopState,
-} from "./attemptLoopTypes.ts";
+import type { AttemptLoopDeps, AttemptLoopState } from "./attemptLoopTypes.ts";
 
 const LOG_TAG = "LAST_RESORT";
 /** Saturation poll cadence while waiting out the independent deadline. */
@@ -123,9 +120,7 @@ export async function selectLastResortTarget(
       let connection: Record<string, unknown> | null | undefined;
       try {
         connection = (await getCachedProviderConnectionById(target.connectionId)) as
-          | Record<string, unknown>
-          | null
-          | undefined;
+          Record<string, unknown> | null | undefined;
       } catch (err) {
         // A failed read must not silently downgrade the ban check into "no
         // ban" — that would let a walled account through the last-resort
@@ -148,7 +143,7 @@ export async function selectLastResortTarget(
     const candidate: CandidateInfo = { target, index, lockRemainingMs, providerExhausted };
     if (
       !best ||
-      (Number(best.providerExhausted) - Number(candidate.providerExhausted)) > 0 ||
+      Number(best.providerExhausted) - Number(candidate.providerExhausted) > 0 ||
       (best.providerExhausted === candidate.providerExhausted &&
         candidate.lockRemainingMs < best.lockRemainingMs)
     ) {
@@ -203,7 +198,11 @@ export async function tryLastResortDispatch(opts: {
   state: AttemptLoopState;
   deps: AttemptLoopDeps;
   exit: "A" | "B";
-  evaluateGates: (input: { index: number; state: AttemptLoopState; deps: AttemptLoopDeps }) => Promise<
+  evaluateGates: (input: {
+    index: number;
+    state: AttemptLoopState;
+    deps: AttemptLoopDeps;
+  }) => Promise<
     | { kind: "skip"; result: { ok: boolean; response?: Response } | null }
     | {
         kind: "proceed";
@@ -238,7 +237,9 @@ export async function tryLastResortDispatch(opts: {
   deps.log.info(
     LOG_TAG,
     `exit ${exit}: all targets blocked — dispatching last resort ${target.modelStr}` +
-      (lockRemainingMs > 0 ? ` (synthetic lock, ${Math.ceil(lockRemainingMs / 1000)}s nominal)` : "") +
+      (lockRemainingMs > 0
+        ? ` (synthetic lock, ${Math.ceil(lockRemainingMs / 1000)}s nominal)`
+        : "") +
       ` (cost ≤ 1 upstream attempt)`
   );
 
@@ -274,7 +275,10 @@ export async function tryLastResortDispatch(opts: {
     }
     // Failure: the terminal response already built by the exit is served.
     // The last-resort failure body is deliberately discarded (note 2).
-    deps.log.info(LOG_TAG, `exit ${exit}: last resort ${target.modelStr} failed — serving terminal error`);
+    deps.log.info(
+      LOG_TAG,
+      `exit ${exit}: last resort ${target.modelStr} failed — serving terminal error`
+    );
     return null;
   } finally {
     state.lastResortPass = priorPass;

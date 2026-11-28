@@ -137,8 +137,14 @@ export function resolveWindowAnchorGuardConfig(
     .split(",")
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0 && entry.toLowerCase() !== "none");
-  const anchorMinute = parseHhMm(env.WINDOW_ANCHOR_GUARD_ANCHOR_AT, parseHhMm(DEFAULT_ANCHOR_AT, 360));
-  const releaseMinute = parseHhMm(env.WINDOW_ANCHOR_GUARD_RELEASE_AT, parseHhMm(DEFAULT_RELEASE_AT, 355));
+  const anchorMinute = parseHhMm(
+    env.WINDOW_ANCHOR_GUARD_ANCHOR_AT,
+    parseHhMm(DEFAULT_ANCHOR_AT, 360)
+  );
+  const releaseMinute = parseHhMm(
+    env.WINDOW_ANCHOR_GUARD_RELEASE_AT,
+    parseHhMm(DEFAULT_RELEASE_AT, 355)
+  );
   const leadMinutesRaw = Number(env.WINDOW_ANCHOR_GUARD_LEAD_MINUTES);
   const windowMsRaw = Number(env.WINDOW_ANCHOR_GUARD_WINDOW_MS);
   const tickRaw = Number(env.WINDOW_ANCHOR_GUARD_INTERVAL_MS);
@@ -156,7 +162,9 @@ export function resolveWindowAnchorGuardConfig(
         ? Math.floor(windowMsRaw)
         : DEFAULT_WINDOW_MS,
     tickMs:
-      Number.isFinite(tickRaw) && tickRaw > 0 ? Math.max(MIN_TICK_MS, Math.floor(tickRaw)) : DEFAULT_TICK_MS,
+      Number.isFinite(tickRaw) && tickRaw > 0
+        ? Math.max(MIN_TICK_MS, Math.floor(tickRaw))
+        : DEFAULT_TICK_MS,
   };
 }
 
@@ -217,7 +225,10 @@ export function classifyAnchorPlan(input: {
   }
   const resetMinuteOfDay = localDayAndMinute(resetAtMs, timezone).minute;
   if (resetMinuteOfDay > releaseMinute && resetMinuteOfDay <= anchorMinute) {
-    return { kind: "safe", note: `window ends just before the anchor (${resetMinuteOfDay} min-of-day)` };
+    return {
+      kind: "safe",
+      note: `window ends just before the anchor (${resetMinuteOfDay} min-of-day)`,
+    };
   }
   if (resetMinuteOfDay > 60 && resetMinuteOfDay <= releaseMinute) {
     const banFrom = resetAtMs - leadMinutes * 60_000;
@@ -231,7 +242,12 @@ export function classifyAnchorPlan(input: {
     }
     return { kind: "ban", fromMs: banFrom, releaseMs, note: "R in danger zone — ban now" };
   }
-  return { kind: "ban", fromMs: nightStartMs, releaseMs, note: "R at/before 01:00 — danger starts at night start" };
+  return {
+    kind: "ban",
+    fromMs: nightStartMs,
+    releaseMs,
+    note: "R at/before 01:00 — danger starts at night start",
+  };
 }
 
 /** Should this tick act at all? False outside [nightStart−lead, anchor). */
@@ -239,8 +255,7 @@ export function isInsideAnchorActionWindow(
   nowMinuteOfDay: number,
   config: WindowAnchorGuardConfig
 ): boolean {
-  const actionStart =
-    config.releaseMinute - config.windowMs / 60_000 - ACTION_WINDOW_LEAD_MINUTES;
+  const actionStart = config.releaseMinute - config.windowMs / 60_000 - ACTION_WINDOW_LEAD_MINUTES;
   return nowMinuteOfDay >= Math.max(0, actionStart) && nowMinuteOfDay < config.anchorMinute;
 }
 
@@ -265,7 +280,11 @@ async function loadConnectionsDefault(providers: string[]): Promise<AnchorConnec
       `SELECT id, name, rate_limited_until AS rateLimitedUntil
        FROM provider_connections WHERE provider IN (${placeholders}) AND is_active = 1`
     )
-    .all(...providers) as Array<{ id: string; name: string | null; rateLimitedUntil: string | number | null }>;
+    .all(...providers) as Array<{
+    id: string;
+    name: string | null;
+    rateLimitedUntil: string | number | null;
+  }>;
   return rows;
 }
 
@@ -308,9 +327,17 @@ export interface WindowAnchorGuardTickResult {
  * Run one guard tick. Never throws — a failed tick logs and returns; the
  * scheduler keeps going. All external effects are injectable for tests.
  */
-export async function runWindowAnchorGuardTick(deps: GuardDeps = {}): Promise<WindowAnchorGuardTickResult> {
+export async function runWindowAnchorGuardTick(
+  deps: GuardDeps = {}
+): Promise<WindowAnchorGuardTickResult> {
   const config = deps.config ?? resolveWindowAnchorGuardConfig();
-  const result: WindowAnchorGuardTickResult = { ticked: true, inWindow: false, written: 0, ruined: 0, skipped: 0 };
+  const result: WindowAnchorGuardTickResult = {
+    ticked: true,
+    inWindow: false,
+    written: 0,
+    ruined: 0,
+    skipped: 0,
+  };
   if (config.providers.length === 0) return result;
   const nowMs = deps.nowMs ?? Date.now();
   const { minute } = localDayAndMinute(nowMs, config.timezone);

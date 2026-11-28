@@ -17,9 +17,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { resolveResetAwareConfig, scoreResetAwareQuota } = await import(
-  "../../open-sse/services/combo/quotaScoring.ts"
-);
+const { resolveResetAwareConfig, scoreResetAwareQuota } =
+  await import("../../open-sse/services/combo/quotaScoring.ts");
 const { resolveComboSetupConfig } = await import("../../open-sse/services/comboConfig.ts");
 
 const ENV = "OMNIROUTE_RESET_AWARE_NO_QUOTA_FLOOR";

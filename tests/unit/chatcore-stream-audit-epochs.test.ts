@@ -20,9 +20,8 @@ process.env.DATA_DIR = TEST_DATA_DIR;
 delete process.env.SSE_FRAME_COALESCE_MS; // passthrough forwards synchronously
 
 const { createPassthroughStreamWithLogger } = await import("../../open-sse/utils/stream.ts");
-const { streamTimingEpochs, streamTimingChunkSample } = await import(
-  "../../open-sse/utils/streamTiming.ts"
-);
+const { streamTimingEpochs, streamTimingChunkSample } =
+  await import("../../open-sse/utils/streamTiming.ts");
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const encoder = new TextEncoder();
@@ -111,7 +110,10 @@ test("audit sources are DIFFERENT events: output epoch trails the first forwarde
   const sample = streamTimingChunkSample(stream);
   assert.ok(sample, "chunk sample present for a multi-frame stream");
   assert.ok(sample!.epochs.length >= 3, `sampled ≥3 forward epochs, got ${sample!.epochs.length}`);
-  assert.ok(sample!.firstContentEpochMs != null, "first CONTENT epoch present (content frame seen)");
+  assert.ok(
+    sample!.firstContentEpochMs != null,
+    "first CONTENT epoch present (content frame seen)"
+  );
 });
 
 test("reasoning placeholder does not satisfy the OUTPUT probe either", async () => {

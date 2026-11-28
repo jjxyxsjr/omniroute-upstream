@@ -63,11 +63,27 @@ test("env 旋钮：opt-in 翻转（260⑱）/ 显式值 / 非法静默禁用 / 0
   // 未设＝禁用（opt-in；旧"未设=10s park"默认随 ⑱ 退役——生产 env 三旋钮全未设，
   // 翻转后与 .53 内联版逐形态一致＝零生产行为变化）。
   assert.equal(resolvePoolWaitCapMs({}), null);
-  assert.equal(resolvePoolWaitCapMs({ OMNIROUTE_POOL_WAIT_CAP_MS: "" }), null, "空串＝未设（内联 raw !== '' 形态）");
+  assert.equal(
+    resolvePoolWaitCapMs({ OMNIROUTE_POOL_WAIT_CAP_MS: "" }),
+    null,
+    "空串＝未设（内联 raw !== '' 形态）"
+  );
   assert.equal(resolvePoolWaitCapMs({ OMNIROUTE_POOL_WAIT_CAP_MS: "2500" }), 2500);
-  assert.equal(resolvePoolWaitCapMs({ OMNIROUTE_POOL_WAIT_CAP_MS: "0" }), 0, "0＝启用但永不 park（秒禁形态）");
-  assert.equal(resolvePoolWaitCapMs({ OMNIROUTE_POOL_WAIT_CAP_MS: "abc" }), null, "NaN＝静默禁用（无 warn，内联原样）");
-  assert.equal(resolvePoolWaitCapMs({ OMNIROUTE_POOL_WAIT_CAP_MS: "-5" }), -5, "负数＝有限数原样透传（内联 past-cap 恒真→秒禁）");
+  assert.equal(
+    resolvePoolWaitCapMs({ OMNIROUTE_POOL_WAIT_CAP_MS: "0" }),
+    0,
+    "0＝启用但永不 park（秒禁形态）"
+  );
+  assert.equal(
+    resolvePoolWaitCapMs({ OMNIROUTE_POOL_WAIT_CAP_MS: "abc" }),
+    null,
+    "NaN＝静默禁用（无 warn，内联原样）"
+  );
+  assert.equal(
+    resolvePoolWaitCapMs({ OMNIROUTE_POOL_WAIT_CAP_MS: "-5" }),
+    -5,
+    "负数＝有限数原样透传（内联 past-cap 恒真→秒禁）"
+  );
 
   assert.equal(resolvePoolParkMax({}), 64);
   assert.equal(resolvePoolParkMax({ OMNIROUTE_POOL_PARK_MAX: "8" }), 8);
@@ -237,7 +253,10 @@ test("已在过去的 readyAt → 立即 redispatch（零等待）——缺省�
   // 唯一不注入假钟的用例：锚"缺省 now/wait＝真实现"的出厂缝未被缝错。
   // 260⑱：env 须显式设帽（opt-in 后未设＝禁用，会在这里秒 timeout）。
   resetPoolGateStateForTests();
-  const gate = createPoolBlockageGate({ comboName: "t-past", env: { OMNIROUTE_POOL_WAIT_CAP_MS: "10000" } });
+  const gate = createPoolBlockageGate({
+    comboName: "t-past",
+    env: { OMNIROUTE_POOL_WAIT_CAP_MS: "10000" },
+  });
   const t0 = Date.now();
   assert.equal(await gate.parkFor(Date.now() - 1000), "redispatch");
   assert.ok(Date.now() - t0 < 50);

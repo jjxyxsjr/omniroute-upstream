@@ -25,9 +25,8 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-planned-blackou
 process.env.DATA_DIR = dataDir;
 const db = await import("../../../src/lib/db/providers.ts");
 const core = await import("../../../src/lib/db/core.ts");
-const { findEarliestPlannedBlackout, buildPlannedBlackoutResponse } = await import(
-  "../../../open-sse/services/combo/plannedBlackoutGate.ts"
-);
+const { findEarliestPlannedBlackout, buildPlannedBlackoutResponse } =
+  await import("../../../open-sse/services/combo/plannedBlackoutGate.ts");
 
 after(() => {
   core.resetDbInstance();
@@ -128,7 +127,10 @@ test("scan input shapes: object steps with explicit providerId, empty/non-array 
   // ComboLike 类型收窄为 unknown[]，但模块运行时对非数组有 Array.isArray 防御——
   // 用 cast 驱动该防御分支（不放宽生产类型）。
   assert.equal(
-    await findEarliestPlannedBlackout({ name: "c-null", models: "not-an-array" as unknown as unknown[] }),
+    await findEarliestPlannedBlackout({
+      name: "c-null",
+      models: "not-an-array" as unknown as unknown[],
+    }),
     null
   );
 });
@@ -152,7 +154,13 @@ test("honest 429: status/Retry-After header/Beijing recovery wording/PLANNED_BLA
   );
 
   const body = (await response.json()) as {
-    error: { code?: string; type?: string; message?: string; retry_after?: number; reset_at?: string };
+    error: {
+      code?: string;
+      type?: string;
+      message?: string;
+      retry_after?: number;
+      reset_at?: string;
+    };
     recovery_hint?: { action?: string; next_step?: string; retry_after_seconds?: number };
     diagnostics?: { terminalReason?: string; poolSize?: number };
   };
@@ -183,10 +191,7 @@ test("honest 429: status/Retry-After header/Beijing recovery wording/PLANNED_BLA
     body.error.message?.includes(`earliest recovery at ${expectedBeijing} (Beijing)`),
     `消息应含北京时间恢复时刻「${expectedBeijing} (Beijing)」，实际：${body.error.message}`
   );
-  assert.ok(
-    body.error.message?.includes(`provider ${provider}`),
-    "消息应点名最早的 provider"
-  );
+  assert.ok(body.error.message?.includes(`provider ${provider}`), "消息应点名最早的 provider");
   // recovery 块：中文 next_step 也用北京时间口径
   assert.equal(body.recovery_hint?.action, "wait");
   assert.ok(body.recovery_hint?.next_step?.includes("北京时间"), "next_step 应含北京时间口径");

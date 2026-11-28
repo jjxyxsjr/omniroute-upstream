@@ -68,8 +68,7 @@ export async function findEarliestPlannedBlackout(
             ? record.provider.trim()
             : null;
       const provider =
-        explicit ??
-        (typeof record.model === "string" ? parseModel(record.model).provider : null);
+        explicit ?? (typeof record.model === "string" ? parseModel(record.model).provider : null);
       if (provider && provider !== "unknown") providers.add(provider);
     }
   }

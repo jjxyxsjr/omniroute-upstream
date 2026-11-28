@@ -27,8 +27,7 @@ import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const read = (rel: string): string =>
-  readFileSync(new URL(rel, import.meta.url), "utf8");
+const read = (rel: string): string => readFileSync(new URL(rel, import.meta.url), "utf8");
 
 // ── 1. windowAnchorGuard → src/instrumentation-node.ts（nnd.44 ①a，:972 一带）
 // 启动扇区的动态 import + 调度器挂载；上游搬 instrumentation 时本锚随迁。
@@ -144,11 +143,7 @@ test("wiring: crashStormBreaker both call sites (attempt feeder + gate skip)", (
     /import \{ isCrashStorming \} from "\.\.\/crashStormBreaker\.ts";/,
     "isCrashStorming import 消失——熔断 OPEN 后不跳目标，风暴期间继续硬打"
   );
-  assert.match(
-    gates,
-    /if \(provider && isCrashStorming\(provider\)\) \{/,
-    "熔断跳目标判定行消失"
-  );
+  assert.match(gates, /if \(provider && isCrashStorming\(provider\)\) \{/, "熔断跳目标判定行消失");
 });
 
 // ── 7. glmWindowStagger → executeTargetAttempt.ts（:79 import；:1417 调用）
@@ -273,8 +268,7 @@ test("wiring: comboScheduleGate import + handleComboChat entry hook in combo", (
 // envFlag / hedgeSentinel 是本战役新增的单源工具——如果有人回退到内联
 // 解析/内联文案，单源化就无声失效。这里锚的是"消费方 import 行"。
 describe("iid 260 新工具消费守卫（单源防回退）", () => {
-  const read = (rel: string) =>
-    readFileSync(new URL(`../../${rel}`, import.meta.url), "utf8");
+  const read = (rel: string) => readFileSync(new URL(`../../${rel}`, import.meta.url), "utf8");
 
   test("hedgeSentinel: 生产者与排除端都从单源取文案", () => {
     const producer = read("open-sse/handlers/chatCore/streamingResponse.ts");

@@ -57,9 +57,7 @@ export function resolvePoolWaitCapMs(
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-export function resolvePoolParkMax(
-  env: Record<string, string | undefined> = process.env
-): number {
+export function resolvePoolParkMax(env: Record<string, string | undefined> = process.env): number {
   const raw = env.OMNIROUTE_POOL_PARK_MAX;
   if (raw == null || raw.trim() === "") return DEFAULT_POOL_PARK_MAX;
   const parsed = Number(raw);
@@ -107,10 +105,13 @@ export function parkedCountForCombo(comboName: string): number {
 function sleepAbortable(ms: number, signal?: AbortSignal | null): Promise<boolean> {
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve(false);
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve(true);
-    }, Math.max(0, ms));
+    const timer = setTimeout(
+      () => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve(true);
+      },
+      Math.max(0, ms)
+    );
     const onAbort = () => {
       clearTimeout(timer);
       resolve(false);
