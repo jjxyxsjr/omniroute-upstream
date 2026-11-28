@@ -123,7 +123,12 @@ test("scan input shapes: object steps with explicit providerId, empty/non-array 
     { untilIso: wall, provider: byId }
   );
   assert.equal(await findEarliestPlannedBlackout({ name: "c-empty", models: [] }), null);
-  assert.equal(await findEarliestPlannedBlackout({ name: "c-null", models: "not-an-array" }), null);
+  // ComboLike 类型收窄为 unknown[]，但模块运行时对非数组有 Array.isArray 防御——
+  // 用 cast 驱动该防御分支（不放宽生产类型）。
+  assert.equal(
+    await findEarliestPlannedBlackout({ name: "c-null", models: "not-an-array" as unknown as unknown[] }),
+    null
+  );
 });
 
 test("honest 429: status/Retry-After header/Beijing recovery wording/PLANNED_BLACKOUT body", async () => {
