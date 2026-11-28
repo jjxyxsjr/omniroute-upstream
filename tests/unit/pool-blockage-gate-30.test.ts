@@ -231,7 +231,7 @@ test("客户端断开：挂起中 abort → 立即返回 abort（注入 abortabl
   const controller = new AbortController();
   // 只被 abort 唤醒的 wait：永不自然超时，钟不推进——被测对象是"abort 打断
   // 挂起"，不是定时器精度（原 <400ms 真时上界删除，以决策＋槽位归还代之）。
-  const wait = (ms: number, signal?: AbortSignal | null): Promise<boolean> =>
+  const wait = (_ms: number, signal?: AbortSignal | null): Promise<boolean> =>
     new Promise<boolean>((resolve) => {
       if (signal?.aborted) return resolve(false);
       signal?.addEventListener("abort", () => resolve(false), { once: true });
