@@ -746,8 +746,9 @@ export class GlmExecutor extends DefaultExecutor {
     // SSE responses keep the full readiness contract.
     // Anthropic 通道不吃豁免（#208，与上游 PR #21512 审稿修正同源）：该通道自己
     // 翻译流（finalizeAnthropicTransportResult → translateSseResponse），没有
-    // "流请求回 JSON"的出口——JSON 体若放行会被当 SSE 翻译成空内容 200 流
-    // （假成功，最坏失败形态）。保留就绪判定＝判失败 → 5xx → 换通道重试
+    // "流请求回 JSON"的出口——JSON 体若放行会被当 SSE 翻译：响应头以 200 发出、
+    // 流内无答案，流末才由空内容流守卫报错（Provider returned empty content），
+    // 且不再触发换通道。保留就绪判定＝判失败 → 5xx →（线制匹配时）换通道重试
     // （#196② 豁免之前的行为）。
     const isSseResponse =
       (response.headers?.get?.("content-type") || "").toLowerCase().includes("event-stream");
