@@ -102,6 +102,13 @@ export function createPoolBlockageGate(args: {
   log?: GateLog;
   signal?: AbortSignal | null;
   env?: Record<string, string | undefined>;
+  /** Test seam (iid 260 ⑰): injectable clock. Default = Date.now. A fake clock
+   * must be advanced by the injected wait (below) or the poll loop spins. */
+  now?: () => number;
+  /** Test seam (iid 260 ⑰): injectable abortable wait. Default = the real
+   * setTimeout-based sleepAbortable; resolves `true` on natural wake, `false`
+   * on client abort. Omitted args keep byte-identical production behavior. */
+  wait?: (ms: number, signal?: AbortSignal | null) => Promise<boolean>;
 }): {
   parkFor: (earliestReadyAtMs: number | null) => Promise<PoolGateDecision>;
   /** True if at least one park happened (for logging/observability). */
@@ -112,6 +119,8 @@ export function createPoolBlockageGate(args: {
   const comboName = args.comboName;
   const log = args.log ?? null;
   const signal = args.signal ?? null;
+  const nowMs = args.now ?? Date.now;
+  const wait = args.wait ?? sleepAbortable;
   let budgetLeftMs = capMs;
   let parked = false;
 
@@ -124,7 +133,7 @@ export function createPoolBlockageGate(args: {
   const parkFor = async (earliestReadyAtMs: number | null): Promise<PoolGateDecision> => {
     if (capMs <= 0) return "timeout";
     if (earliestReadyAtMs == null || !Number.isFinite(earliestReadyAtMs)) return "timeout";
-    const remaining = earliestReadyAtMs - Date.now();
+    const remaining = earliestReadyAtMs - nowMs();
     if (remaining > budgetLeftMs) return "timeout";
     const cur = parkedPerCombo.get(comboName) ?? 0;
     if (cur >= parkMax) {
@@ -146,18 +155,18 @@ export function createPoolBlockageGate(args: {
       // Poll slices: wake early for abort + pick up cap-slot releases whose
       // readyAt is unknown (the skip site reports a 1s poll signal).
       while (true) {
-        const left = earliestReadyAtMs - Date.now();
+        const left = earliestReadyAtMs - nowMs();
         if (left <= 0) break;
         const slice = Math.min(left, PARK_POLL_SLICE_MS, budgetLeftMs);
         if (slice <= 0) break;
-        const sliceStart = Date.now();
-        const woke = await sleepAbortable(slice, signal);
-        budgetLeftMs = Math.max(0, budgetLeftMs - (Date.now() - sliceStart));
+        const sliceStart = nowMs();
+        const woke = await wait(slice, signal);
+        budgetLeftMs = Math.max(0, budgetLeftMs - (nowMs() - sliceStart));
         if (!woke) return "abort";
-        if (earliestReadyAtMs - Date.now() <= 0) break;
+        if (earliestReadyAtMs - nowMs() <= 0) break;
         if (budgetLeftMs <= 0) break;
       }
-      const ready = earliestReadyAtMs - Date.now() <= 0;
+      const ready = earliestReadyAtMs - nowMs() <= 0;
       if (!ready && budgetLeftMs <= 0) return "timeout";
       log?.info?.("COMBO", `Pool gate woke for ${comboName} — redispatching`);
       return "redispatch";
