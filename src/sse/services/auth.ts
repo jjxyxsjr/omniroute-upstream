@@ -124,6 +124,7 @@ import {
   isAuthoritativeRetryHintSource,
   upstreamResetDateIsAuthoritative,
   isProviderModelUnsupported400,
+  isPlannedBlackoutRateLimitedUntil,
   isAccountSemaphoreFull,
 } from "@omniroute/open-sse/services/accountFallback.ts";
 import { copilotRejectionFlag, lockCopilotModelNotSupported } from "./copilotModelNotSupportedLock";
@@ -1095,8 +1096,14 @@ export async function getProviderCredentials(
     }
 
     const allowSuppressedConnections = options.allowSuppressedConnections === true;
+    // nnd.44 ③ (#213): the last-resort flag feeds the SAME filter branch as
+    // the transient exemption — but ①b's encoding discriminator inside that
+    // branch keeps ISO planned blackouts / operator manual locks filtered, so
+    // the exemption stays encoding-aware (epoch cooldowns only).
     const allowRateLimitedConnections =
-      allowSuppressedConnections || options.allowRateLimitedConnections === true;
+      allowSuppressedConnections ||
+      options.allowRateLimitedConnections === true ||
+      options.lastResortDispatch === true;
     const bypassQuotaPolicy = options.bypassQuotaPolicy === true;
     let forcedConnectionId =
       typeof options.forcedConnectionId === "string" && options.forcedConnectionId.trim().length > 0
@@ -1461,7 +1468,20 @@ export async function getProviderCredentials(
         return false;
       }
       if (!allowSuppressedConnections && explicitProbeKind !== "probe") {
-        if (!allowRateLimitedConnections && isAccountUnavailable(c.rateLimitedUntil)) {
+        // nnd.44 ①b (iid 231): the transient-rate-limit exemption
+        // (transientRateLimitedProviders → allowRateLimitedConnections) exists so a
+        // mid-request REAL 429 (numeric epoch cooldown) does not strand the
+        // provider's remaining healthy seats. A PLANNED blackout — raw ISO
+        // encoding, written by windowAnchorGuard or the operator dashboard — is
+        // calendar policy about when this account may take traffic at all, so it
+        // must refuse the exemption regardless of the flag. Numeric/absent
+        // cooldowns keep the exemption exactly as before.
+        const plannedBlackoutDeniesExemption =
+          allowRateLimitedConnections && isPlannedBlackoutRateLimitedUntil(c.rateLimitedUntil);
+        if (
+          isAccountUnavailable(c.rateLimitedUntil) &&
+          (!allowRateLimitedConnections || plannedBlackoutDeniesExemption)
+        ) {
           connectionFilterStatus.set(c.id, "rateLimited");
           return false;
         }
@@ -3503,10 +3523,10 @@ export async function markAccountUnavailable(
     // model-only lockout, connection stays active. A 402 here is a specific
     // model needing credit, not a dead credential — sibling (e.g. free)
     // models on the same connection remain usable and must not be knocked
-    // out. Deliberately excludes single-credential providers, where a 402
-    // genuinely does mean the key is out of credit (see #5239 / #10616) —
-    // isPerModelQuotaProvider is false there, so this branch never fires and
-    // the connection-wide credits_exhausted path above still applies.
+    // out (#12875). Deliberately excludes single-credential providers, where
+    // a 402 genuinely does mean the key is out of credit (see #5239 /
+    // #10616) — isPerModelQuotaProvider is false there, so this branch never
+    // fires and the connection-wide credits_exhausted path above still applies.
     if (
       isPerModelQuotaProvider &&
       (status === 403 || status === 402) &&

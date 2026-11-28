@@ -1026,6 +1026,15 @@ export function recordModelLockoutFailure(
           ),
           maxCooldownMs ?? BACKOFF_CONFIG.max
         );
+  // nnd.43 #188-A: stamp the entry when the applied cooldown IS the declared
+  // upstream reset, uncapped (value equality also excludes the synthetic
+  // until-midnight default injected above, which keeps its estimate nature).
+  // A later success keeps stamped locks alive until their instant — see
+  // clearModelLockExemptingUpstreamResets.
+  const cooldownIsUpstreamReset =
+    options.exactCooldownIsUpstreamReset === true &&
+    typeof options.exactCooldownMs === "number" &&
+    cooldownMs === options.exactCooldownMs;
 
   modelFailureState.set(key, {
     failureCount,
@@ -1035,6 +1044,11 @@ export function recordModelLockoutFailure(
   });
 
   const lockFn = scope === "exact" ? lockExactModel : lockModel;
+  // nnd.49 (v3.8.54 merge fusion): keep BOTH reset semantics — the fork's
+  // upstreamReset stamp (nnd.43 #188-A, metadata) AND upstream #CO-402's
+  // authoritativeReset option that lets a structured body hint SHORTEN a
+  // longer existing lock (dropping the 7th arg would leave the stale long
+  // lockout standing past the provider's declared reset).
   lockFn(
     provider,
     connectionId,
@@ -1045,6 +1059,7 @@ export function recordModelLockoutFailure(
       failureCount,
       lastFailureAt: now,
       resetAfterMs,
+      upstreamReset: cooldownIsUpstreamReset,
     },
     { authoritativeReset: options.authoritativeBodyReset === true }
   );
@@ -1063,6 +1078,29 @@ export function clearModelLock(
 ): boolean {
   if (!model) return false;
   return exactModelLock.clearMultiKeyLock(
+    modelLockouts,
+    modelFailureState,
+    getModelLockKeys(provider, connectionId, model)
+  );
+}
+
+/**
+ * nnd.43 #188-A (iid 224 root fix): success-path clearModelLock that keeps a
+ * wall lock alive. A request succeeding does not mean the quota wall is gone —
+ * upstream walls let small/test requests through while still rejecting real
+ * traffic — so lockouts stamped `upstreamReset` (prose wall reset, Retry-After
+ * header, RetryInfo) stay until their declared instant; every other lock
+ * clears exactly as before. Same spirit as the connection-test route's
+ * future-rate_limited_until rule: a 429 handler's forward statement is not
+ * overruled by a poller or a single 200.
+ */
+export function clearModelLockExemptingUpstreamResets(
+  provider: string,
+  connectionId: string,
+  model: string | null | undefined
+): boolean {
+  if (!model) return false;
+  return exactModelLock.clearMultiKeyLockExemptingUpstreamResets(
     modelLockouts,
     modelFailureState,
     getModelLockKeys(provider, connectionId, model)
@@ -1293,6 +1331,9 @@ export function scanTransientModelLock(provider: string, model: string | null | 
     remainingMs: earliest.until - now,
     lockedAt: new Date(earliest.lockedAt).toISOString(),
     failureCount: earliest.failureCount,
+    // nnd.44 ③ (#213): same exposure as getModelLockoutInfo (see there).
+    until: earliest.until,
+    upstreamReset: earliest.upstreamReset === true,
   };
 }
 
@@ -1717,6 +1758,28 @@ export function parseDetailedRetryFromErrorText(
 
   const countdownMs = parseRelativeCountdownProseMs(msg);
   if (countdownMs !== undefined) return bodyHint(countdownMs);
+
+  // GLM (Zhipu) 5h-quota exhaustion text: "您的限额将在 2026-09-01 16:02:52 重置。"
+  // The wall clock is Beijing-local (UTC+8) with no zone marker — verified against
+  // quota_snapshots.next_reset_at in production (16:02:52 in the error body ==
+  // 08:02:52Z in the snapshot). A bare Date.parse would read it as UTC and
+  // over-cool the account by 8h, so the offset is appended explicitly. 在/于
+  // both accepted defensively.
+  // nnd.49 融合：上游 .55 引入 bodyHint 溯源包装（capped `body` provenance），
+  // GLM 分支随之同口径包装。
+  const glmResetMatch = /将[在于]\s*(\d{4}-\d{2}-\d{2})[ T](\d{1,2}:\d{2}(?::\d{2})?)\s*重置/.exec(
+    msg
+  );
+  if (glmResetMatch) {
+    const timePart = /^\d{1,2}:\d{2}$/.test(glmResetMatch[2])
+      ? `${glmResetMatch[2]}:00`
+      : glmResetMatch[2];
+    const parsedTs = Date.parse(`${glmResetMatch[1]}T${timePart}+08:00`);
+    if (Number.isFinite(parsedTs)) {
+      const waitMs = parsedTs - nowMs;
+      if (waitMs > 0) return bodyHint(Math.min(waitMs, MAX_PROVIDER_COOLDOWN_MS));
+    }
+  }
 
   const retryInSecMs = parseRetryInSecondsMs(msg);
   if (retryInSecMs !== null) return bodyHint(retryInSecMs);
@@ -2723,6 +2786,32 @@ export function cooldownUntilMs(value: string | number | Date | null | undefined
   const raw = value.trim();
   if (COOLDOWN_NUMERIC_RE.test(raw)) return Number(raw);
   return new Date(raw).getTime();
+}
+
+/**
+ * nnd.44 ①b/①c/③ (iid 231/213): is this `rate_limited_until` value a PLANNED
+ * blackout / operator-manual lock, by its raw ENCODING alone?
+ *
+ * The column carries two encodings (see cooldownUntilMs): numeric epoch ms is
+ * what the real-429 paths persist (setConnectionRateLimitUntil), while
+ * ISO-8601 strings are what windowAnchorGuard (planned blackout) and the
+ * dashboard AUTH path (operator manual) persist. The transient-rate-limit
+ * exemption (transientRateLimitedProviders → allowRateLimitedConnections) and
+ * the last-resort dispatcher must NEVER bypass an ISO value — a planned
+ * blackout is an operator decision about the calendar, not a retryable
+ * upstream condition — while a numeric epoch cooldown stays exemptable.
+ *
+ * Discriminates via COOLDOWN_NUMERIC_RE (numeric incl. decimal tails) on the
+ * raw value: numeric/number → false; parseable ISO → true; anything
+ * unparseable → false (callers keep their legacy fail-open behavior).
+ */
+export function isPlannedBlackoutRateLimitedUntil(
+  value: string | number | Date | null | undefined | unknown
+): boolean {
+  if (typeof value !== "string") return false;
+  const raw = value.trim();
+  if (raw === "" || COOLDOWN_NUMERIC_RE.test(raw)) return false;
+  return Number.isFinite(Date.parse(raw));
 }
 
 /**

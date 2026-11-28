@@ -18,6 +18,8 @@ import { runComboWithNoReplayLatch } from "./combo/noReplayLatch.ts";
 
 import { recordComboFailure } from "./combo/failureTracker.ts";
 import { buildRecoveryHint } from "./combo/pinRecovery.ts";
+import { buildPlannedBlackoutResponse } from "./combo/plannedBlackoutGate.ts";
+import { comboScheduleGateResponse } from "./combo/comboScheduleGate.ts"; // iid 258 combo 时间窗（fail-open）
 import { buildTargetTimeoutRunner } from "./combo/targetTimeoutRunner.ts";
 import { costKey, resolvePoolCosts } from "./combo/candidateCost.ts";
 import { getComboMetrics } from "./comboMetrics.ts";
@@ -157,7 +159,9 @@ import {
   resolveAutoResetWindowConfig,
   type ResetWindowConfig,
 } from "./combo/quotaScoring.ts";
-import { fetchResetAwareQuotaWithCache, preScreenTargets } from "./combo/quotaStrategies.ts";
+import { fetchResetAwareQuotaWithCache, preScreenTargets, positiveConnectionCap } from "./combo/quotaStrategies.ts";
+// nnd 007-a1/010: dead-candidate + saturation filtering for auto candidates.
+import { isModelLocked, isAccountSemaphoreFull } from "./accountFallback.ts";
 import { buildAutoQuotaThresholds } from "./combo/quotaExhaustionCutoff.ts";
 import { expandTargetsByFingerprints } from "./combo/fingerprintExpansion.ts";
 import {
@@ -687,12 +691,45 @@ export async function buildAutoCandidates(
 
   // Filter out candidates whose model is hidden by the user in the dashboard,
   // then drop vendor-retired ids so auto-combo cannot pick them (#11625).
+  // 007-a1 (nnd): also drop candidates whose (provider, connection, model) is
+  // currently model-locked, or whose connection is inside an active
+  // rateLimitedUntil cooldown. Without this, a stale quota cache can keep a dead
+  // connection's reset-aware score high enough to WIN candidate selection; auth
+  // then finds no credentials for the forced connection and the combo 503s with
+  // ALL_ACCOUNTS_INACTIVE (2026-08-21 incident). Dead candidates never reach
+  // winner election — the strategy falls through to the next healthy connection.
   maybeWarnBootstrapDominant(hasStats);
+  const visibilityKept = candidates.filter((c) => {
+    const hiddenModels = hiddenModelsMap.get(c.provider);
+    if (hiddenModels?.has(c.model)) return false;
+    if (c.connectionId) {
+      if (isModelLocked(c.provider, c.connectionId, c.model)) return false;
+      const conn = connectionById.get(c.connectionId) as
+        { rateLimitedUntil?: string | number | null } | undefined;
+      const cooldownUntil =
+        conn?.rateLimitedUntil == null ? NaN : new Date(conn.rateLimitedUntil).getTime();
+      if (Number.isFinite(cooldownUntil) && cooldownUntil > Date.now()) return false;
+    }
+    return true;
+  });
+
+  // 010 (nnd saturation spillover): auto candidates whose connection's account
+  // semaphore is at capacity are skipped before winner election, so auto-combo
+  // falls through to the next healthy connection instead of queueing behind a
+  // long job at dispatch (2026-08-24 ark lane jam). Reads the SAME gate the
+  // dispatch path acquires via the lock-free isAccountSemaphoreFull. When every
+  // candidate is saturated the unfiltered list is kept — this filter must never
+  // empty the candidate set; queueing remains the floor.
+  const saturationKept = visibilityKept.filter((c) => {
+    if (!c.connectionId) return true;
+    const cap = positiveConnectionCap(
+      connectionById.get(c.connectionId) as Record<string, unknown> | undefined
+    );
+    if (cap === null) return true;
+    return !isAccountSemaphoreFull(c.provider, c.connectionId, cap);
+  });
   return rejectRetiredAutoComboCandidates(
-    candidates.filter((c) => {
-      const hiddenModels = hiddenModelsMap.get(c.provider);
-      return !hiddenModels?.has(c.model);
-    })
+    saturationKept.length > 0 ? saturationKept : visibilityKept
   );
 }
 
@@ -825,6 +862,9 @@ function projectComboChatOptions(
 export async function handleComboChat(requested: HandleComboChatOptions): Promise<Response> {
   const options = projectComboChatOptions(requested);
   if (options instanceof Response) return options;
+  // iid 258 combo 时间窗开放控制：窗内诚实 429，任何上游调用之前；fail-open（见 comboScheduleGate.ts）。
+  const scheduleGateResponse = await comboScheduleGateResponse(options.combo);
+  if (scheduleGateResponse) return scheduleGateResponse;
   const comboInvocationId = (options.combo as { traceInvocationId?: unknown } | null | undefined)
     ?.traceInvocationId;
   const traceInvocationId =
@@ -894,6 +934,13 @@ async function handleComboChatInner({
     clientRequestedStream,
     config: setupConfig,
     comboTargetTimeoutMs,
+    // nnd.35 #95: the 51-split merge dropped comboTimeoutMs from this
+    // destructure, so the local recompute below (`config.comboTimeoutMs || 0`)
+    // silently discarded the nnd.23 #55 env wake-up (240s startup budget) and
+    // the per-loop safety floor — rotation truncation re-slept and loopSafety
+    // fell back to the 10-min blunt cut (deep-hunt P0-2). Take the
+    // setup-resolved value instead of recomputing.
+    comboTimeoutMs: resolvedComboTimeoutMs,
     reasoningTokenBufferEnabled,
   } = phaseComboSetup(comboCtx);
   body = comboCtx.body;
@@ -925,6 +972,13 @@ async function handleComboChatInner({
         log
       ),
     resolveDeclaredTargetBudgetMs: (target) => resolveDeclaredTargetBudgetMs(config, target, log),
+    // nnd.48: with transport recovery off (the default) the first-output gate
+    // fast-fails a pre-content upstream error event instead of idling out its
+    // whole budget — the fork's 240s combo budget (nnd.23 #55) fires before the
+    // gate's ~310s budget, so without this the combo crystallizes a blunt 504
+    // instead of falling over. Recovery-on keeps the upstream gate semantics
+    // (lost-frame passthrough + replay veto read to the transport cut).
+    fastFailOnPreContentError: !preContentTransportRecovery,
     log,
   });
 
@@ -1274,6 +1328,15 @@ async function handleComboChatInner({
     recordComboFailure(effectiveSessionId, combo.name);
     // #11371: same early-exit release as the pinned-turn path above.
     targetResolution.quotaShareRelease?.();
+    // nnd.44 ①c (iid 231 track C): a pool emptied by a PLANNED blackout (ISO
+    // rate_limited_until — windowAnchorGuard or operator manual) must answer a
+    // retryable 429 with the recovery moment, not a model_not_found 404. The
+    // auto-strategy candidate filter drops cooled connections BEFORE this exit,
+    // so during the 00:55–05:55 anchor blackout a glm-only combo flashed 404
+    // and clients hard-failed. Real-429 numeric cooldowns keep the legacy 404
+    // (the attempt loop's honest-gate exit already covers gate-level skips).
+    const plannedBlackoutResponse = await buildPlannedBlackoutResponse(combo);
+    if (plannedBlackoutResponse) return plannedBlackoutResponse;
     return errorResponseWithComboDiagnostics(
       404,
       "Combo has no executable targets",
@@ -1318,13 +1381,14 @@ async function handleComboChatInner({
         (pinnedLockWaitMs > 0 ? pinnedLockWaitMs + PINNED_LOCK_WAIT_SLACK_MS : 0)
     ),
   };
-  const comboTimeoutMs = config.comboTimeoutMs || 0;
+  // nnd.35 #95: use the setup-resolved budget (per-combo config || env wake-up
+  // default), NOT a bare `config.comboTimeoutMs || 0` — see destructure note.
+  const comboTimeoutMs = resolvedComboTimeoutMs;
   const comboStartTime = Date.now();
 
   const state: AttemptLoopState = {
     orderedTargets,
     fallbackCount: 0,
-    deadlineFailures: 0,
     recordedAttempts: 0,
     comboErrors: [],
     lastError: null,
@@ -1341,6 +1405,7 @@ async function handleComboChatInner({
     skippedForCircuitOpen: false,
     earliestCircuitOpenRetryMs: 0,
     globalAttempts: 0,
+    deadlineFailures: 0,
     observedFailure: false,
     allObservedFailuresQuota: true,
     requestScopedFailureSeen: false,

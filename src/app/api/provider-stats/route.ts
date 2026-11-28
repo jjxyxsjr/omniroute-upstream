@@ -7,6 +7,7 @@ import {
   PROVIDER_STATS_WINDOW_DAYS,
 } from "@/lib/db/providerStats";
 import { serveAnalyticsCached } from "@/lib/usage/analyticsResponseCache";
+import { requireManagementAuth } from "@/lib/api/requireManagementAuth";
 import { AI_PROVIDERS } from "@/shared/constants/providers";
 
 /**
@@ -17,6 +18,9 @@ import { AI_PROVIDERS } from "@/shared/constants/providers";
  * stays bounded; the payload carries the window start as `windowSince`.
  */
 export async function GET(request: Request) {
+  // 015' (nnd fork): provider/model call stats is management data.
+  const authError = await requireManagementAuth(request);
+  if (authError) return authError;
   // `?days=` changes the lookback without a deploy; an absent or invalid value
   // keeps the default. Any value is clamped to that cap.
   const requestedDays = Math.floor(Number(new URL(request.url).searchParams.get("days")));

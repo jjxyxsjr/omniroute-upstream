@@ -155,7 +155,10 @@ test("the window timer flushes a batch while the upstream is idle", async () => 
   const controller = {
     enqueue: (bytes: Uint8Array) => enqueued.push(decoder.decode(bytes)),
   } as unknown as TransformStreamDefaultController<Uint8Array>;
-  const timing = { markForward() {}, observeOutput() {} };
+  // nnd.48 DR: fork nnd.44 ②b — the sink also reports observeContent() on the
+  // forward path (first_content_at sees batched frames); hand-rolled timing
+  // mocks must provide it like the real StreamTiming does.
+  const timing = { markForward() {}, observeOutput() {}, observeContent() {} };
   const sink = withEnv({ SSE_FRAME_COALESCE_MS: "20" }, () =>
     createSSEOutputSink(timing, { claudeClient: false })
   );
@@ -176,7 +179,11 @@ test("a closed stream disposes the sink instead of throwing from a timer", async
     },
   } as unknown as TransformStreamDefaultController<Uint8Array>;
   const sink = withEnv({ SSE_FRAME_COALESCE_MS: "10" }, () =>
-    createSSEOutputSink({ markForward() {}, observeOutput() {} }, { claudeClient: false })
+    createSSEOutputSink(
+      // nnd.48 DR: same as above — fork ②b requires observeContent on the timing stub.
+      { markForward() {}, observeOutput() {}, observeContent() {} },
+      { claudeClient: false }
+    )
   );
   sink.forward(controller, encoder.encode("data: 1\n\n"));
   sink.forward(controller, encoder.encode("data: 2\n\n"));

@@ -536,6 +536,14 @@ export function refreshConnectionRateLimits(connectionId, overrides) {
     }
   }
   if (strippedCap) schedulePersist();
+  /**
+   * 2a (nnd.11): scale the execution deadline for large NON-STREAMING
+   * generations. A max_tokens=32768 non-stream vision request was killed at
+   * the legacy 120s while the upstream was legitimately generating (ten 504s
+   * in a row, 2026-09-01). ~20ms/token is a conservative decode floor; the
+   * result is clamped to [baseMs, 15min]. OMNIROUTE_EXECUTION_EXPIRATION_MS
+   * overrides everything (0 = deadline off).
+   */
   // Evict limiters referencing this connection so they get recreated on next use
   for (const [key, limiter] of Array.from(limiters)) {
     if (key.includes(connectionId)) {
@@ -649,6 +657,40 @@ function getLimiter(provider, connectionId, model = null) {
  * @param {AbortSignal} signal - Optional abort signal to cancel waiting
  * @returns {Promise<unknown>} Result of fn()
  */
+
+export function computeNonStreamExecutionExpirationMs(
+  baseMs,
+  maxTokens,
+  env = process.env
+): number {
+  const raw = env.OMNIROUTE_EXECUTION_EXPIRATION_MS;
+  if (raw !== undefined && raw !== "") {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+  }
+  // 2a (nnd.11): scale the execution deadline for large NON-STREAMING
+  // generations. A max_tokens=32768 non-stream vision request was killed at
+  // the legacy 120s while the upstream was legitimately generating (ten 504s
+  // in a row, 2026-09-01). ~20ms/token is a conservative decode floor; the
+  // result is clamped to [baseMs, 15min].
+  const budgetMs = Number(maxTokens) > 0 ? Number(maxTokens) * 20 : 0;
+  return Math.max(baseMs, Math.min(budgetMs, 900_000));
+}
+
+// nnd.24 ①: streaming executor jobs resolve at SSE handoff, so their
+// execution deadline must cover the worst-case two-segment headers window
+// (pooled probe + fresh socket, ~170s in prod). The legacy `?? maxWaitMs`
+// fallback (120s in prod) sat below that window's 165s tail and killed
+// legitimate fresh-socket waits >75s (ark cold-prefill tail). maxTokens=0
+// keeps the token scaler out — token budgeting is a non-stream concern —
+// while the env override keeps the same semantics as the non-stream path.
+export function computeStreamingExecutionExpirationMs(
+  headersPhaseBudgetMs,
+  env = process.env
+): number {
+  return computeNonStreamExecutionExpirationMs(headersPhaseBudgetMs, 0, env);
+}
+
 export async function withRateLimit(
   provider,
   connectionId,
@@ -658,7 +700,11 @@ export async function withRateLimit(
   remainingBudgetMs = undefined,
   correlationId = undefined,
   opts:
-    | { executor?: { getTimeoutMs?: () => unknown }; providerSpecificData?: unknown }
+    | {
+        executor?: { getTimeoutMs?: () => unknown };
+        providerSpecificData?: unknown;
+        executionExpirationMs?: number;
+      }
     | undefined = undefined
 ) {
   if (!enabledConnections.has(connectionId)) {
@@ -724,7 +770,13 @@ export async function withRateLimit(
         )
       )
     : undefined;
-  const executionExpirationMs = upstreamMs ? Math.max(perConnExec, upstreamMs) : perConnExec;
+  // nnd.11 2a (per 156 §4-1): fold a caller-passed deadline scaled for a large
+  // non-streaming generation into the max() — dropping it replayed the ten 504s.
+  const callerExecMs =
+    typeof opts?.executionExpirationMs === "number" && opts.executionExpirationMs > 0
+      ? opts.executionExpirationMs
+      : undefined;
+  const executionExpirationMs = Math.max(perConnExec, upstreamMs ?? 0, callerExecMs ?? 0);
   if (upstreamMs && perConnExec < upstreamMs) {
     logRateLimit(
       `[RATE-LIMIT] executionMaxWaitMs ${perConnExec}ms clamped to upstream ${upstreamMs}ms for ${provider}/${model ?? ""}`

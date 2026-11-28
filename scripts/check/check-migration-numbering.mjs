@@ -66,6 +66,10 @@ import {
   LEGACY_MIGRATION_MIN,
   NEW_MIGRATION_HINT,
 } from "./lib/migrationNaming.mjs";
+// nnd.49: the fork's stacked 9xxx series (9213-9216) is exempted inside
+// classifyMigrationFilename (FORK_MIGRATION_RE in lib/migrationNaming.mjs):
+// the classifier returns them as legacy-kind so they flow into the fork-series
+// sweep in findMigrationAnomalies below.
 
 export { LEGACY_MIGRATION_MAX };
 
@@ -204,6 +208,8 @@ export function findMigrationAnomalies(filenames, knownDuplicates, knownGaps, op
   let timestampCount = 0;
 
   for (const filename of filenames) {
+    // nnd.49: fork 9xxx exemption lives in classifyMigrationFilename
+    // (FORK_MIGRATION_RE) — those names arrive here as legacy-kind entries.
     const parsed = classifyMigrationFilename(filename, classifyOptions);
     if (parsed.kind === "invalid") {
       badNames.push(filename);
@@ -234,24 +240,49 @@ export function findMigrationAnomalies(filenames, knownDuplicates, knownGaps, op
   // não entram aqui (o carimbo não é sequencial).
   const versions = [...legacyVersions].map((v) => parseInt(v, 10)).sort((a, b) => a - b);
   const gaps = [];
+  // nnd.48 DR: fork stacked 9xxx series — nnd.47 #241 renumbered the fork's
+  // former 213-216 migrations into 9213-9216 (registered in
+  // RENAMED_MIGRATION_COMPATIBILITY, src/lib/db/migrationRunner/constants.ts)
+  // to defuse upstream slot collisions. Those files are a separate numbering
+  // series: the min..max sweep must not count the span between the upstream
+  // series and the fork 9xxx series as thousands of gaps. Each series is
+  // swept independently (KNOWN_GAPS applies within the upstream series as
+  // before). Upstream-only trees (no file >= 9000) behave exactly as before.
+  // nnd.49 (v3.8.54 merge): upstream added the fixed envelope checks below
+  // (missingLegacyTop up to legacyMax, missingLegacyBottom down to legacyMin).
+  // Those belong to the UPSTREAM legacy series only: the fork 9xxx series sits
+  // far above LEGACY_MIGRATION_MAX=241, so it is excluded from the envelope
+  // (otherwise every fork tree would report 001..9212 as truncated bottom).
+  const FORK_STACKED_SERIES_MIN = 9000;
+  const hasStacked = versions.some((v) => v >= FORK_STACKED_SERIES_MIN);
+  const seriesList = hasStacked
+    ? [
+        versions.filter((v) => v < FORK_STACKED_SERIES_MIN),
+        versions.filter((v) => v >= FORK_STACKED_SERIES_MIN),
+      ].filter((s) => s.length > 0)
+    : [versions];
+  const present = new Set(versions);
   const missingLegacyTop = [];
   const missingLegacyBottom = [];
-  if (versions.length > 0) {
-    const min = versions[0];
-    const max = versions[versions.length - 1];
-    const present = new Set(versions);
+  for (const series of seriesList) {
+    const min = series[0];
+    const max = series[series.length - 1];
     for (let n = min + 1; n < max; n++) {
       if (present.has(n)) continue;
       const padded = pad3(n);
       if (gapsAllow.has(padded)) continue;
       gaps.push(padded);
     }
-    // Topo fixo: a faixa antiga vai até legacyMax. Sem isto, apagar a ÚLTIMA migration
-    // passaria despercebido (o buraco só era calculado entre min e max presentes). A
-    // allowlist NÃO vale aqui: um topo truncado é sempre migration apagada (R3-8).
-    for (let n = max + 1; n <= legacyMax; n++) missingLegacyTop.push(pad3(n));
-    // Base fixa: idem para a PRIMEIRA migration (001).
-    for (let n = legacyMin; n < min; n++) missingLegacyBottom.push(pad3(n));
+    // nnd.49: the fixed envelope only applies to the upstream legacy series
+    // (numbers below FORK_STACKED_SERIES_MIN); the fork 9xxx series has none.
+    if (max < FORK_STACKED_SERIES_MIN) {
+      // Topo fixo: a faixa antiga vai até legacyMax. Sem isto, apagar a ÚLTIMA migration
+      // passaria despercebida (o buraco só era calculado entre min e max presentes). A
+      // allowlist NÃO vale aqui: um topo truncado é sempre migration apagada (R3-8).
+      for (let n = max + 1; n <= legacyMax; n++) missingLegacyTop.push(pad3(n));
+      // Base fixa: idem para a PRIMEIRA migration (001).
+      for (let n = legacyMin; n < min; n++) missingLegacyBottom.push(pad3(n));
+    }
   }
 
   return {

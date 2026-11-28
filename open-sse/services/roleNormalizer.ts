@@ -88,6 +88,11 @@ const MODELS_WITHOUT_SYSTEM_ROLE = [
  */
 function isGlmWithoutSystemRole(modelLower: string): boolean {
   if (!modelLower.startsWith("glm")) return false;
+  // 009 (2026-08-25): the GLM vision models on the modern Zhipu endpoints
+  // accept a native system message (verified live against
+  // open.bigmodel.cn/api/coding — system+image answers correctly); folding
+  // them is catastrophic for vision payloads, so exempt them entirely.
+  if (/^glm-4\.[56]v/.test(modelLower)) return false;
   const match = modelLower.match(/glm-?(\d+)(?:[.p](\d+))?/);
   if (match) {
     const major = Number(match[1]);

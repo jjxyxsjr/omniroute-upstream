@@ -338,16 +338,12 @@ test("#12229 exhaustion: output_tokens exclusion names max_tokens vs the model c
     max_tokens: 100000,
   };
 
+  // nnd fork (011/DR nnd.31① 续, v3.8.53 合并): output_tokens is a SOFT signal
+  // here — oversized max_tokens gets translator-clamped, never excluded — so
+  // upstream's exclusion assertion is locally inverted per the deliberate
+  // divergence recorded in deploy/omniroute/docs/155-source-fork-patches.md.
   const exhaustion = describeCapabilityFilterExhaustion(targets, body, "hermes-main");
-  assert.ok(exhaustion);
-  assert.deepEqual(exhaustion!.unmet, ["output_tokens"]);
-  assert.equal(exhaustion!.excluded[0].reason, "output_tokens");
-  assert.equal(
-    exhaustion!.message,
-    "No target in combo hermes-main can produce the requested max_tokens=100000; the highest known output limit in the pool is 64000"
-  );
-  assert.doesNotMatch(exhaustion!.message, /structured output/i);
-  assert.equal(exhaustion!.terminalReason, "capability_mismatch");
+  assert.equal(exhaustion, null);
 });
 
 // #14313 — an auto combo whose candidate pool is already empty. Off by default the empty

@@ -2,6 +2,11 @@ export const RATE_LIMIT_EXECUTION_TIMEOUT_CODE = "RATE_LIMIT_EXECUTION_TIMEOUT";
 export const RATE_LIMIT_QUEUE_FULL_CODE = "RATE_LIMIT_QUEUE_FULL";
 export const RATE_LIMIT_QUEUE_WEDGED_CODE = "RATE_LIMIT_QUEUE_WEDGED";
 export const LEGACY_RATE_LIMIT_QUEUE_TIMEOUT_CODE = "RATE_LIMIT_QUEUE_TIMEOUT";
+// nnd.49 ⑤ (iid 250): per-seat queue clamp trip — the seat's queue-wait budget
+// was tightened by OMNIROUTE_SEAT_QUEUE_SWAP_MS so a saturated seat fails fast
+// into a next-seat rotation instead of eating the combo deadline. Same trusted
+// local 503 family as the legacy code; the distinct code is diagnostics only.
+export const SEAT_QUEUE_TIMEOUT_CODE = "RATE_LIMIT_SEAT_QUEUE_TIMEOUT";
 
 export type LocalRateLimitErrorCode =
   | typeof RATE_LIMIT_EXECUTION_TIMEOUT_CODE
@@ -9,7 +14,9 @@ export type LocalRateLimitErrorCode =
   | typeof RATE_LIMIT_QUEUE_WEDGED_CODE;
 
 export type TrustedLocalRateLimitErrorCode =
-  LocalRateLimitErrorCode | typeof LEGACY_RATE_LIMIT_QUEUE_TIMEOUT_CODE;
+  | LocalRateLimitErrorCode
+  | typeof LEGACY_RATE_LIMIT_QUEUE_TIMEOUT_CODE
+  | typeof SEAT_QUEUE_TIMEOUT_CODE;
 
 export interface TrustedLocalRateLimitFailure {
   code: TrustedLocalRateLimitErrorCode;
@@ -27,6 +34,7 @@ function getStatusForCode(code: TrustedLocalRateLimitErrorCode): 429 | 503 | 504
       return 504;
     case RATE_LIMIT_QUEUE_WEDGED_CODE:
     case LEGACY_RATE_LIMIT_QUEUE_TIMEOUT_CODE:
+    case SEAT_QUEUE_TIMEOUT_CODE:
       return 503;
   }
 }

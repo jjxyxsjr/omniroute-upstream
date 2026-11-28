@@ -48,12 +48,7 @@ import {
   resolveUsageProvenance,
 } from "./callContentProvenance";
 import { isNoLog } from "../compliance/noLog";
-import {
-  parseStoredPayload,
-  protectErrorPayloadForLog,
-  protectPayloadForLog,
-  protectRequestBodyForLog,
-} from "../logPayloads";
+import { parseStoredPayload } from "../logPayloads";
 import { pickDisplayValue } from "@/shared/utils/maskEmail";
 import {
   getCallLogsDir,
@@ -63,6 +58,7 @@ import {
 } from "./callLogArtifacts";
 import { closeCallLogArtifactWriter, writeCallArtifactAsync } from "./callLogArtifactWriter";
 import { isWriteLockError, scheduleWriteRetry } from "./usageWriteRetry";
+import { aggregateChunkTiming, type ChunkTimingAggregates, type ChunkTimingSample } from "./chunkTimingStats.ts";
 import {
   toNumber,
   toStringOrNull,
@@ -558,6 +554,11 @@ type PreparedCallLogRow = {
   logEntry: Record<string, unknown>;
   insertParams: Record<string, unknown>;
   hasResilienceColumn: boolean;
+  // nnd.49: fork fields restored (the v3.8.54 auto-merge dropped them with
+  // upstream's type shape) — publishCallLogDetail still tracks the row's
+  // terminal state to clear the continuation bridge as soon as it is durable.
+  detailState: CallLogDetailState;
+  responseId: string | null;
   /** Builds the artifact from the row's FINAL id; null when no detail is expected. */
   buildDetailArtifact: (() => ReturnType<typeof buildArtifact>) | null;
 };
@@ -587,14 +588,31 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
     : entry.connectionId || apiKeyContext?.connectionId || null;
   const noLogEnabled = Boolean(entry.noLog) || (apiKeyId ? isNoLog(apiKeyId) : false);
 
-  const protectedRequestBody = noLogEnabled ? null : protectRequestBodyForLog(entry.requestBody);
+  // nnd.42 ① (#212): the two big bodies are NO LONGER deep-cloned + sanitized
+  // on the main thread. That walk (structuredClone clone + 4 sanitize passes,
+  // then ANOTHER structured clone in postMessage) was the event-loop freeze —
+  // 9 stalls/day worst 120.3s with heap spikes to 441MB under 650k-token
+  // sessions (2026-11-06). The RAW bodies now cross to the artifact worker
+  // via the single postMessage structured clone, and the worker applies
+  // protectPayloadForLog / protectErrorPayloadForLog before serializing.
+  // Main-thread consumers below only need NULLNESS (has_* flags,
+  // detailExpected) — protect never turns a non-null payload into null, so
+  // the raw value carries the identical answer — and requestSummary reads the
+  // raw input (search-only, small; buildRequestSummary sanitizes its own
+  // output). Pipeline payloads stay synchronous here:
+  // seedPendingContinuationState must be callable before any await.
+  // nnd.48 DR: the v3.8.53 merge resurrected upstream's protectedRequestBody/
+  // protectedResponseBody walk here AND kept the worker-side protect, so every
+  // body was protected twice — a non-JSON string body (e.g. "[binary 4 bytes]")
+  // got normalizePayloadForLog-wrapped into { _rawText: ... } on the second
+  // pass (provider-connection-test-error-boundaries fixture). Restored the
+  // nnd.46 shape: raw crosses, worker protects once.
+  // nnd.49 (v3.8.54 merge): upstream reintroduced the protected walk again —
+  // kept the nnd.42/nnd.46 fork shape (raw crosses, worker protects once).
+  const rawRequestBody = noLogEnabled ? null : (entry.requestBody ?? null);
   const responseStatus = Number(entry.status);
   const failedResponse = Number.isFinite(responseStatus) && responseStatus >= 400;
-  const protectedResponseBody = noLogEnabled
-    ? null
-    : failedResponse
-      ? protectErrorPayloadForLog(entry.responseBody)
-      : protectPayloadForLog(entry.responseBody);
+  const rawResponseBody = noLogEnabled ? null : (entry.responseBody ?? null);
   const protectedPipelinePayloads = noLogEnabled
     ? null
     : protectPipelinePayloads(
@@ -736,6 +754,8 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
     account,
     connectionId,
     duration: entry.duration || 0,
+    // nnd.44 ②b (#232): forwarded-chunk epoch sample riding the row.
+    chunkTiming: (entry as { chunkTiming?: ChunkTimingSample | null }).chunkTiming ?? null,
     // #13130: TTFT (ms to first forwarded stream chunk) when the streaming
     // pipeline measured it; null for non-streaming rows. The dashboard TPS
     // divides by duration - ttft so queueing/prefill wait does not drag the
@@ -802,7 +822,7 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
     usageProvenance,
   };
 
-  const legacySummary = buildRequestSummary(logEntry.requestType, protectedRequestBody);
+  const legacySummary = buildRequestSummary(logEntry.requestType, rawRequestBody);
   const upstreamHttp = parseUpstreamHttp(entry.upstreamHttp);
   const requestSummary = noLogEnabled
     ? null
@@ -812,8 +832,8 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
   const detailExpected =
     !metadataOnly &&
     !noLogEnabled &&
-    (protectedRequestBody !== null ||
-      protectedResponseBody !== null ||
+    (rawRequestBody !== null ||
+      rawResponseBody !== null ||
       protectedError !== null ||
       protectedPipelinePayloads !== null);
 
@@ -826,7 +846,38 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
   const detailState: CallLogDetailState = detailExpected ? "pending" : "none";
   const detailPendingUntil = detailExpected ? Date.now() + 5 * 60_000 : null;
 
+  // nnd.44 ②b: the raw entry carries the sampled chunk epochs (the artifact
+  // worker aggregates them on the artifact path; this inline fallback only
+  // runs for rows that never produce an artifact).
+  const inlineChunkStats =
+    !detailExpected && (entry as { chunkTiming?: unknown }).chunkTiming
+      ? aggregateChunkTiming(
+          (entry as { chunkTiming?: Parameters<typeof aggregateChunkTiming>[0] }).chunkTiming
+        )
+      : null;
+
   const insertParams = {
+    firstByteAt:
+      typeof entry.firstByteAt === "number" && Number.isFinite(entry.firstByteAt)
+        ? Math.round(entry.firstByteAt)
+        : null,
+    firstForwardAt:
+      typeof entry.firstForwardAt === "number" && Number.isFinite(entry.firstForwardAt)
+        ? Math.round(entry.firstForwardAt)
+        : null,
+    chunkItlP99Ms: inlineChunkStats ? inlineChunkStats.itlP99Ms : null,
+    chunkPause2sCount: inlineChunkStats ? inlineChunkStats.pause2sCount : null,
+    chunkFirstContentAt: inlineChunkStats ? inlineChunkStats.firstContentAt : null,
+    queueWaitMs:
+      typeof entry.queueWaitMs === "number" &&
+      Number.isFinite(entry.queueWaitMs) &&
+      entry.queueWaitMs >= 0
+        ? Math.round(entry.queueWaitMs)
+        : null,
+    errorRawHead:
+      typeof entry.errorRawHead === "string" && entry.errorRawHead.length > 0
+        ? entry.errorRawHead.slice(0, 512)
+        : null,
     ...logEntry,
     usageEvidence: metadataOnly ? null : usageEvidence.serializeUsageEvidence(entry.tokens),
     errorSummary: toStoredErrorSummary(protectedError),
@@ -835,8 +886,8 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
     artifactRelPath: null,
     artifactSizeBytes: null,
     artifactSha256: null,
-    hasRequestBody: protectedRequestBody !== null ? 1 : 0,
-    hasResponseBody: protectedResponseBody !== null ? 1 : 0,
+    hasRequestBody: rawRequestBody !== null ? 1 : 0,
+    hasResponseBody: rawResponseBody !== null ? 1 : 0,
     resilienceActions,
     hasPipelineDetails: protectedPipelinePayloads ? 1 : 0,
     requestSummary,
@@ -847,12 +898,18 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
     logEntry,
     insertParams,
     hasResilienceColumn,
+    // nnd.49: fork fields restored (dropped by the v3.8.54 auto-merge).
+    detailState,
+    responseId: typeof logEntry.responseId === "string" ? logEntry.responseId : null,
     buildDetailArtifact: detailExpected
       ? () =>
+          // nnd.42 ①: RAW bodies cross to the worker; sanitize happens there
+          // (see callLogArtifactWorker). Fidelity is byte-identical — the
+          // same protect chain runs, just off the request-serving thread.
           buildArtifact(
             logEntry,
-            protectedRequestBody,
-            protectedResponseBody,
+            rawRequestBody,
+            rawResponseBody,
             protectedError,
             protectedPipelinePayloads
           )
@@ -865,6 +922,20 @@ function insertCallLogRow(prepared: PreparedCallLogRow): void {
   // Optional column (migration 191) — only fixed identifiers are spliced in.
   const resilienceCol = hasResilienceColumn ? ", resilience_actions" : "";
   const resilienceParam = hasResilienceColumn ? ", @resilienceActions" : "";
+  // nnd.42 (#223): optional TTFT-audit epoch columns, same guarded pattern.
+  const hasEpochColumns = hasCallLogsColumn("first_byte_at");
+  const epochCol = hasEpochColumns ? ", first_byte_at, first_forward_at" : "";
+  const epochParam = hasEpochColumns ? ", @firstByteAt, @firstForwardAt" : "";
+  // nnd.44 ②b (#232): optional chunk-pacing aggregate columns, same guarded
+  // pattern. Non-null here only on the no-artifact fallback path (see
+  // prepareCallLogRow); artifact rows are UPDATEd from the worker reply.
+  const hasChunkColumns = hasCallLogsColumn("chunk_itl_p99_ms");
+  const chunkCol = hasChunkColumns
+    ? ", chunk_itl_p99_ms, chunk_pause_2s_count, first_content_at"
+    : "";
+  const chunkParam = hasChunkColumns
+    ? ", @chunkItlP99Ms, @chunkPause2sCount, @chunkFirstContentAt"
+    : "";
   const insertStmt = db.prepare(
     `
       INSERT INTO call_logs (
@@ -880,7 +951,7 @@ function insertCallLogRow(prepared: PreparedCallLogRow): void {
         combo_name, combo_step_id, combo_execution_key, error_summary, detail_state,
         detail_pending_until, artifact_relpath, artifact_size_bytes, artifact_sha256,
         has_request_body, has_response_body, has_pipeline_details, request_summary,
-        correlation_id, model_pinned, session_tag, client_session_id, response_id, error_type,
+        correlation_id, model_pinned, session_tag, client_session_id, response_id, error_type, error_raw_head,
         video_content_removed, has_content, usage_provenance, usage_evidence,
         added_wait_ms, added_wait_cause, queue_wait_ms, buyer_cost_micro${resilienceCol}
       )
@@ -897,7 +968,7 @@ function insertCallLogRow(prepared: PreparedCallLogRow): void {
         @comboName, @comboStepId, @comboExecutionKey, @errorSummary, @detailState,
         @detailPendingUntil, @artifactRelPath, @artifactSizeBytes, @artifactSha256,
         @hasRequestBody, @hasResponseBody, @hasPipelineDetails, @requestSummary,
-        @correlationId, @modelPinned, @sessionTag, @clientSessionId, @responseId, @errorType,
+        @correlationId, @modelPinned, @sessionTag, @clientSessionId, @responseId, @errorType, @errorRawHead,
         @videoContentRemoved, @hasContent, @usageProvenance, @usageEvidence,
         @addedWaitMs, @addedWaitCause, @queueWaitMs, @buyerCostMicro${resilienceParam}
       )
@@ -921,23 +992,63 @@ function insertCallLogRow(prepared: PreparedCallLogRow): void {
   if (!prepared.metadataOnly) resetResilienceActions();
 }
 
+function updateCallLogChunkTimingColumns(
+  db: PreparedCallLogRow["db"],
+  id: string,
+  stats: ChunkTimingAggregates
+): void {
+  try {
+    if (!hasCallLogsColumn("chunk_itl_p99_ms")) return;
+    db.prepare(
+      `UPDATE call_logs
+         SET chunk_itl_p99_ms = ?, chunk_pause_2s_count = ?, first_content_at = ?
+       WHERE id = ?`
+    ).run(stats.itlP99Ms, stats.pause2sCount, stats.firstContentAt, id);
+  } catch {
+    // swallow — observability columns must never fail the row pipeline
+  }
+}
+
 /** Write the inserted row's artifact and publish it, or make the row terminal missing. */
 async function publishCallLogDetail(prepared: PreparedCallLogRow): Promise<void> {
-  const { db, logEntry, buildDetailArtifact } = prepared;
+  const { db, logEntry, buildDetailArtifact, responseId } = prepared;
+  let detailState = prepared.detailState;
   if (buildDetailArtifact) {
     const id = String(logEntry.id);
     let published = false;
     try {
-      // A skipped write ends like a failed one: detail_state "missing" (see finally below).
+      // nnd.49 (v3.8.54 merge) fusion here:
+      // - upstream's disk-room guard adopted: a skipped write ends like a failed
+      //   one, detail_state "missing" (see finally below) — no room, no artifact;
+      // - fork nnd.44 ②b (#232) kept: the chunk-epoch sample rides the same
+      //   postMessage; the worker returns the aggregates with the write result
+      //   and the row's chunk columns are filled from the reply.
       const artifactResult = hasRoomForCallLogArtifact()
-        ? await writeCallArtifactAsync(buildDetailArtifact())
+        ? await writeCallArtifactAsync(
+            buildDetailArtifact(),
+            (logEntry.chunkTiming as ChunkTimingSample | null | undefined) ?? null
+          )
         : null;
-      if (artifactResult) published = publishPendingCallLogDetail(db, id, artifactResult);
+      // nnd.49 融合：上游 published 标志（finally 悬挂游标清理）× 我方 detailState
+      // 追踪（continuation 桥清理）+ nnd.44 ②b chunk 计时搭车三态并存。
+      if (artifactResult) {
+        published = publishPendingCallLogDetail(db, id, artifactResult);
+        if (published) detailState = "ready";
+      }
+      if (artifactResult?.chunkStats) {
+        updateCallLogChunkTimingColumns(db, id, artifactResult.chunkStats);
+      }
     } finally {
       // A null result, a thrown write or a publish that lost its pending window must not strand
       // the export cursor. A successful publish already left 'pending', so it needs no UPDATE.
       if (!published) failPendingCallLogDetail(db, id);
     }
+  }
+
+  if (detailState === "ready" && typeof responseId === "string") {
+    // The durable row is now authoritative; drop the bridge entry instead
+    // of letting it idle until its TTL.
+    clearPendingContinuationState(responseId);
   }
 
   scheduleCallLogRotation();

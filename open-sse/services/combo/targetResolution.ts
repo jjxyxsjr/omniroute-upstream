@@ -46,6 +46,7 @@ import { applyStrategyOrdering } from "./applyStrategyOrdering.ts";
 import { expandTargetsForAllStrategies } from "./connectionAwareExpansion.ts";
 import { clampComboDepth } from "./comboPredicates.ts";
 import {
+  checkRequestMediaGuardrails,
   computeCompatRejectedTargets,
   describeCapabilityFilterExhaustion,
   resolveTargetRequestCompatibility,

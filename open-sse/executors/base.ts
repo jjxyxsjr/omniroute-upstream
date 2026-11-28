@@ -9,6 +9,14 @@ import { resolveProviderUserAgentOverride } from "./providerUserAgentOverride.ts
 import { getRegistryEntry, requireCompatibleBaseUrl } from "../config/providerRegistry.ts";
 import { resolveFetchStartTimeout } from "../utils/fetchStartTimeoutPolicy.ts";
 import {
+  resolveDirectHeadersTimeoutMs,
+  resolveNonStreamTotalBudgetMs,
+  serializeBodyForDeadlineTier,
+} from "../utils/directResponseStartTimeout.ts";
+import { STREAM_READINESS_MAX_TIMEOUT_MS, STREAM_READINESS_TIMEOUT_MS } from "../config/constants.ts";
+import { ensureStreamReadiness } from "../utils/streamReadiness.ts";
+import { resolveBaseStreamReadiness } from "./baseStreamReadiness.ts";
+import {
   resolveAlternateFormat,
   type AlternateFormat,
 } from "../config/providers/alternateFormats.ts";
@@ -32,6 +40,12 @@ import {
   parseThinkingBudgetMax,
 } from "../services/learnedThinkingCaps.ts";
 import { applyFingerprint, isCliCompatEnabled, stripInternalBodyFields } from "../config/cliFingerprints.ts"; // prettier-ignore
+import {
+  clampTopLevelMaxTokens,
+  getLearnedMaxTokensCap,
+  parseMaxTokensCeiling,
+  recordLearnedMaxTokensCap,
+} from "../services/learnedMaxTokensCaps.ts";
 import { getThinkingBudgetConfig, ThinkingMode } from "../services/thinkingBudget.ts";
 import {
   recordFreeWindowAttempt,
@@ -156,10 +170,8 @@ import type { ProviderCredentials, StrictValidationDispatch } from "./base/valid
 export type { ProviderCredentials, StrictValidationDispatch } from "./base/validationDispatch.ts";
 import { applyReasoningEffortRecovery } from "./base/reasoningEffortRecovery.ts";
 import { applyMaxTokensRecovery } from "./base/maxTokensRecovery.ts";
-import {
-  clampTopLevelMaxTokens,
-  getLearnedMaxTokensCap,
-} from "../services/learnedMaxTokensCaps.ts";
+// nnd.49 融合：learnedMaxTokensCaps 上方已有四名 import（clampTopLevelMaxTokens 等），
+// 此处只并 reapplyStrippedFields 进 fieldDowngradeRecovery 名单。
 import {
   applyFieldDowngradeRecovery,
   reapplyStrippedFields,
@@ -897,6 +909,7 @@ export class BaseExecutor {
     // Context Editing 400-fallback below: suppresses `context_management` re-injection
     // on later retry/fallback URLs once an upstream rejects it.
     let contextEditingDisabled = false;
+    let maxTokensClamped = false;
     // Fields already stripped by the generic 400 field-downgrade below (once each,
     // across all fallback URLs — bounded retry loop).
     const strippedFields = new Set<string>();
@@ -1001,19 +1014,47 @@ export class BaseExecutor {
 
       // Re-synchronize skills beta with the finalized transformed body (#14200):
       syncSkillsBeta(headers, this.provider, transformedBody, usesClaudeCodeProtocol);
+      // nnd.22 ②: process-wide learned max_tokens ceiling (recorded by a previous
+      // 400 clamp-and-retry on this provider+model) — pre-clamp so repeated
+      // oversized client budgets stop paying the 400 round-trip at all.
+      const learnedMaxTokensCap = getLearnedMaxTokensCap(this.provider, model);
+      if (learnedMaxTokensCap !== null) {
+        clampTopLevelMaxTokens(transformedBody, learnedMaxTokensCap);
+      }
 
       // Timeout only covers response start; stream stalls are handled downstream.
       // #11526: streaming requests cap the headers-wait phase to a client-realistic
       // ceiling (see fetchStartTimeoutPolicy.ts) — non-streaming keeps the flat default.
       // Declared outside the try/catch below so the catch's TIMEOUT log (on the
       // error path) reports the same effective value the fetch actually used.
+      // nnd 调和（156 §四-2）: cap 参数化喂 fetch 层两段头窗的总预算（池化探毒
+      // 45s + fresh 对齐 120s + slack）——上游默认常量 110s 会把 fresh 段有效窗
+      // 压到 65s，nnd.21 修的 ark 冷预填误杀形态将复发；两段窗保持头前阶段
+      // 唯一真相源，外层不杀内层。
       const fetchStartTimeoutPolicy = resolveFetchStartTimeout({
         baseTimeoutMs: this.getTimeoutMs(),
         stream,
         // Providers with non-incremental upstreams (whole generation buffered
         // behind the gateway, e.g. opencode-go's Console Go GLM tier) can take
         // minutes before first bytes; the registry overrides the 110s cap.
-        capMs: this.config?.fetchStartTimeoutCapMs,
+        // nnd.4-2: an explicit registry/config cap wins; otherwise the cap is
+        // the fetch-layer two-segment budget (our source of truth — the 110s
+        // default otherwise outer-kills a direct path allowed 120s).
+        // nnd.35 #96: pass the serialized body so the floor carries #88's
+        // volume-aware tier and reasoning-effort awareness — the bare call
+        // resolved a flat 45s for >512KB bodies and outer-killed cold
+        // prefills the stream layer would have allowed (10-16/17: 38×504).
+        // nnd.36: serialize only when the estimate plausibly reaches the tier
+        // (upstream 52 serialization-parity contract — one stringify/exec).
+        capMs:
+          this.config?.fetchStartTimeoutCapMs ??
+          resolveNonStreamTotalBudgetMs(
+            resolveDirectHeadersTimeoutMs(
+              process.env,
+              serializeBodyForDeadlineTier(transformedBody ?? {})
+            ),
+            STREAM_READINESS_MAX_TIMEOUT_MS
+          ),
       });
       const fetchStartTimeoutMs = fetchStartTimeoutPolicy.timeoutMs;
       if (stream) {
@@ -1716,6 +1757,58 @@ export class BaseExecutor {
           return retryBody;
         };
 
+        // max_tokens 400 clamp-and-retry (nnd.22 ②, any provider). Some upstreams
+        // advertise a max_tokens ceiling lower than what clients legitimately ask
+        // (Ark anthropic endpoint: "expected a value <= 131072, but got 178586"
+        // while GLM's OpenAI endpoint accepts the same body). Parse the advertised
+        // ceiling, record it process-wide (future requests pre-clamp via
+        // getLearnedMaxTokensCap above), clamp the live body, retry the same URL
+        // once. Subsequent requests never pay this 400→retry round-trip.
+        if (
+          response.status === HTTP_STATUS.BAD_REQUEST &&
+          !maxTokensClamped &&
+          transformedBody &&
+          typeof transformedBody === "object"
+        ) {
+          const errText = await response
+            .clone()
+            .text()
+            .catch(() => "");
+          const ceiling = parseMaxTokensCeiling(errText);
+          if (ceiling !== null && clampTopLevelMaxTokens(transformedBody, ceiling)) {
+            maxTokensClamped = true;
+            recordLearnedMaxTokensCap(this.provider, model, ceiling);
+            let retryBody = JSON.stringify(transformedBody);
+            if (usesClaudeCodeProtocol || this.provider === "claude") {
+              retryBody = await signRequestBody(retryBody);
+            }
+            log?.info?.(
+              "MAX_TOKENS",
+              `Upstream 400 rejected max_tokens on ${url} — clamped to ${ceiling} and retrying (learned for ${this.provider}/${model})`
+            );
+            response = await fetchWithStartTimeout(url, { ...fetchOptions, body: retryBody });
+          } else if (ceiling !== null && !clampTopLevelMaxTokens(transformedBody, ceiling)) {
+            // nnd.24 ④ forensics: the upstream DID advertise a max_tokens ceiling
+            // and the body is already at/below it, yet still rejected — surface
+            // the pair so a repeated rejection (e.g. a second oversized field)
+            // is diagnosable instead of silently looping the same 400.
+            log?.warn?.(
+              "MAX_TOKENS",
+              `Upstream 400 rejected max_tokens on ${url} with ceiling ${ceiling}, but body max_tokens already ≤ ceiling — not retrying (outbound body may carry a different oversized field)`
+            );
+          } else if (/max_tokens/i.test(errText)) {
+            // nnd.24 ④ forensics (2026-09-11 谭婧琳复发): the error is about
+            // max_tokens but the ceiling text is unparseable (or errText came
+            // back empty — body read failure). Leave a trail: the 9-11
+            // production suppression left zero evidence because this branch
+            // was silent.
+            log?.warn?.(
+              "MAX_TOKENS",
+              `Upstream 400 mentioned max_tokens but no ceiling parsed on ${url} — errText head: ${errText.slice(0, 200) || "(empty)"}. Body: max_tokens=${JSON.stringify((transformedBody as Record<string, unknown>).max_tokens)}`
+            );
+          }
+        }
+
         // Reasoning-effort enum 4xx clamp-and-retry (any provider/model without a
         // declared reasoning_effort capability — custom OpenAI-compatible
         // connections, or a registered provider the registry hasn't caught up
@@ -1891,6 +1984,36 @@ export class BaseExecutor {
           continue;
         }
 
+        // nnd.39 #111 (B17 closure): first-byte readiness gate for stream
+        // responses on custom anthropic-compatible nodes. glm/kiro/grok-web/zed
+        // executors already run ensureStreamReadiness(); the base executor did
+        // not, so a silent upstream left clients with zero bytes until their
+        // own patience ran out (2026-11-02/03 forensics: 233 zero-byte client
+        // aborts in one day, one stream lingering 20 minutes post-abort).
+        // Scoped + dialable via OMNIROUTE_BASE_STREAM_READINESS — see
+        // baseStreamReadiness.ts.
+        // nnd.48 (.53 重放修正): the gate exists for SILENT SSE upstreams — a
+        // non-SSE response (drain-and-convert JSON on a forced-stream request,
+        // .53 CC-bridge shape) has no `data:` frames to judge and must pass.
+        const isSseResponse =
+          (response.headers?.get?.("content-type") || "").toLowerCase().includes("event-stream");
+        if (stream && response.ok && isSseResponse) {
+          const gate = resolveBaseStreamReadiness({
+            provider: this.provider,
+            bodyByteLength: bodyString.length,
+            defaultTimeoutMs: STREAM_READINESS_TIMEOUT_MS,
+          });
+          if (gate.enabled) {
+            const readiness = await ensureStreamReadiness(response, {
+              timeoutMs: gate.timeoutMs,
+              provider: this.provider,
+              model,
+              log,
+            });
+            response = readiness.response;
+          }
+        }
+
         return {
           response,
           upstreamHttpSelection: selectHttpResponse(response),
@@ -1903,7 +2026,17 @@ export class BaseExecutor {
         // Distinguish timeout errors from other abort errors
         const err = error instanceof Error ? error : new Error(String(error));
         if (err.name === "TimeoutError") {
-          log?.warn?.("TIMEOUT", `Fetch timeout after ${fetchStartTimeoutMs}ms on ${url}`);
+          // nnd.21 候B: log the REAL message. A propagated lower-layer bound
+          // (e.g. DIRECT_RESPONSE_START_TIMEOUT's direct response-start window (prod 45s; code default 30s)
+          // window) is also name="TimeoutError" — the old fixed-format line
+          // misreported those as "Fetch timeout after <configured executor
+          // timeout>ms" (observed: a 45s kill logged as 900000ms, 2026-09-09).
+          // Genuine executor timeouts carry the same text as the old format
+          // via their own message, so nothing is lost.
+          log?.warn?.(
+            "TIMEOUT",
+            err.message || `Fetch timeout after ${fetchStartTimeoutMs}ms on ${url}`
+          );
         }
         lastError = err;
         if (!skipUpstreamRetry && urlIndex + 1 < fallbackCount) {

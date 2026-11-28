@@ -49,6 +49,7 @@ import { withResilienceActionsContext } from "./chatCore/resilienceAttemptContex
 import { notePreviousResponseResumed } from "./chatCore/resumedResilienceNotes.ts";
 import { runStreamingResponse } from "./chatCore/streamingResponse.ts";
 import { runStreamingTail } from "./chatCore/streamingTail.ts";
+import { resolveForceUpstreamStreaming } from "./chatCore/forceUpstreamStreaming.ts";
 import { sanitizeChatRequestBody } from "./chatCore/sanitization.ts";
 import { isReasoningContinuationIncompatible } from "./chatCore/reasoningInputGate.ts";
 
@@ -556,6 +557,15 @@ async function handleChatCoreInner({
   );
   const isModelScope = () => isModelScopeProvider(provider, credentials?.providerSpecificData);
   const startTime = Date.now();
+  // 2g-a timing anchors: when the (final) attempt was actually dispatched
+  // upstream (rate-limit slot acquired, fetch about to leave) and when the
+  // first upstream content event arrived (set after ensureStreamReadiness).
+  // TTFT = firstContent − dispatch; queue_wait = dispatch − startTime.
+  let upstreamDispatchedAt: number | null = null;
+  // nnd.25 埋点（deploy/docs/157 §六-1）：请求级错误原文头（线路形态首 512 字符，
+  // 在 providerFailure 里捕获）。落 call_logs.error_raw_head——error_summary 截断
+  // +还原形失真是 max_tokens \u003c 案误诊两天的双重根源。
+  let errorRawHead: string | undefined;
   // Per-request trace id + checkpoint helper. Lets us see exactly which await
   // a hung request was sitting on in `[STAGE_TRACE]` log lines. Uses crypto RNG
   // (not Math.random) purely to satisfy CodeQL js/insecure-randomness — this id
@@ -2290,7 +2300,32 @@ async function handleChatCoreInner({
   // wants JSON; the non-streaming branch below accumulates the SSE and converts
   // it back to JSON (same mechanism already used for Claude-Code-compatible
   // providers via isClaudeCodeCompatible).
-  const upstreamStream = stream || isClaudeCodeCompatible || providerRequiresStreaming;
+  // #80 (nnd.27): force upstream streaming even for non-stream clients — with a
+  // streaming upstream response headers arrive in seconds, so the bounded
+  // response-start window stays a liveness probe instead of a completion-time
+  // cap (2026-09-16 review-bot 504 storm class). Codex /responses/compact is
+  // JSON-only by contract and stays exempt. Kill switch:
+  // OMNIROUTE_FORCE_UPSTREAM_STREAM=0 restores the legacy request-shape
+  // passthrough.
+  // nnd.48 (.53 重放修正): claude-wire paths are excluded — anthropic-compatible
+  // relays answer claude-shape JSON directly; forcing SSE there breaks the
+  // passthrough (.53 moved passthrough resolution ahead of this chain, so the
+  // nnd.27-era guard no longer suffices).
+  // nnd.48 (cursor 5红根因): cursor's native wire is ConnectRPC-over-H2 — the
+  // executor drives frames itself (streamDriver), so #80's liveness motive
+  // (JSON headers only arrive at completion) does not apply. Forcing the
+  // client-side buffering path instead swallows ConnectRPC error frames into a
+  // generic 502 "Provider returned empty content" — upstream .53's
+  // cursor-execute-error-stream contract requires the executor's native
+  // non-streaming path to project 429/401/400 policies. Exclude cursor.
+  const forceUpstreamStreaming =
+    resolveForceUpstreamStreaming() &&
+    targetFormat !== FORMATS.CLAUDE &&
+    provider !== "cursor" &&
+    !providerRequiresStreaming &&
+    !(nativeCodexPassthrough && isCompactResponsesEndpoint(endpointPath));
+  const upstreamStream =
+    stream || isClaudeCodeCompatible || providerRequiresStreaming || forceUpstreamStreaming;
   let ccSessionId: string | null = null;
   const stripTypes = getStripTypesForProviderModel(provider || "", model || "");
 
@@ -2782,6 +2817,16 @@ async function handleChatCoreInner({
     toolDisclosure,
     upstreamStream,
     userAgent,
+    // nnd.25 #93: the leaf reports the wire-form error head of every non-ok
+    // upstream response (raw bytes, pre-JSON.parse) so the attemptLogging
+    // getter can persist it — see the `errorRawHead` closure above.
+    onErrorRawHead: (h: string | undefined) => {
+      errorRawHead = h;
+    },
+    // nnd 2g-a (#94): the leaf stamps the post-gate dispatch moment.
+    onUpstreamDispatched: () => {
+      upstreamDispatchedAt = Date.now();
+    },
   };
   // The pre-decomposition inline executeProviderRequest closed over the LIVE
   // `translatedBody` binding: every mid-flight rebinding (pipeline wire update,
@@ -3687,6 +3732,10 @@ async function handleChatCoreInner({
     semanticCacheEnabled,
     skillRequestId,
     startTime,
+    // nnd.44 ②-fix (#227): live dispatch-moment anchor — persisted as
+    // call_logs.first_forward_at. Read at stream completion so late
+    // (re)dispatches inside tool loops stamp the FINAL leg's moment.
+    getUpstreamDispatchedAt: () => upstreamDispatchedAt,
     stream,
     streamController,
     streamUserAgent,

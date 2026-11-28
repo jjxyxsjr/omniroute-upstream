@@ -39,7 +39,7 @@ import {
   noteCodexTurnStateProvenance,
   readCodexTurnStateHeader,
 } from "../../config/codexTurnState.ts";
-import { HTTP_STATUS, STREAM_RECOVERY } from "../../config/constants.ts";
+import { HTTP_STATUS, STREAM_RECOVERY, STREAM_READINESS_MAX_TIMEOUT_MS } from "../../config/constants.ts";
 import { parseRetryAfterMs } from "../../services/apiKeyRotator.ts";
 import { createRecoverableStream, makeContinuationBody } from "../../services/streamRecovery.ts";
 import { persistCodexChildQuotaResponse } from "../../services/codexAccount/index.ts";
@@ -58,7 +58,14 @@ import {
   isRateLimitEnabled,
   withRateLimit,
   resolveRequestQueueMaxWaitMs,
+  computeStreamingExecutionExpirationMs,
+  computeNonStreamExecutionExpirationMs,
 } from "../../services/rateLimitManager.ts";
+import {
+  resolveDirectHeadersTimeoutMs,
+  resolveNonStreamTotalBudgetMs,
+  serializeBodyForDeadlineTier,
+} from "../../utils/directResponseStartTimeout.ts";
 import { acquireMany as acquireConcurrencyGates } from "../../services/accountSemaphore.ts";
 import {
   resolveConnectionConcurrencyCap,
@@ -126,6 +133,10 @@ export type ExecuteProviderRequestDeps = {
   agentGoalPolicy: AgentGoalPolicy;
   assertManagedLeaseFence: (attemptConnectionId: string | null | undefined) => void;
   buildUpstreamHeadersForExecute: (modelToCall: string) => Record<string, string>;
+  /** nnd fork #93: leaf reports the wire-form error head of non-ok responses. */
+  onErrorRawHead?: (head: string | undefined) => void;
+  /** nnd fork 2g-a (#94): leaf stamps the post-gate dispatch moment (queue_wait). */
+  onUpstreamDispatched?: () => void;
   clientRawRequest: {
     headers?: Headers | Record<string, unknown> | null;
     signal?: AbortSignal | null;
@@ -370,6 +381,13 @@ export async function executeProviderRequest(
             undefined,
             attemptConnectionId ?? undefined
           );
+          // nnd.49 ⑤ (iid 250): per-seat queue clamp——排队预算钳制。饱和席位的
+          // admission 门与 limiter 队列不得吃满组合死线：钳到
+          // OMNIROUTE_SEAT_QUEUE_SWAP_MS（默认 30s；总闸 =0 回到 nnd.48 行为），
+          // 到期快速失败为可信本地 503（SEAT/LEGACY_QUEUE_TIMEOUT 族），
+          // comboAttemptLoop 按瞬态换席轮转——池语义：哪里有资源去哪排。
+          const seatMaxWaitMs = resolveSeatQueueSwapBudgetMs(maxWaitMs);
+          const seatClampBinding = seatMaxWaitMs < maxWaitMs;
           const gateStartedAt = Date.now();
           const releaseAccountSemaphore = await acquireConcurrencyGates(
             [
@@ -391,16 +409,20 @@ export async function executeProviderRequest(
               },
             ],
             {
-              timeoutMs: maxWaitMs,
+              timeoutMs: seatMaxWaitMs,
               maxQueueSize: resilienceSettings.requestQueue.maxQueueDepth,
               signal: streamController.signal,
             }
-          ).catch(rethrowAdmissionError);
-          const remainingAfterGate = remainingQueueBudgetMs(maxWaitMs, gateStartedAt);
-          trace("post_semaphore", { maxWaitMs, remainingAfterGate });
+          ).catch((error: unknown) => rethrowAdmissionError(error, seatClampBinding));
+          const remainingAfterGate = remainingQueueBudgetMs(seatMaxWaitMs, gateStartedAt);
+          trace("post_semaphore", { maxWaitMs, seatMaxWaitMs, remainingAfterGate });
           updatePendingScope(pendingScope, {
             stage: "waiting_rate_limit",
           });
+          // nnd fork 2g-a (#94): the gate has been acquired and the fetch is
+          // about to leave — this is the queue_wait end stamp (the barrel's
+          // getQueueWaitMs closes over the upstreamDispatchedAt binding).
+          deps.onUpstreamDispatched?.();
 
           try {
             trace("pre_rate_limit", { connectionId: attemptConnectionId });
@@ -448,11 +470,34 @@ export async function executeProviderRequest(
                 });
               },
               streamController.signal,
+              // 上游#12715骨架(remainingBudget/correlationId/opts)之上,我方执行
+              // 死线进opts(nnd.11 2a非流式token缩放/nnd.24①流式两段头窗预算);
+              // rateLimitManager侧三方取最大,外层不杀内层。
               remainingAfterGate,
               correlationId ?? undefined,
               {
                 executor: executor as unknown as { getTimeoutMs?: () => unknown },
                 providerSpecificData: execCreds?.providerSpecificData,
+                executionExpirationMs:
+                  bodyToSend?.stream === true
+                    ? computeStreamingExecutionExpirationMs(
+                        // nnd.35 #96 (52 merge revision): the floor must carry
+                        // #88 volume tiers (bare call = flat 45s outer-kill),
+                        // but upstream 52's serialization-parity contract keeps
+                        // ONE stringify per execution — serializeBodyForDeadlineTier
+                        // cheap-estimates and only large bodies pay the string.
+                        resolveNonStreamTotalBudgetMs(
+                          resolveDirectHeadersTimeoutMs(
+                            process.env,
+                            serializeBodyForDeadlineTier(bodyToSend)
+                          ),
+                          STREAM_READINESS_MAX_TIMEOUT_MS
+                        )
+                      )
+                    : computeNonStreamExecutionExpirationMs(
+                        resolveRequestQueueMaxWaitMs(provider, undefined, attemptConnectionId),
+                        Number(bodyToSend?.max_tokens ?? bodyToSend?.max_output_tokens ?? 0)
+                      ),
               }
             );
             const res = normalizeExecutorResult(rawExecutorResult);

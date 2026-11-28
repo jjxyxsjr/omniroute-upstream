@@ -546,6 +546,20 @@ export function getGlmAnthropicBaseUrl(
   return GLM_ANTHROPIC_DEFAULT_BASE_URLS[getGlmApiRegion(providerSpecificData)];
 }
 
+/**
+ * True when the connection opts into the Anthropic-door passthrough (psd.targetFormat="claude",
+ * valid because glm-cn declares the claude alternate format in its registry entry). In this mode
+ * chatCore keeps claude bodies untranslated and the executor must skip both the openai→claude
+ * request translation and the claude→openai response translation.
+ */
+export function isGlmClaudePassthrough(providerSpecificData: unknown): boolean {
+  const targetFormat = asString(asRecord(providerSpecificData)?.targetFormat);
+  return !!targetFormat && targetFormat.toLowerCase() === "claude";
+}
+
+/** Half-open warn dedup — one warn per connection+format, not per call. */
+const halfOpenWarned = new Set<string>();
+
 export function getGlmPrimaryTransport(
   providerSpecificData: unknown,
   fallbackBaseUrl?: string | null
@@ -554,6 +568,23 @@ export function getGlmPrimaryTransport(
   const configuredTransport = asString(data.primaryTransport);
   if (configuredTransport === "anthropic") return "anthropic";
   if (configuredTransport === "openai") return "openai";
+  // nnd.16 v2: psd.targetFormat DOES infer anthropic (it is the operator's
+  // per-connection "use the Claude door" signal). The 2026-09-06 4.6v incident
+  // was a HALF-OPEN state (psd set, customModels missing) whose symptom is
+  // quality-validation shape mismatch — the durable fix is the executor's body-shape
+  // guard (looksClaudeShaped, nnd.14) plus a warn log here exposing the half-open
+  // state so operators catch it. Removing the inference entirely broke full-claude
+  // operators (claude bodies hit the coding door → 400 type illegal, sidecar proof).
+  if (isGlmClaudePassthrough(providerSpecificData)) {
+    const dedupKey = String(asRecord(providerSpecificData)?.connectionId ?? "unknown");
+    if (!halfOpenWarned.has(dedupKey)) {
+      halfOpenWarned.add(dedupKey);
+      console.warn(
+        `[glm] connection ${dedupKey} targetFormat=claude driving anthropic transport — ensure customModels targetFormat=claude is also set (half-open state caused the 2026-09-06 4.6v 502 storm)`
+      );
+    }
+    return "anthropic";
+  }
   return isAnthropicGlmBaseUrl(getGlmBaseUrl(providerSpecificData, fallbackBaseUrl))
     ? "anthropic"
     : "openai";

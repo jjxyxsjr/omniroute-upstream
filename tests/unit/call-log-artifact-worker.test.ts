@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { buildSync } from "esbuild";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-call-log-worker-"));
@@ -105,7 +106,11 @@ test("worker resolution covers npm, standalone, source, and missing layouts", ()
         entryFile: null,
         fileExists: fs.existsSync,
       }),
-      { workerFile: sourceWorker, execArgv: [] }
+      // nnd.48 DR: fork resolves .ts workers with the tsx loader — plain node
+      // strip-types cannot resolve the extensionless imports the fork worker
+      // pulls in (logPayloads/piiSanitizer), so [] silently kills every
+      // dev/test artifact write (see resolveCallLogArtifactWorker nnd note).
+      { workerFile: sourceWorker, execArgv: ["--import", "tsx/esm"] }
     );
 
     const cwdSourceRoot = path.join(layoutRoot, "cwd-source");
@@ -118,7 +123,8 @@ test("worker resolution covers npm, standalone, source, and missing layouts", ()
         entryFile: null,
         fileExists: fs.existsSync,
       }),
-      { workerFile: cwdSourceWorker, execArgv: [] }
+      // nnd.48 DR: same fork ruling as the source layout above.
+      { workerFile: cwdSourceWorker, execArgv: ["--import", "tsx/esm"] }
     );
 
     const moduleJs = path.join(sourceDir, "callLogArtifactWorker.js");
@@ -153,7 +159,9 @@ test("worker resolution covers npm, standalone, source, and missing layouts", ()
   const resolved = resolveCallLogArtifactWorker();
   assert.equal(fs.existsSync(resolved.workerFile), true);
   assert.equal(path.basename(resolved.workerFile), "callLogArtifactWorker.ts");
-  assert.deepEqual(resolved.execArgv, []);
+  // nnd.48 DR: the repo resolves the .ts worker, which the fork runs under
+  // the tsx loader (extensionless-import resolution — see above).
+  assert.deepEqual(resolved.execArgv, ["--import", "tsx/esm"]);
 
   const source = fs.readFileSync("src/lib/usage/callLogArtifactWriter.ts", "utf8");
   assert.doesNotMatch(source, /firstAncestorWith|MAX_WALK_UP|runtimeAnchors/);
@@ -164,6 +172,18 @@ test("worker resolution covers npm, standalone, source, and missing layouts", ()
 test("packaged JS bundles execute from standalone and scoped node_modules layouts", () => {
   const layoutRoot = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-worker-bundle-"));
   try {
+    // nnd.48 DR: the fork worker sanitizes bodies in-worker (nnd.42 ① #212),
+    // so its packaged bundle externals include `safe-regex` (via logPayloads
+    // → pii rules) on top of node builtins. A real standalone deployment
+    // ships node_modules next to the bundle; mirror that for the bare test
+    // layout so the external resolves from both worker locations below.
+    const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
+    fs.mkdirSync(path.join(layoutRoot, "node_modules"), { recursive: true });
+    fs.symlinkSync(
+      path.join(repoRoot, "node_modules", "safe-regex"),
+      path.join(layoutRoot, "node_modules", "safe-regex"),
+      "dir"
+    );
     const bundle = buildSync({
       entryPoints: ["src/lib/usage/callLogArtifactWorker.ts"],
       bundle: true,
@@ -327,7 +347,14 @@ test("#20449 an unusable module URL skips module-relative workers instead of gue
           return fs.existsSync(candidate);
         },
       });
-      assert.deepEqual(resolved, { workerFile: cwdTs, execArgv: [] }, moduleUrl);
+      // nnd.49 DR (fork 保留 tsx loader)：.ts worker 源走 tsx/esm——裸 node
+      // strip-types 解不了无扩展名 import（piiSanitizer 等），dev/test 语境
+      // worker 静默不写。上游 #20449 原断言 execArgv:[] 属上游 native-TS 形态。
+      assert.deepEqual(
+        resolved,
+        { workerFile: cwdTs, execArgv: ["--import", "tsx/esm"] },
+        moduleUrl
+      );
       assert.ok(
         probed.every((candidate) => candidate.startsWith(layoutRoot)),
         `only cwd-relative candidates are probed for ${moduleUrl}: ${probed.join(", ")}`

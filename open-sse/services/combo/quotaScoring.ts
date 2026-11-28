@@ -62,6 +62,17 @@ function getUnitConfig(value: unknown, fallback: number): number {
   return Math.max(0, Math.min(1, numericValue));
 }
 
+/**
+ * nnd.49 D4 融合（18435，接续 003-arkscore / nnd.18）：无配额 fetcher 连接的
+ * 全局地板 env。优先级链＝per-combo resetAwareNoQuotaFloor > 本 env > 上游默认
+ * 0.5。clamp [0,1]——手滑值（2/-1）要么复活 Ark 钉死 bug 要么令连接永不可选。
+ * 每次解析现读（非模块级缓存），与既有测试动态设 env 的形态一致。
+ */
+function envResetAwareNoQuotaFloor(): number | null {
+  const raw = finiteNumberOrNull(Number(process.env.OMNIROUTE_RESET_AWARE_NO_QUOTA_FLOOR));
+  return raw != null ? Math.min(1, Math.max(0, raw)) : null;
+}
+
 function getWeightConfig(value: unknown, fallback: number): number {
   const numericValue = finiteNumberOrNull(value);
   if (numericValue === null || numericValue < 0) return fallback;
@@ -99,7 +110,15 @@ export function resolveResetAwareConfig(config: Record<string, unknown> | null |
       ) / 100,
     quotaCacheTtlMs: getDurationConfig(config?.resetAwareQuotaCacheTtlMs, 0, 300_000),
     quotaCacheMaxStaleMs: getDurationConfig(config?.resetAwareQuotaCacheMaxStaleMs, 0, 3_600_000),
-    noQuotaFloor: getUnitConfig(config?.resetAwareNoQuotaFloor, RESET_AWARE_DEFAULTS.noQuotaFloor),
+    noQuotaFloor: getUnitConfig(
+      // nnd.49 D4 (18435)：per-combo 覆盖其上，未配置回落全局 env，再回落默认。
+      // nnd.49b：上游把默认 0.5 写进了 DEFAULT_COMBO_CONFIG，级联后的 config 该键恒有值，
+      // 本 `??` 只对未经级联的 config（{} / null，即直调本函数的单测）生效；生产路径
+      // （applyStrategyOrdering → 两个 orderer）传入的都是级联 config，env 由
+      // comboConfig.ts 的 envResetAwareNoQuotaFloorLayer 注入默认层。
+      config?.resetAwareNoQuotaFloor ?? envResetAwareNoQuotaFloor(),
+      RESET_AWARE_DEFAULTS.noQuotaFloor
+    ),
   };
 }
 
@@ -363,6 +382,9 @@ export function scoreResetAwareQuota(
   quota: unknown,
   config: ReturnType<typeof resolveResetAwareConfig>
 ) {
+  // nnd.49 D4 融合（18435）：003-arkscore 的 env 地板被上游收编为 per-combo
+  // resetAwareNoQuotaFloor；融合后优先级=config 覆盖 > 全局 env > 上游默认 0.5
+  //（env 回落逻辑见 resolveResetAwareConfig 的 envResetAwareNoQuotaFloor）。
   if (!quota || !isRecord(quota)) return { score: config.noQuotaFloor };
   if (quota.limitReached === true) return { score: -Infinity };
 

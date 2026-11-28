@@ -5,8 +5,8 @@
  * prompt caching, and per-session tracking.
  */
 
-import { createHash } from "node:crypto";
 import { resolveTtlMsFromEnv } from "../utils/ttlFromEnv.ts";
+import { createHash } from "node:crypto";
 
 interface SessionEntry {
   createdAt: number;
@@ -42,10 +42,16 @@ const sessions = new Map<string, SessionEntry>();
 // Hard cap on active sessions to prevent memory exhaustion
 const MAX_SESSIONS = 200;
 
-// Auto-cleanup sessions older than the TTL (15 minutes by default, reduced from 30).
-// Operators with long agent sessions can raise it via OMNIROUTE_SESSION_TTL_MIN
-// without a rebuild; invalid values (blank/NaN/≤0) keep the default.
-const SESSION_TTL_MS = resolveTtlMsFromEnv("OMNIROUTE_SESSION_TTL_MIN", 15);
+// Auto-cleanup sessions — was 15 min (reduced from 30 at some point), but
+// coding-agent turns space 20-40 min apart; expiring the session tracking
+// mid-task lost continuity signals downstream (stickiness, turn tracking).
+// nnd.17: aligned with stickiness TTL — 60 min default, env-tunable.
+// nnd.49 (v3.8.54 merge): upstream adopted the OMNIROUTE_SESSION_TTL_MIN knob
+// (fork PR 收编) with a 15-min default; this fork keeps the nnd.17 default of
+// 60 to stay aligned with sessionStickiness.ts (also 60, nnd.18 audit) —
+// production env additionally pins it to 60. Invalid values keep the default
+// (see open-sse/utils/ttlFromEnv.ts).
+const SESSION_TTL_MS = resolveTtlMsFromEnv("OMNIROUTE_SESSION_TTL_MIN", 60);
 const _cleanupTimer = setInterval(() => {
   const now = Date.now();
   // Evict expired sessions

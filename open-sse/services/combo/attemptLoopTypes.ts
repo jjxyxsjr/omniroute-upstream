@@ -30,7 +30,7 @@ export type AttemptLoopState = {
   fallbackCount: number;
   /** Readiness-deadline failures seen this run (sub-budget counter for
    *  OMNIROUTE_COMBO_MAX_DEADLINE_FAILURES; only consulted when the env is
-   *  set — see clampDeadlineFailureBudget). */
+   *  set — see clampDeadlineFailureBudget). nnd.20 溯源：fork 首创，上游收编。 */
   deadlineFailures: number;
   recordedAttempts: number;
   comboErrors: ComboErrorEntry[];
@@ -61,6 +61,17 @@ export type AttemptLoopState = {
   requestScopedFailureSeen: boolean;
   /** Normalized provider/model keys already refused request-scoped this dispatch. */
   requestScopedRejectedModelKeys?: Set<string>;
+  /**
+   * nnd.44 ③ (#213): one-shot latch — set the moment a last-resort dispatch
+   * fires (both terminal exits share it; a request pays for at most one).
+   */
+  lastResortFired?: boolean;
+  /**
+   * nnd.44 ③ (#213): true ONLY while a last-resort dispatch is being gated/
+   * executed — the persisted-cooldown gate reads it to exempt future EPOCH
+   * cooldowns (encoding-aware). Never persists past the attempt.
+   */
+  lastResortPass?: boolean;
   observeFailure(quotaExhausted: boolean, targetExecutionKey?: string): void;
   /**
    * Last result of a target the combo moved on from, returned when no later target
@@ -157,4 +168,12 @@ export interface ExecuteTargetAttemptOptions {
   targetForAttempt: ResolvedComboTarget;
   profile: unknown;
   protectedPriorityTarget: boolean;
+  /**
+   * nnd.44 ③ (#213): this attempt is the request's single last-resort
+   * dispatch. Sanctioned effects: the nnd.42d model-lock pre-dispatch guard
+   * releases (it would re-skip the very lock being retried past) and the
+   * retry loop is clamped to a single pass (cost ceiling ≤ 1 upstream
+   * attempt). All other guards still apply.
+   */
+  lastResort?: boolean;
 }

@@ -13,6 +13,10 @@ import { normalizeReasoningRequest } from "@/shared/reasoning/effortStandardizat
 import { isDetailedLoggingEnabled } from "@/lib/db/detailedLogs";
 import { resolvePreviousResponseState } from "@/lib/db/responsesContinuationStore";
 import { normalizeResponsesPreviousResponseIdMode } from "@omniroute/open-sse/utils/responsesStatePolicy.ts";
+import {
+  normalizeVisionImagesInBody,
+  resolveVisionImageNormalization,
+} from "@omniroute/open-sse/utils/visionImageNormalization.ts";
 import { FORMATS } from "@omniroute/open-sse/translator/formats.ts";
 import { resolveRoutingModel, RoutingModelOps } from "./resolveRoutingModel";
 import { resolveApiKeyForcedModel } from "./apiKeyForcedModel";
@@ -20,14 +24,12 @@ import {
   getProviderCredentialsWithQuotaPreflight,
   markAccountUnavailable,
   buildExhaustionOptions,
-  isValidApiKey,
   extractSessionAffinityKey,
 } from "../services/auth";
 import { resolveClientApiKey } from "../services/clientApiKeyResolver";
 import {
   getRuntimeProviderProfile,
-  clearModelLock,
-  lockModel,
+  clearModelLockExemptingUpstreamResets,
   recordModelLockoutFailure,
   isDailyQuotaExhausted,
 } from "@omniroute/open-sse/services/accountFallback.ts";
@@ -37,6 +39,7 @@ import {
   resolveAvalancheSettings,
 } from "@omniroute/open-sse/services/accountFallback/antiAvalanche.ts";
 import { estimateTokens } from "@omniroute/open-sse/services/contextManager.ts";
+import { maybeForceClientStreaming } from "@omniroute/open-sse/handlers/chatCore/forceClientStreaming";
 import { getCodexPlanType } from "@omniroute/open-sse/services/codexPlanEligibility.ts";
 import { getCombo, getModelInfo } from "../services/model";
 import { stripContextWindowSuffix } from "@omniroute/open-sse/services/model.ts";
@@ -45,7 +48,6 @@ import { errorResponse } from "@omniroute/open-sse/utils/error.ts";
 import { trustedInternalTestMark } from "@omniroute/open-sse/utils/selfHop.ts";
 import { ASSESSMENT_PROBE_MARK, refuseUnisolatedChatProbe } from "@/lib/providers/chatProbePolicy";
 import { acceptHeaderForcesStream } from "@omniroute/open-sse/utils/aiSdkCompat.ts";
-import { normalizeVisionImagesInBody } from "@omniroute/open-sse/utils/visionImageNormalization.ts";
 import {
   isAntigravityRefusalReplay,
   usesAntigravity429Budget,
@@ -54,7 +56,6 @@ import { applyNoThinkingAlias } from "@omniroute/open-sse/utils/noThinkingAlias.
 import { resolveCcDiscoveryAliasStrip } from "@/lib/ccDiscoveryAliasResolve";
 import { handleComboChat, shouldSkipConnDisable } from "@omniroute/open-sse/services/combo.ts";
 import type { ComboLike, SingleModelTarget } from "@omniroute/open-sse/services/combo/types.ts";
-import { mergeAbortSignals } from "@omniroute/open-sse/executors/base.ts";
 import { resolveRequestAutoControls } from "@omniroute/open-sse/services/autoCombo/requestControls.ts";
 import { isVerifiedNativeCodexRequest } from "@omniroute/open-sse/config/codexIdentity.ts";
 import { resolveCompressionSettings } from "@omniroute/open-sse/handlers/chatCore/compressionSettings.ts";
@@ -132,11 +133,14 @@ import { guardrailRegistry, resolveDisabledGuardrails } from "@/lib/guardrails";
 import { getActiveRequestTokenVault } from "@/lib/pii/tokenVault";
 import { runWithRequestTokenVault } from "@/lib/pii/requestTokenVaultScope";
 import {
+  shouldSwitchConnectionOnStreamReadinessTimeout,
+  resolveStreamReadinessAnyByteAt,
+} from "./chatHelpers.ts";
+import {
   resolveModelOrError,
   comboTargetCredentialProviderId,
   checkPipelineGates,
   checkResourcePressureBeforeProviderWork,
-  executeChatWithBreaker,
   findShadowedCompatibleNode,
   handleNoCredentials,
   safeResolveProxy,
@@ -218,12 +222,10 @@ import { markQuotaHealthy } from "../../domain/quotaCache";
 import { resolveForcedConnectionForCredentialPool } from "../services/sessionAffinityPin.ts";
 import { RequestTelemetry, recordTelemetry } from "../../shared/utils/requestTelemetry";
 import { generateRequestId } from "../../shared/utils/requestId";
-import { logAuditEvent } from "../../lib/compliance/index";
 import { enforceApiKeyPolicy } from "../../shared/utils/apiKeyPolicy";
 import { rejectIfMeteredBudgetExceeded } from "@/lib/usage/meteredBudgetPolicy";
 import { hasProviderQuotaBypassScope } from "../../shared/constants/apiKeyPolicyScopes";
 import { isMicrosoftDesignerWebProviderRetiredError } from "../../shared/constants/designerWebRetirement";
-import { cloneBoundedForLog } from "@omniroute/open-sse/utils/requestLogger.ts";
 import { handleInternalUsageCommand } from "@/lib/usage/internalUsageCommand";
 import {
   applyTaskAwareRouting,
@@ -637,6 +639,21 @@ async function handleAdmittedChat(
     );
   }
 
+  // #115 (nnd.40): auto-convert client stream=false to stream=true when the
+  // feature is enabled — non-streaming on large contexts gives zero bytes until
+  // the entire generation is done (the worst "stuck" experience). The client
+  // sees first bytes immediately instead of waiting in total silence.
+  if (body.stream === false) {
+    const patched = maybeForceClientStreaming(body);
+    if (patched !== body) {
+      body = patched;
+      log.debug(
+        "STREAM",
+        "FORCE_CLIENT_STREAMING: stream=false → stream=true (client gets SSE)"
+      );
+    }
+  }
+
   // Log request endpoint and model
   const url = new URL(request.url);
 
@@ -940,16 +957,19 @@ async function handleAdmittedChat(
   const modelBeforeGuardrails =
     typeof body?.model === "string" && body.model.length > 0 ? body.model : modelStr;
   body = preCallGuardrails.payload;
-  // Opt-in (OMNIROUTE_IMAGE_NORMALIZATION=1): normalize inline vision images
-  // (RGB, ≤4096 long edge, ~4MP, baseline JPEG/PNG) before any dispatch —
-  // every combo target and retry sees the same normalized bytes. No-op and
-  // zero cost when the env is unset. Fail-open on any per-image failure.
-  {
+  // 2c (nnd.12): normalize inline vision images (RGB, ≤4096 long edge, ~4MP,
+  // baseline JPEG/PNG) before any dispatch — every combo target and retry sees
+  // the same normalized bytes. Fail-open; OMNIROUTE_IMAGE_NORMALIZATION=0 off.
+  // nnd.49 note: upstream .54 landed this patch (inverted to opt-in, gate moved
+  // inside normalizeVisionImagesInBody) — we keep OUR call-site gate + default-ON
+  // semantics. The gate is also what keeps the fork's =0 kill switch live if the
+  // helper file resolves to our default-ON version.
+  if (resolveVisionImageNormalization(process.env)) {
     const visionNorm = await normalizeVisionImagesInBody(body);
     if (visionNorm.normalized > 0) {
       log.info(
         "VISION",
-        `Normalized ${visionNorm.normalized} inline image(s) for upstream vision pipeline`,
+        `Normalized ${visionNorm.normalized} inline image(s) for upstream vision pipeline (2c)`,
         { skipped: visionNorm.skipped }
       );
     }
@@ -1059,7 +1079,6 @@ async function handleAdmittedChat(
   // T05 — Task-Aware Smart Routing
   // Detect the semantic task type and optionally route to the optimal model
   let resolvedModelStr = modelStr;
-  let taskRouteInfo: { taskType: string; wasRouted: boolean } | null = null;
   if (getTaskRoutingConfig().enabled) {
     telemetry.startPhase("task-route");
     const tr = applyTaskAwareRouting(modelStr, body);
@@ -1073,7 +1092,6 @@ async function handleAdmittedChat(
     } else if (tr.taskType !== "chat") {
       log.debug("T05", `Task-Aware: detected="${tr.taskType}" (no override configured)`);
     }
-    taskRouteInfo = { taskType: tr.taskType, wasRouted: tr.wasRouted };
     telemetry.endPhase();
   }
 
@@ -1295,6 +1313,7 @@ async function handleAdmittedChat(
         m: string,
         target?: {
           allowRateLimitedConnection?: boolean;
+          lastResortDispatch?: boolean;
           connectionId?: string | null;
           executionKey?: string | null;
           stepId?: string | null;
@@ -1334,6 +1353,9 @@ async function handleAdmittedChat(
             comboExecutionKey: target?.executionKey || target?.stepId || null,
             skipUpstreamRetry: target?.failoverBeforeRetry ?? false,
             allowRateLimitedConnection: target?.allowRateLimitedConnection === true,
+            // nnd.44 ③ (#213): narrow last-resort flag — own lane, never the
+            // transient allowRateLimitedConnection flag.
+            lastResortDispatch: target?.lastResortDispatch === true,
             preselectedCredentials: (() => {
               const key = getComboCredentialCacheKey(m, target);
               const credentials = comboPreselectedCredentials.get(key);
@@ -1617,6 +1639,7 @@ async function handleSingleModelChat(
     comboExecutionKey?: string | null;
     skipUpstreamRetry?: boolean;
     allowRateLimitedConnection?: boolean;
+    lastResortDispatch?: boolean;
     preselectedCredentials?: any;
     cachedSettings?: any;
     providerId?: string | null;
@@ -1940,7 +1963,11 @@ async function handleSingleModelChat(
   // re-attempt to exactly one for the whole request. Declared outside both retry
   // loops so it can never reset and loop.
   let streamEarlyEofRetries = 0;
+  // 8b (nnd.12): per-request counter for the same-connection readiness retry.
   let streamReadinessTimeoutRetries = 0;
+  // 8b (nnd.12): per-request counter bounding the readiness-timeout connection
+  // switch to exactly one. Same "declared outside the loops" discipline.
+  let streamReadinessSwitchRetries = 0;
   // The Antigravity executor already spends a bounded 429 budget per request
   // (antigravity429Guard.ts); restarting the whole request on top of it multiplied one
   // refusal into dozens of upstream calls. Set once this request got such a 429.
@@ -2000,10 +2027,22 @@ async function handleSingleModelChat(
   if (museOwner instanceof Response) return museOwner;
 
   requestAttemptLoop: while (true) {
+    // nnd.20: the client connection is the only reason this chain exists — a
+    // disconnected client must stop account/connection rotation immediately
+    // instead of letting it finish against its own rhythm (9-08 heap lesson).
+    if (requestSignal?.aborted) {
+      log.info("CHAT", "Client disconnected — stopping request attempt loop");
+      return errorResponse(499, "Client disconnected");
+    }
     const excludedConnectionIds = new Set<string>(agy.on ? agy.attempted : []);
     let lastError = requestRetryLastError;
     let lastStatus = requestRetryLastStatus;
-    let lastCooldownMs = requestRetryLastCooldownMs;
+    // #72 (nnd.38 restore): the typed 504 built by the readiness gate
+    // (STREAM_READINESS_TIMEOUT + Retry-After + the any-byte-at header). When
+    // every eligible connection is exhausted, surfacing THIS response instead
+    // of a rebuilt generic error tells standard retry tooling the request is
+    // retryable and why it died. Lost in the v3.8.52 restructure.
+    let lastReadinessFailureResponse: Response | null = null;
     let preselectedCredentials = initialPreselectedCredentials;
     initialPreselectedCredentials = null;
 
@@ -2045,6 +2084,9 @@ async function handleSingleModelChat(
             ...(runtimeOptions.allowRateLimitedConnection
               ? { allowRateLimitedConnections: true }
               : {}),
+            ...(runtimeOptions.lastResortDispatch
+              ? { lastResortDispatch: true }
+              : {}),
             ...(forceLiveComboTest
               ? {
                   allowSuppressedConnections: true,
@@ -2063,7 +2105,9 @@ async function handleSingleModelChat(
                 excludedConnectionIds: excluded,
                 connections: [],
                 allowRateLimitedConnections:
-                  runtimeOptions.allowRateLimitedConnection === true || forceLiveComboTest,
+                  runtimeOptions.allowRateLimitedConnection === true ||
+                  forceLiveComboTest ||
+                  runtimeOptions.lastResortDispatch === true,
                 bypassQuotaPolicy: forceLiveComboTest || bypassProviderQuotaPolicy,
                 isQuotaExhausted: () => false,
                 isQuotaPolicyBlocked: () => false,
@@ -2213,6 +2257,18 @@ async function handleSingleModelChat(
             : null;
         // No account was selected for this response; don't report a previous attempt's plan.
         selectedConnectionPlan = null;
+        // #72 (nnd.38 restore): when the failure that exhausted the pool was a
+        // stream-readiness timeout, pass through the gate's typed 504
+        // (STREAM_READINESS_TIMEOUT + Retry-After + any-byte-at header) rather
+        // than the rebuilt generic error, so clients learn the request is
+        // retryable and why it stalled.
+        // nnd.49 fusion: upstream .54 wraps terminal routing returns in
+        // withRoutingTelemetry (= withSelectedConnectionHeader + routing
+        // telemetry headers) — apply the same wrapper to both arms, matching
+        // upstream's own earlyEofOriginal passthrough treatment.
+        if (lastReadinessFailureResponse) {
+          return withRoutingTelemetry(lastReadinessFailureResponse, lastFailedConnectionId);
+        }
         return withRoutingTelemetry(noCredsRes, lastFailedConnectionId);
       }
 
@@ -2560,8 +2616,28 @@ async function handleSingleModelChat(
       // An in-pipeline account rotation rewrites refreshedCredentials, not credentials.
       const servedConnectionId = refreshedCredentials?.connectionId || credentials.connectionId;
       if (result.success) {
-        if (isCodexResponseCurrent(result.response, true)) {
-          clearModelLock(provider, servedConnectionId, model);
+        // nnd.43 #188 (iid 224 white-hit root fix A+B): a successful request
+        // does not erase a quota wall the upstream declared open until a
+        // future instant. A: keep upstream-reset lockouts (prose wall
+        // "…will reset at …", Retry-After, RetryInfo) until their declared
+        // expiry — everything else clears as before. B: an internal test
+        // probe (x-internal-test: combo-health-check — the model/combo/
+        // connection live tests route through this handler) proves the
+        // credential answers, not that the quota window reopened, so it
+        // clears no lockout and never marks quota healthy — the same ruling
+        // the connection-test route applies to a future rate_limited_until:
+        // no poller may overrule a 429 handler's forward statement.
+        // nnd.49 fusion: upstream .54 additionally gates this on
+        // isCodexResponseCurrent(result.response, true) — an obsolete codex
+        // response (superseded selection) must not clear locks / mark quota
+        // healthy either. Both guards compose; clearing uses our #188
+        // exempting variant instead of upstream's plain clearModelLock.
+        // nnd.49 (.55 半场)：锁/健康标记随上游改挂 servedConnectionId（管线内
+        // 轮换已改写 refreshedCredentials，老 credentials.connectionId 会标错号）。
+        const isInternalTestProbe =
+          request?.headers?.get?.("x-internal-test") === "combo-health-check";
+        if (!isInternalTestProbe && isCodexResponseCurrent(result.response, true)) {
+          clearModelLockExemptingUpstreamResets(provider, servedConnectionId, model);
           markQuotaHealthy(servedConnectionId);
         }
         // Acquired probes were settled inside execute(); other successes settle here or in combo.
@@ -2749,6 +2825,61 @@ async function handleSingleModelChat(
           continue;
         }
 
+        // 8b (nnd.12): zero-first-byte hang. The readiness deadline fired — the
+        // upstream took the request and produced nothing for the whole window.
+        // Keep the "stream stall ≠ bad account" semantics (no
+        // markAccountUnavailable, no cooldown) but switch to a DIFFERENT
+        // connection once, transparently for the client. Quota-share combos
+        // rotate accounts in this same loop, so single-target combos benefit
+        // too. A second hang surfaces the retry-504 below.
+        // nnd.31 merge: on the non-combo path the upstream same-connection retry
+        // above already spent the one recovery, so don't fire as a second retry.
+        // nnd.38: the readiness signal rides TWO carriers — the leg result's
+        // anyByteAt field, and (for inner-gate failures that surface through
+        // executor generic branches) the X-OmniRoute-Any-Byte-At response
+        // header. Read both so either carrier revives the nnd.20 rule.
+        const streamReadinessAnyByteAt = resolveStreamReadinessAnyByteAt(
+          result as { anyByteAt?: number | null; response?: Response | null }
+        );
+        if ((result as { response?: Response }).response) {
+          lastReadinessFailureResponse = (result as { response?: Response }).response;
+        }
+        if (streamReadinessAnyByteAt === null) {
+          // nnd.20 zero-byte rule made visible: a confirmed silent upstream
+          // terminates here instead of re-sending (9-08 heap-amplification
+          // lesson). Log the decision so the protection's firing is observable.
+          log.warn(
+            "STREAM",
+            `${provider}/${model} readiness deadline fired with ZERO upstream bytes — terminating per nnd.20 (no re-send), not switching`
+          );
+        }
+        if (
+          (isCombo || streamReadinessTimeoutRetries === 0) &&
+          shouldSwitchConnectionOnStreamReadinessTimeout(
+            result.errorType,
+            result.errorCode,
+            streamReadinessSwitchRetries,
+            hasForcedConnection,
+            // nnd.20: zero-byte hang terminates instead of switching — a silent
+            // upstream stays silent for the re-sent body too (9-08 OOM lesson).
+            streamReadinessAnyByteAt
+          )
+        ) {
+          streamReadinessSwitchRetries += 1;
+          log.warn(
+            "STREAM",
+            `${provider}/${model} produced no stream content before the readiness deadline — switching connection once (attempt ${streamReadinessSwitchRetries}, firstByteAt=${
+              streamReadinessAnyByteAt === null ? "none" : new Date(streamReadinessAnyByteAt).toISOString()
+            })`
+          );
+          excludedConnectionIds.add(credentials.connectionId);
+          lastError = result.error || "stream readiness timeout";
+          lastStatus = result.status;
+          requestRetryLastError = lastError;
+          requestRetryLastStatus = lastStatus;
+          continue;
+        }
+
         // #8928: once the bounded same-connection retry is unavailable or exhausted,
         // remove only the affinity pin that still points at this failed connection. This lets
         // the next client retry select another eligible account without deleting a
@@ -2809,7 +2940,6 @@ async function handleSingleModelChat(
             `Antigravity connection ${accountId}... produced no useful stream content, trying fallback connection`
           );
           if (Number.isFinite(cooldownMs) && cooldownMs > 0) {
-            lastCooldownMs = cooldownMs;
             requestRetryLastCooldownMs = cooldownMs;
           }
           if (runtimeOptions.sessionAffinityKey) {
@@ -2859,7 +2989,6 @@ async function handleSingleModelChat(
             `Antigravity connection ${accountId}... timed out before response headers, trying fallback connection`
           );
           if (Number.isFinite(cooldownMs) && cooldownMs > 0) {
-            lastCooldownMs = cooldownMs;
             requestRetryLastCooldownMs = cooldownMs;
           }
           if (runtimeOptions.sessionAffinityKey) {
@@ -3179,7 +3308,6 @@ async function handleSingleModelChat(
       // already apply.
       if (shouldFallback && !hasForcedConnection) {
         if (Number.isFinite(cooldownMs) && cooldownMs > 0) {
-          lastCooldownMs = cooldownMs;
           requestRetryLastCooldownMs = cooldownMs;
         }
         log.warn("AUTH", `Account ${accountId}... unavailable (${result.status}), trying fallback`);

@@ -12,6 +12,7 @@ import {
   isModelLocked,
 } from "../accountFallback.ts";
 import { isProviderInCooldown } from "../providerCooldownTracker.ts";
+import { isCrashStorming } from "../crashStormBreaker.ts";
 import { checkCredentialGate, logCredentialSkip } from "../credentialGate.ts";
 import { stopProtectedPriorityTarget as stopPriorityTarget } from "./executeTargetClassify.ts";
 import { errorResponse } from "../../utils/error.ts";
@@ -186,6 +187,27 @@ export async function evaluateExecuteTargetGates(opts: {
     };
   }
 
+  // nnd.25 崩溃风暴熔断（9-8 悬案根治）：provider 熔断刻意排除本机执行错误（#12233），
+  // 请求路径代码炸弹（同签名快败洪流）由此闸兜住——storming provider 的目标本轮跳过，
+  // 健康道照常；窗口自然衰减即自愈，绝不写 provider 冷却/锁。
+  if (provider && isCrashStorming(provider)) {
+    deps.log.warn("COMBO", `Skipping ${modelStr} — crash-storm breaker OPEN for ${provider}`, {
+      provider,
+      code: "CRASH_STORM_OPEN",
+    });
+    recordComboDecision(deps.traceInvocationId, {
+      step: target.executionKey,
+      target: modelStr,
+      decision: "skipped_before_dispatch",
+      reason: "crash_storm",
+    });
+    bumpFallback();
+    return {
+      kind: "skip",
+      result: stopProtectedPriorityTarget(`Provider ${provider} crash-storm breaker is open`),
+    };
+  }
+
   if (
     deps.resilienceSettings.providerCooldown.enabled &&
     Boolean(provider && provider !== "unknown") &&
@@ -227,7 +249,11 @@ export async function evaluateExecuteTargetGates(opts: {
       state,
       target,
       (id) => readConnectionForCooldownGate(id, false),
-      allowRateLimitedConnection
+      allowRateLimitedConnection,
+      // nnd.44 ③ (#213): set only while a last-resort dispatch is running —
+      // future EPOCH cooldowns (real 429s) then pass this gate; ISO planned
+      // blackouts still skip. See lastResortDispatch.ts note 1/3.
+      state.lastResortPass === true
     );
     if (persistedSkip) {
       // Lift-as-is: combo.ts skips without observeFailure / stopProtectedPriorityTarget.
@@ -279,7 +305,19 @@ export async function evaluateExecuteTargetGates(opts: {
     };
   }
 
-  if (provider && rawModel && isModelLocked(provider, target.connectionId || "", rawModel)) {
+  // nnd.48 re-wire (nnd.44 ③ #213): the 42d guard is conditionally released
+  // for the request's single LAST-RESORT dispatch — re-checking it would
+  // re-skip the exact lock that dispatch exists to retry past. The selector
+  // (lastResortDispatch.ts) has already refused upstreamReset walls and ISO
+  // planned blackouts, so what reaches here is a synthetic/backoff lock only.
+  // Every other guard (circuit breaker, crash storm, persisted-cooldown
+  // encoding gate) still applies unchanged.
+  if (
+    provider &&
+    rawModel &&
+    state.lastResortPass !== true &&
+    isModelLocked(provider, target.connectionId || "", rawModel)
+  ) {
     deps.log.info("COMBO", `Skipping ${modelStr} — model locked by resilience (cooldown active)`);
     recordComboDecision(deps.traceInvocationId, {
       step: target.executionKey,
@@ -510,7 +548,11 @@ export async function evaluateExecuteTargetGates(opts: {
       body: deps.body,
     }))
   ) {
-    deps.log.info("COMBO", `Skipping ${modelStr} — admission lane full (#9654)`);
+    deps.log.warn("COMBO", `Skipping ${modelStr} — admission lane full (#9654)`, {
+      model: modelStr,
+      reason: "admission_lane",
+      code: "chat_admission_busy",
+    });
     recordComboDecision(deps.traceInvocationId, {
       step: target.executionKey,
       target: modelStr,

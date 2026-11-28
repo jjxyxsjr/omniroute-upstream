@@ -19,6 +19,10 @@ import { connectionHasExtraKeys } from "@omniroute/open-sse/services/apiKeyRotat
 import { clearRequestRejectedStreak } from "@omniroute/open-sse/services/requestRejectedStreak.ts";
 import { clearAntigravityVerificationUrl } from "@omniroute/open-sse/handlers/chatCore/antigravityVerificationState.ts";
 import {
+  ANY_BYTE_AT_HEADER,
+  parseAnyByteAtHeader,
+} from "@omniroute/open-sse/utils/streamReadiness.ts";
+import {
   createBuiltinAutoCombo,
   isBuiltInAutoRoute,
   prepareBuiltinAutoComboInputs,
@@ -1040,6 +1044,64 @@ export function isEarlyEofSiblingFailoverOn(): boolean {
     );
     return false;
   }
+}
+
+/**
+ * 8b (nnd.12): decide whether a stream-readiness timeout (upstream accepted the
+ * request, then produced nothing for the whole window — the "zero first byte"
+ * hang) should trigger ONE transparent connection switch on the single-model
+ * path. The switch is exclusion-only: the caller must NOT mark the account
+ * unavailable (a stream stall is an upstream issue, not a bad account) — it
+ * only adds the connection to excludedConnectionIds so account rotation picks
+ * the next one. Bounded to exactly one switch per request so a fully hanging
+ * upstream cannot multiply the wait; a forced connection cannot switch away.
+ */
+export const STREAM_READINESS_SWITCH_MAX_RETRIES = 1;
+
+export function shouldSwitchConnectionOnStreamReadinessTimeout(
+  errorType: string | null | undefined,
+  errorCode: string | null | undefined,
+  attempt: number,
+  hasForcedConnection: boolean,
+  /**
+   * nnd.20: arrival moment of the first raw upstream byte within the readiness
+   * window (pings included); null = zero bytes ever arrived. A zero-byte hang
+   * means the upstream went silent on THIS request — re-sending the same body
+   * to a sibling connection only multiplies load and latency (the 9-08 heap
+   * amplification), so it terminates here. A transport-alive-but-slow timeout
+   * (bytes arrived, content did not) keeps the one bounded switch.
+   */
+  anyByteAt?: number | null
+): boolean {
+  if (hasForcedConnection) return false;
+  if (attempt >= STREAM_READINESS_SWITCH_MAX_RETRIES) return false;
+  // undefined = caller not wired to the signal yet (legacy paths) — keep the
+  // pre-nnd.20 behavior; only an explicit null (zero bytes, confirmed by the
+  // readiness gate) terminates.
+  if (anyByteAt === null) return false;
+  return errorType === "stream_timeout" || errorCode === "STREAM_READINESS_TIMEOUT";
+}
+
+/**
+ * nnd.38 (#47): resolve the zero-first-byte signal from whichever carrier it
+ * arrived on. The readiness gate stamps the signal twice — the leg result's
+ * `anyByteAt` field (outer gate) and the `X-OmniRoute-Any-Byte-At` response
+ * header (survives executor paths where only headers cross, e.g. the glm
+ * inner gate). The v3.8.52 restructure dropped BOTH carriers (field lost in
+ * the leg-result construction, header never parsed), silently disabling the
+ * nnd.20 zero-byte rule. Reading either carrier revives it:
+ *   number  = transport alive (bytes arrived) but no content → bounded switch
+ *   null    = confirmed zero bytes → terminate, never re-send (9-08 lesson)
+ *   undefined = neither carrier present (unknown/legacy) → predicate default
+ */
+export function resolveStreamReadinessAnyByteAt(result: {
+  anyByteAt?: number | null;
+  response?: Response | null;
+}): number | null | undefined {
+  if (result.anyByteAt !== undefined) return result.anyByteAt;
+  const response = result.response;
+  if (!response?.headers) return undefined;
+  return parseAnyByteAtHeader(response.headers.get(ANY_BYTE_AT_HEADER));
 }
 
 export function decideProxyResolutionFailure(

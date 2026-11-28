@@ -127,6 +127,7 @@ import { buildUsageOnlyChunk } from "./usageOnlyChunk.ts";
 import { createSSEOutputSink } from "./sseOutputSink.ts";
 import { normalizeArrayContentChunk } from "./arrayContentDelta.ts";
 import { drainTranslateFlushTail } from "./translateFlushTail.ts";
+import { stripInternalReasoningPlaceholder } from "./reasoningPlaceholder.ts"; // nnd.26 #78 (replayed nnd.48)
 import { restoreResponsesToolNames } from "../translator/helpers/responsesToolNameRestore.ts";
 import { withBuyerCostMicro, type StreamCompletePayload } from "./streamCompletePayload.ts";
 import { readBuyerCostMicro, registerStreamBuyerCost } from "./buyerCostMicro.ts";
@@ -866,7 +867,6 @@ export function createSSEStream(options: StreamOptions = {}) {
   // #16927 opt-in: keep probing for late visible output past the first 64 chunks (fail
   // closed: any flag-resolution error keeps the release 64-chunk window).
   const timing: StreamTiming = createStreamTiming({ probeLateOutput: isLateOutputProbeEnabled() });
-
   // Drop internal commentary-phase Responses output before forwarding (#6199).
   // Explicit option wins; otherwise read the feature flag (default on) — resolved once per stream.
   const shouldDropResponsesCommentary =
@@ -1151,6 +1151,8 @@ export function createSSEStream(options: StreamOptions = {}) {
   let streamTimedOut = false;
   const claudeEmptyResponseLifecycle = createClaudeEmptyResponseLifecycle();
   // #12398: `timing.firstByteAt` doubles as "any upstream chunk ever arrived".
+  // nnd.49 R3 成对回退：#227 建流刻标记已零消费者（first_forward_at 走 chatCore
+  // getUpstreamDispatchedAt 闭包），firstByteAt 恢复上游「真实首块」语义。
   const shouldAbortClaudeStream = () =>
     clientExpectsClaudeStream &&
     shouldAbortEmptyClaudeStream(claudeEmptyResponseLifecycle, timing.firstByteAt !== null);
@@ -2261,6 +2263,27 @@ export function createSSEStream(options: StreamOptions = {}) {
                       parsed.delta.thinking
                     );
                   }
+                  // nnd.19: tool_use blocks must mark the aggregated call-log body
+                  // as a tool-call turn (claude-wire passthrough). A pure tool round
+                  // otherwise aggregates to content=null + finish_reason "stop" and
+                  // the empty-content guard reclassifies it as 502 (2026-09-07
+                  // glm-5.3 storm). Upstream's adopted marking covers the
+                  // openai-choices path only — this is its claude-wire sibling.
+                  if (parsed.type === "content_block_start") {
+                    const block = parsed.content_block;
+                    if (
+                      block &&
+                      typeof block === "object" &&
+                      (block as JsonRecord).type === "tool_use"
+                    ) {
+                      passthroughHasToolCalls = true;
+                    }
+                  } else if (
+                    parsed.type === "content_block_delta" &&
+                    parsed.delta?.type === "input_json_delta"
+                  ) {
+                    passthroughHasToolCalls = true;
+                  }
                   if (restoredToolName || thinkingSignatureInjected) {
                     output = `data: ${JSON.stringify(parsed)}\n\n`;
                     injectedUsage = true;
@@ -3351,7 +3374,12 @@ export function createSSEStream(options: StreamOptions = {}) {
                   role: "assistant",
                   content: content || null,
                 };
-                const reasoning = passthroughAccumulatedReasoning.trim();
+                // nnd.26 #78 (replayed nnd.48): the internal "(prior reasoning
+                // summary unavailable)" sentinel must never leak into the
+                // aggregated reasoning_content the client sees.
+                const reasoning = stripInternalReasoningPlaceholder(
+                  passthroughAccumulatedReasoning.trim()
+                );
                 if (reasoning) {
                   message.reasoning_content = reasoning;
                 }
@@ -3782,7 +3810,11 @@ export function createSSEStream(options: StreamOptions = {}) {
               } else if (containsMalformedTextualToolCall(content, allowedToolNames)) {
                 content = "";
               }
-              const reasoning = (state?.accumulatedReasoning ?? "").trim();
+              // nnd.26 #78 (replayed nnd.48): strip the internal placeholder
+              // sentinel from the aggregated reasoning_content (translated path).
+              const reasoning = stripInternalReasoningPlaceholder(
+                (state?.accumulatedReasoning ?? "").trim()
+              );
               const message: Record<string, unknown> = {
                 role: "assistant",
                 content: content || null,

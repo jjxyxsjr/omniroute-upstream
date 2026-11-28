@@ -75,6 +75,8 @@ import {
   clampDeadlineFailureBudget,
   isReadinessDeadlineFailure,
 } from "./comboPredicates.ts";
+import { recordCrashFailure } from "../crashStormBreaker.ts";
+import { glmWindowStaggerExtraMs } from "../glmWindowStagger.ts";
 import { isInstanceDraining as isDraining } from "../../utils/drainStatus.ts";
 import { applyComboTargetExhaustion } from "./targetExhaustion.ts";
 import { buildBudgetExhaustedResponse } from "./budgetExhaustion.ts";
@@ -128,6 +130,7 @@ import {
 import { isEmptyStreamSiblingRecoveryEnabled } from "../streamRecovery.ts";
 import { waitForCooldownAwareRetry } from "../../../src/sse/services/cooldownAwareRetry.ts";
 import { isVertexSharedCapacityResponse } from "../vertexSharedCapacity.ts";
+import { getTrustedLocalRateLimitResponse } from "../rateLimitManager/errors.ts";
 
 /**
  * Executes an admitted target with configured retries and response validation. Returns a
@@ -174,7 +177,11 @@ export async function executeTargetAttempt(
   const preContentTransportRecovery =
     deps.clientRequestedStream && deps.resilienceSettings.streamRecovery.enabled === true;
   // Retry loop for transient errors
-  for (let retry = 0; retry <= deps.maxRetries; retry++) {
+  // nnd.44 ③ (#213, nnd.48 re-wire): the last-resort attempt gets exactly ONE
+  // pass — the cost ceiling (at most one upstream attempt per request) must
+  // hold even when the combo config allows per-target retries.
+  const attemptRetryCeiling = opts.lastResort ? 0 : deps.maxRetries;
+  for (let retry = 0; retry <= attemptRetryCeiling; retry++) {
     // Fix #1681: Bail out immediately if the client has disconnected
     if (deps.signal?.aborted) {
       deps.log.info("COMBO", `Client disconnected — aborting combo loop before model ${modelStr}`);
@@ -495,7 +502,16 @@ export async function executeTargetAttempt(
           !(emptyStreamSiblingRecovery && quality.upstreamFailure?.emptyContent)
         ) {
           const mlSettings = resolveModelLockoutSettings(deps.settings);
-          if (mlSettings.enabled && mlSettings.errorCodes.includes(qualityFailure.status)) {
+          // nnd.19: quality 502s are our own stream judgement (empty-content
+          // reclassification, no-recognized-content peek), not an upstream HTTP
+          // status — locking on them fanned one soft failure out into minutes of
+          // ALL_TARGETS_SKIPPED (2026-09-07 glm-5.3 storm). Opt back in via
+          // settings.modelLockout.qualityFailureLockout (default false).
+          if (
+            mlSettings.enabled &&
+            mlSettings.qualityFailureLockout &&
+            mlSettings.errorCodes.includes(qualityFailure.status)
+          ) {
             recordModelLockoutFailure(
               provider,
               target.connectionId || "",
@@ -1339,7 +1355,21 @@ export async function executeTargetAttempt(
       kind: classifyComboOutcome(result.status, errorText),
       code: structuredError?.code,
     });
+    // nnd.25 崩溃风暴熔断取证主河道（9-14 移植；chatCore 侧钩覆盖不到
+    // /v1/messages 经 src handleChat 进来的主河道）。质量 502（nnd.19 教训）
+    // 与 body-specific 400 两个姊妹分支故意不喂；recordCrashFailure 内部
+    // 仅记 5xx 且含签名归一化。
+    // nnd.49 ⑤ (iid 250)：可信本地限流失败（含 SEAT_QUEUE_TIMEOUT 503）同样
+    // 不喂——本地排队不是上游崩溃；否则饱和事件的换席 503 洪峰会把熔断
+    // 误触成全池断路（与换席语义正相反）。
+    if (getTrustedLocalRateLimitResponse(result) === null) {
+      recordCrashFailure(provider, errorText || String(result.status), result.status);
+    }
     state.lastStatus = result.status;
+    // nnd.20 → 上游收编（nnd.49 G1 采上游形态）：上游版本把退出挪到
+    // lockout/cooldown 记账之后（耗尽预算的 target 与前序同样计费）；
+    // OMNIROUTE_COMBO_MAX_DEADLINE_FAILURES=3 由生产 env 下发保持 .48 行为
+    // （上游默认 unset=禁用）。
     // Opt-in sub-budget for readiness-deadline failures
     // (OMNIROUTE_COMBO_MAX_DEADLINE_FAILURES). A stalled upstream fails the
     // readiness window (tens of seconds to minutes) on EVERY target, and each
@@ -1373,6 +1403,30 @@ export async function executeTargetAttempt(
     ) {
       const mlSettings = resolveModelLockoutSettings(deps.settings);
       if (mlSettings.enabled && mlSettings.errorCodes.includes(result.status)) {
+        // nnd.30 GLM window de-sync (#90, nnd.48 re-wire): on a verified 1308
+        // upstream reset, add this connection's pool-order stagger so the seven
+        // GLM 5h windows stop bottoming out in the same minute (root of the
+        // 2026-09-21 pool-wide 503). glmWindowStaggerExtraMs guards
+        // provider=glm-cn + verified reset, so synthetic estimates are never
+        // stretched.
+        const hintedCooldownMs =
+          modelScopedClaudeCooldownMs ?? selectLockoutCooldownMs(lockoutHintMs, mlSettings);
+        const staggerExtraMs =
+          hintedCooldownMs != null
+            ? glmWindowStaggerExtraMs({
+                provider,
+                connectionId: targetWithConnection.connectionId || "",
+                upstreamResetVerified: lockoutHintVerified,
+              })
+            : 0;
+        if (staggerExtraMs > 0) {
+          deps.log.info(
+            "COMBO",
+            `GLM window stagger: extending ${modelStr} lockout by ${(
+              staggerExtraMs / 60000
+            ).toFixed(0)}min past upstream reset (desync 5h windows across pool)`
+          );
+        }
         recordModelLockoutFailure(
           provider,
           targetWithConnection.connectionId || "",
@@ -1386,7 +1440,9 @@ export async function executeTargetAttempt(
             // #7940's maxCooldownMs cap only applies to synthetic values — a verified
             // upstream reset (including a cached Claude reset) bypasses it.
             exactCooldownMs:
-              modelScopedClaudeCooldownMs ?? selectLockoutCooldownMs(lockoutHintMs, mlSettings),
+              staggerExtraMs > 0 && hintedCooldownMs != null
+                ? hintedCooldownMs + staggerExtraMs
+                : hintedCooldownMs,
             maxCooldownMs: mlSettings.maxCooldownMs,
             // A 403 with no quota proof locks the exact model, not the quota
             // family — a restricted key/forbidden route must not park sibling

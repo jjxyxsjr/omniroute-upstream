@@ -133,6 +133,11 @@ function isOwnOmniRouteBaseUrl(baseUrl: string): boolean {
 export interface ImagePart {
   messageIndex: number;
   partIndex: number;
+  /**
+   * Position inside a `tool_result` block's content array (Claude protocol
+   * tool-returned screenshots). Undefined for top-level parts.
+   */
+  innerIndex?: number;
   imageUrl: string;
   imageType: "image_url" | "image" | "url";
   /**
@@ -205,7 +210,15 @@ export function extractImageParts(messages: RequestMessage[]): ImagePart[] {
       imageUrl: p.ref,
       imageType:
         p.shape === "image_base64" ? "image" : p.shape === "image_source_url" ? "url" : "image_url",
-      ...(p.nested ? { path: p.path } : {}),
+      ...(p.nested
+        ? {
+            path: p.path,
+            // nnd.31: the last path segment is the position inside the
+            // tool_result content array (the extract↔replace contract expects
+            // innerIndex, not just the raw walk path).
+            innerIndex: p.path[p.path.length - 1] as number,
+          }
+        : {}),
     }));
 }
 
@@ -793,7 +806,13 @@ async function callVisionModelSingle(
               ],
             },
           ],
-          max_tokens: 300,
+          // nnd patch (multimodal enablement, 2026-08-24): upstream hardcoded 300,
+          // which thinking-model describe targets (glm-4.6v) exhaust on
+          // chain-of-thought — tripping the provider's quality-validation failure
+          // and cascading into model lockout + account cooldown (documented
+          // incident, deploy docs/060 2026-08-24 15:00). 1024 keeps describe
+          // cheap while leaving reasoning headroom.
+          max_tokens: 1024,
         }),
       });
     } else {
@@ -903,7 +922,10 @@ async function callVisionModelSingle(
               ],
             },
           ],
-          max_tokens: 300,
+          // nnd patch: see the Anthropic branch above — 300 starves thinking
+          // models on the self-loop describe path; 1024 avoids the quality
+          // lockout cascade while keeping describe costs bounded.
+          max_tokens: 1024,
         }),
       });
     }

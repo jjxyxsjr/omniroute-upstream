@@ -399,10 +399,19 @@ test("turning it on through updateSettings is visible to the combo resolver", as
 });
 
 test("a combo with no advisory in its own config honours the global setting", async () => {
+  // nnd.48 DR (patch 011/nnd.12): output_tokens is a SOFT compatibility signal
+  // in the fork — an oversized max_tokens never drops a target (the request
+  // translators clamp the reply to the model's registered cap), so upstream's
+  // strict-run shape (`insufficient` skipped, bare 503) cannot happen. The
+  // global setting stays observable through context tiering instead: with the
+  // advisory off the window check counts the full max_tokens (~2 input + 512 >
+  // 256), demoting `insufficient` behind `sufficient` (reached only after its
+  // 503); with it on the check sizes the output to `insufficient`'s own 128
+  // cap (fits), and it keeps its declared first place.
   saveModelsDevCapabilities({
     // Separate providers: a 503 from one provider must not skip the other.
-    "unit-global-advisory-a": { insufficient: capabilityEntry(128) },
-    "unit-global-advisory-b": { sufficient: capabilityEntry(4_096) },
+    "unit-global-advisory-a": { insufficient: capabilityEntry(128, 256) },
+    "unit-global-advisory-b": { sufficient: capabilityEntry(4_096, 1_000_000) },
   });
   const run = async () => {
     const calls: string[] = [];
@@ -430,14 +439,19 @@ test("a combo with no advisory in its own config honours the global setting", as
 
   await updateSettings({ outputLimitAdvisory: false });
   const strict = await run();
-  assert.notEqual(strict.status, 200);
-  assert.ok(!strict.calls.includes("unit-global-advisory-a/insufficient"));
+  assert.equal(strict.status, 200);
+  // First-touch order (set-level retries may re-dial a target): the full
+  // budget demotes `insufficient` behind `sufficient`.
+  assert.deepEqual([...new Set(strict.calls)], [
+    "unit-global-advisory-b/sufficient",
+    "unit-global-advisory-a/insufficient",
+  ]);
 
   await updateSettings({ outputLimitAdvisory: true });
   try {
     const advisory = await run();
     assert.equal(advisory.status, 200);
-    assert.deepEqual(advisory.calls, ["unit-global-advisory-a/insufficient"]);
+    assert.deepEqual([...new Set(advisory.calls)], ["unit-global-advisory-a/insufficient"]);
   } finally {
     await updateSettings({ outputLimitAdvisory: false });
   }

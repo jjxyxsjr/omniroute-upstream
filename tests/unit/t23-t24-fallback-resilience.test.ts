@@ -146,6 +146,12 @@ test("T24: all inactive accounts return 503 service_unavailable (not 406)", asyn
     allCombos: null,
   });
 
+  // nnd.48 DR: nnd.30/#161 时代 recordedAttempts===0 终局一律毯式 429；v3.8.53
+  // 融合后默认采上游精化语义——429 仅在存在瞬态恢复信号时给出（连接
+  // rateLimitedUntil / transient 模型锁，见 combo-skipped-reset-timing、
+  // combo-model-lock-pre-dispatch-wait-16319），无信号的全不可用池回 503
+  // service_unavailable。热锚 OMNIROUTE_BLOCKED_POOL_STATUS=429 可整体回滚。
+  // T24 的本意（与 406 区分）在 503 下同样成立。
   assert.equal(result.status, 503);
   const body = (await result.json()) as any;
   assert.equal(body.error?.code, "ALL_TARGETS_SKIPPED");

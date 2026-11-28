@@ -322,6 +322,13 @@ const EXPECTED: Record<InventoryKind, Record<string, number>> = {
     "src/lib/fal/runtime.ts": 1,
     "src/lib/freeProviderRankings.ts": 1,
     "src/lib/guardrails/visionBridgeCredentials.ts": 2,
+    // nnd.48 DR: fork site (nnd.45 ②b #239 event-loop freeze fix) — the vision
+    // executor-eligibility cache reads the ACTIVE connection rows once per
+    // refresh to decide which providers have at least one live connection for
+    // its routing catalog. Read-only state lookup; the connection that serves
+    // a request is still selected by the fenced chat pipeline, so it never
+    // selects or dispatches a connection itself (class C).
+    "src/lib/guardrails/visionBridgeRouter.ts": 1,
     "src/lib/kimi/tokenRefresh.ts": 1,
     // Test&Add re-reads selected credentials behind the canonical auxiliary lease
     // guard. Class B: FREE lease-capable connections remain usable; ACTIVE leases

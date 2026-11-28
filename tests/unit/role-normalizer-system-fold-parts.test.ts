@@ -15,7 +15,10 @@ import assert from "node:assert/strict";
 
 const { normalizeSystemRole } = await import("../../open-sse/services/roleNormalizer.ts");
 
-const FOLDING_MODEL = "glm-4.6v"; // 4.x family: folds system into the first user turn
+// nnd fork (009): the GLM 4.[56]v vision models are EXEMPT from the fold
+// (native system message live-verified on open.bigmodel.cn) — use a plain
+// 4.x model that does fold, matching the fork's table.
+const FOLDING_MODEL = "glm-4.5"; // 4.x family: folds system into the first user turn
 
 function visionFirstTurn() {
   return [

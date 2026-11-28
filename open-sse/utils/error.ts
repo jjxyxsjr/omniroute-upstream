@@ -273,7 +273,16 @@ export function errorResponseWithComboDiagnostics(
   statusCode: number,
   message: string,
   diagnostics: ComboDiagnostics,
-  opts: { code?: string; type?: string; retryAfter?: ErrorBodyClassification["retryAfter"] } = {}
+  // nnd.30: retryAfterSeconds sets the STANDARD Retry-After header (RFC 9110
+  // §10.2.3) so stock OpenAI/Anthropic SDK backoff engages — the
+  // x-omniroute-retry-after-seconds header alone is only read by our own tooling.
+  // 51: retryAfter additionally accepts a parsed classification (date/string/seconds).
+  opts: {
+    code?: string;
+    type?: string;
+    retryAfterSeconds?: number;
+    retryAfter?: ErrorBodyClassification["retryAfter"];
+  } = {}
 ): Response {
   const safe = sanitizeComboDiagnostics(diagnostics);
   const body = buildErrorBody(statusCode, message, undefined, opts) as ErrorResponseBody & {
@@ -313,6 +322,10 @@ export function errorResponseWithComboDiagnostics(
     ) {
       headers["x-omniroute-retry-after-seconds"] = String(safe.recovery.retry_after_seconds);
     }
+  }
+
+  if (typeof opts.retryAfterSeconds === "number" && opts.retryAfterSeconds > 0) {
+    headers["Retry-After"] = String(Math.ceil(opts.retryAfterSeconds));
   }
 
   return new Response(JSON.stringify(body), {

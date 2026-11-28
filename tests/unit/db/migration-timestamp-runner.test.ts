@@ -84,6 +84,14 @@ function numericOrder(versions: string[]): string[] {
 const HIGHEST_LEGACY = REAL_VERSIONS.filter((version) => /^\d{3}$/.test(version))
   .sort()
   .at(-1)!;
+/**
+ * nnd.49 (v3.8.54 merge): the fork's stacked 9xxx series (9213-9216, iid 241
+ * renumber) sits numerically BETWEEN the frozen legacy set and the timestamped
+ * files — so the element right before the first timestamp is the fork tail on
+ * fork trees, or the legacy top on upstream-only trees.
+ */
+const FORK_VERSIONS = numericOrder(REAL_VERSIONS.filter((version) => /^9\d{3}$/.test(version)));
+const LAST_BEFORE_TIMESTAMPS = FORK_VERSIONS.at(-1) ?? HIGHEST_LEGACY;
 /** Real timestamped versions already in the directory (empty until the first one lands). */
 const REAL_TIMESTAMPS = numericOrder(REAL_VERSIONS.filter(isTimestamp));
 /** Every synthetic stamp is at or after this, i.e. after every real timestamped migration. */
@@ -303,7 +311,11 @@ test("(ii) empty database → every migration in getMigrationFiles() order, lega
     "ledger insertion order (rowid) must be exactly getMigrationFiles() order"
   );
   const firstTimestamp = order.findIndex(isTimestamp);
-  assert.equal(order.indexOf(HIGHEST_LEGACY), firstTimestamp - 1, "legacy block, then timestamps");
+  assert.equal(
+    order.indexOf(LAST_BEFORE_TIMESTAMPS),
+    firstTimestamp - 1,
+    "legacy block, fork 9xxx block, then timestamps"
+  );
   const timestamped = order.slice(firstTimestamp);
   assert.ok(timestamped.every(isTimestamp), "only timestamped migrations after the first one");
   assert.deepEqual(timestamped, numericOrder(timestamped), "timestamped in numeric order");
@@ -501,9 +513,9 @@ test("(vi) getMigrationStatus lists applied and pending migrations in numeric or
   assert.deepEqual(appliedVersions.filter(isSynthetic), ["20991113120000"]);
   const firstTimestamp = appliedVersions.findIndex(isTimestamp);
   assert.equal(
-    appliedVersions.indexOf(HIGHEST_LEGACY),
+    appliedVersions.indexOf(LAST_BEFORE_TIMESTAMPS),
     firstTimestamp - 1,
-    "timestamped after the legacy set"
+    "timestamped after the legacy set (fork 9xxx series in between)"
   );
   assert.deepEqual(
     appliedVersions,

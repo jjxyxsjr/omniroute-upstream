@@ -18,6 +18,22 @@ const isCloud = typeof globalThis.caches === "object" && globalThis.caches !== n
 const isBuildPhase =
   process.env.NEXT_PHASE === "phase-production-build" || process.env.OMNIROUTE_BUILDING === "1";
 
+// #91: the cap used to be a hardcoded 512KB with no override. Claude-Code-style
+// clients resend the whole session every turn, so the heaviest requests sail
+// past it every time and the size-limit fallback replaced BOTH bodies with a
+// single OMITTED marker — the rows where triage most needs the exchange
+// (long agentic sessions are also where the exotic failures live) were left
+// with zero diagnostic material. Default stays 512KB for upstream parity;
+// OMNIROUTE_CALL_LOG_ARTIFACT_MAX_KB raises it without a rebuild (capped at
+// 16MB so a typo cannot silently turn call_logs into a disk-eater), and the
+// messages-tail stage below keeps the newest turns even when the cap trips.
+function getMaxCallLogArtifactBytes(): number {
+  const kb = Number.parseInt(process.env.OMNIROUTE_CALL_LOG_ARTIFACT_MAX_KB ?? "", 10);
+  return Number.isFinite(kb) && kb > 0
+    ? Math.min(kb, 16 * 1024) * 1024
+    : MAX_CALL_LOG_ARTIFACT_BYTES;
+}
+
 /**
  * Directory holding per-request artifact files. Resolved lazily on every call
  * so a test-context redirect picked up after import (see `resolveWritableDataDir`)
@@ -206,26 +222,173 @@ export function getArtifactMaxBytesForTest(artifact: CallLogArtifact): number {
 }
 
 function getArtifactMaxBytes(artifact: CallLogArtifact): number {
-  return artifact.pipeline ? getCallLogPipelineMaxSizeBytes() : MAX_CALL_LOG_ARTIFACT_BYTES;
+  return artifact.pipeline ? getCallLogPipelineMaxSizeBytes() : getMaxCallLogArtifactBytes();
 }
 
-function buildMinimalArtifactForSizeLimit(artifact: CallLogArtifact) {
+// #91: messages-tail retention for oversized chat bodies. Claude-Code-style
+// clients resend the full session every turn, so a >512KB body means "a long
+// conversation", not "a pathological prompt". The omission stages would drop
+// the entire exchange; instead keep the newest N messages (each individually
+// shrunk to a byte budget) so the last turns of the exchange — the part a
+// triaging engineer needs — survive. Head items are replaced by a marker
+// object on messages[0] — the same convention truncateForLog uses for arrays.
+// #92: a fixed 20-message window misses the newest human turn in real agentic
+// traffic — measured on production, 42% of >400KB sessions carry their last
+// human input >60 messages from the end (agent tool-call trains run long).
+// The window now extends backwards from the tail until the newest
+// non-tool-result user message is included (capped), and tool-result turns
+// inside the window get a much smaller byte budget than human-authored text
+// (measured p50 0.7KB / p90 6.8KB vs 1KB/24KB) so the extension stays inside
+// the same 512KB artifact cap.
+const TAIL_MESSAGES_MAX = 20;
+const TAIL_MESSAGES_HUNT_LIMIT = 150;
+const TAIL_MESSAGE_TEXT_BYTES = 8 * 1024;
+const TAIL_TOOL_RESULT_TEXT_BYTES = 256;
+
+function shrinkStringTail(text: string, maxBytes: number): string {
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
+  const marker = "\n[truncated: call log size limit]";
+  const budget = maxBytes - Buffer.byteLength(marker, "utf8");
+  // Byte-slice from the tail, then trim a possibly split multi-byte sequence.
+  const sliced = Buffer.from(text, "utf8").subarray(-budget).toString("utf8");
+  const cleanStart = sliced.indexOf(sliced.trimStart()[0] ?? "");
+  return `${sliced.slice(cleanStart >= 0 ? cleanStart : 0)}${marker}`;
+}
+
+// A user-role message that only carries machine-generated context — not a
+// human turn. Two shapes: native tool_result parts, and the gateway-translated
+// form where the pipeline has already flattened tool_result parts into plain
+// text parts (what lands in call_logs is the translated intermediate, not the
+// client's original). A >2KB user turn is bulk context by the measured
+// distribution (human inputs: p50 1KB / p90 24KB, and the p90 tail is mostly
+// pasted documents, not typing) — treat it as machine context for budgeting.
+const MACHINE_CONTEXT_TURN_BYTES = 2 * 1024;
+
+function isToolResultOnlyUserMessage(message: unknown): boolean {
+  if (!message || typeof message !== "object") return false;
+  const content = (message as { content?: unknown }).content;
+  if (content === undefined) return false;
+  const s = JSON.stringify(content);
+  // nnd.35 #101: match markers that actually EXIST in the pipeline — the #92
+  // spelling (<toolcall_result>/<toolcall_status>) has zero producers in this
+  // repo (deep-hunt T1-F4), so sub-2KB translated tool turns fell through to
+  // the human-input branch. Real markers: <tool_result> (kimiToolCallNarration
+  // / cursor narration), the "Tool result (" line form, and tool_use_id for
+  // flattened native shapes.
+  if (
+    s.includes('"tool_result"') ||
+    s.includes('"tool_use_id"') ||
+    s.includes("<tool_result>") ||
+    s.includes("Tool result (")
+  ) {
+    return true;
+  }
+  {
+    // Translated form: text-only parts whose payload dwarfs human typing.
+    const parts = Array.isArray(content) ? content : [content];
+    const textOnly = parts.every(
+      (p) => !p || typeof p !== "object" || (p as { type?: string }).type === "text"
+    );
+    if (textOnly && Buffer.byteLength(s, "utf8") > MACHINE_CONTEXT_TURN_BYTES) return true;
+  }
+  return false;
+}
+
+// The newest human-authored user message index, searched from the tail.
+function findLastHumanInputIndex(messages: unknown[]): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i] as { role?: string } | null;
+    if (!m || m.role !== "user") continue;
+    if (isToolResultOnlyUserMessage(m)) continue;
+    return i;
+  }
+  return -1;
+}
+
+function shrinkMessageContentPart(part: unknown, textBudget: number): unknown {
+  if (!part || typeof part !== "object") return part;
+  const record = part as { text?: unknown; content?: unknown };
+  // tool_result parts carry their payload in `content` (string or parts[]),
+  // text parts in `text` — shrink whichever is a big string.
+  if (typeof record.text === "string") {
+    return { ...record, text: shrinkStringTail(record.text, textBudget) };
+  }
+  if (typeof record.content === "string") {
+    return { ...record, content: shrinkStringTail(record.content, textBudget) };
+  }
+  if (Array.isArray(record.content)) {
+    return {
+      ...record,
+      content: record.content.map((p) => shrinkMessageContentPart(p, textBudget)),
+    };
+  }
+  return part;
+}
+
+function shrinkMessage(message: unknown, textBudget = TAIL_MESSAGE_TEXT_BYTES): unknown {
+  if (!message || typeof message !== "object") return message;
+  const content = (message as { content?: unknown }).content;
+  if (typeof content === "string") {
+    return { ...(message as object), content: shrinkStringTail(content, textBudget) };
+  }
+  if (Array.isArray(content)) {
+    return {
+      ...(message as object),
+      content: content.map((p) => shrinkMessageContentPart(p, textBudget)),
+    };
+  }
+  return message;
+}
+
+function buildMessagesTailArtifactForSizeLimit(artifact: CallLogArtifact) {
+  const body = artifact.requestBody;
+  const messages =
+    body && typeof body === "object" && Array.isArray((body as { messages?: unknown }).messages)
+      ? (body as { messages: unknown[] }).messages
+      : null;
+  if (!messages?.length) return null;
+
+  // #92: window = last TAIL_MESSAGES_MAX turns, extended backwards until the
+  // newest human input is inside it (or the hunt limit is hit). Tool-result
+  // turns inside the window get the small budget — they are bulk, machine-
+  // generated context; human turns keep the full-text budget.
+  const lastHumanIdx = findLastHumanInputIndex(messages);
+  let start = Math.max(0, messages.length - TAIL_MESSAGES_MAX);
+  if (lastHumanIdx >= 0) {
+    start = Math.min(start, Math.max(0, lastHumanIdx - 2));
+    start = Math.max(start, messages.length - TAIL_MESSAGES_HUNT_LIMIT);
+  }
+  const tail = messages
+    .slice(start)
+    .map((m) =>
+      shrinkMessage(
+        m,
+        isToolResultOnlyUserMessage(m) ? TAIL_TOOL_RESULT_TEXT_BYTES : TAIL_MESSAGE_TEXT_BYTES
+      )
+    );
+  const requestBody: Record<string, unknown> = {
+    ...(body as Record<string, unknown>),
+    messages: tail,
+  };
+  if (start > 0) {
+    // Length-only marker object on the first retained slot, matching the
+    // `_omniroute_truncated_array` convention readers already look for.
+    requestBody.messages = [
+      { _omniroute_truncated_array: true, originalLength: messages.length },
+      ...tail,
+    ];
+  }
+
   return {
-    schemaVersion: artifact.schemaVersion,
-    summary: artifact.summary,
-    requestBody: OMITTED_FOR_SIZE_LIMIT,
-    responseBody: OMITTED_FOR_SIZE_LIMIT,
-    // Never drop the error: it is the only field that says WHY the request
-    // failed (e.g. "Fetch timeout after 110000ms on https://..."). Diagnosing
-    // provider outages from a log row that shows only an omission marker is
-    // impossible; the error string is tiny next to the request/response bodies.
+    ...omitOversizedPipeline(artifact),
+    requestBody,
+    // The response of a long-session turn is small next to the request; give it
+    // the same tail treatment only if it is itself a string that trips the cap.
+    responseBody:
+      typeof artifact.responseBody === "string"
+        ? shrinkStringTail(artifact.responseBody, TAIL_MESSAGE_TEXT_BYTES * 2)
+        : artifact.responseBody,
     error: preserveErrorForSizeLimit(artifact.error),
-    pipeline: {
-      error: {
-        _omniroute_truncated: true,
-        reason: SIZE_LIMIT_EXCEEDED_REASON,
-      },
-    },
   };
 }
 
@@ -253,6 +416,26 @@ function buildMinimalArtifactForSizeLimit(artifact: CallLogArtifact) {
  * `maybeEnrichCompletedDetail` (usage/completedRequestDetails.ts) reads
  * `pipeline.providerResponse` in preference to `responseBody`.
  */
+function buildMinimalArtifactForSizeLimit(artifact: CallLogArtifact) {
+  return {
+    schemaVersion: artifact.schemaVersion,
+    summary: artifact.summary,
+    requestBody: OMITTED_FOR_SIZE_LIMIT,
+    responseBody: OMITTED_FOR_SIZE_LIMIT,
+    // Never drop the error: it is the only field that says WHY the request
+    // failed (e.g. "Fetch timeout after 110000ms on https://..."). Diagnosing
+    // provider outages from a log row that shows only an omission marker is
+    // impossible; the error string is tiny next to the request/response bodies.
+    error: preserveErrorForSizeLimit(artifact.error),
+    pipeline: {
+      error: {
+        _omniroute_truncated: true,
+        reason: SIZE_LIMIT_EXCEEDED_REASON,
+      },
+    },
+  };
+}
+
 function buildSizeLimitStages(artifact: CallLogArtifact): Array<() => unknown> {
   // One parametrized helper for both body-omission stages: request-only keeps
   // the response verbatim, both-bodies drops it too. Single spread + single
@@ -279,6 +462,10 @@ function buildSizeLimitStages(artifact: CallLogArtifact): Array<() => unknown> {
     // below, so it is left out rather than costing a redundant stringify.
     ...(artifact.pipeline ? [() => omitBodies(artifact)] : []),
     () => omitOversizedPipeline(artifact),
+    // #91: before giving up on the bodies entirely, try keeping the newest
+    // messages of a chat body. Long Claude-Code sessions were the shape that
+    // made the omission stages lose whole conversations.
+    () => buildMessagesTailArtifactForSizeLimit(artifact) ?? omitOversizedPipeline(artifact),
     () => omitBodies(omitOversizedPipeline(artifact)),
     // The summary alone exceeded the cap (pathological). Keep the error so the
     // row stays diagnosable, drop everything else including the summary body.

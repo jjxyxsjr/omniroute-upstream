@@ -2450,7 +2450,7 @@ test("handleComboChat normalizes legacy strategy names at runtime", async () => 
   assert.deepEqual(usageCalls, ["model-b"]);
 });
 
-test("handleComboChat returns a 503 when every model is unavailable before execution", async () => {
+test("handleComboChat returns a 429 (blocked-pool contract, nnd.30/161) when every model is unavailable before execution", async () => {
   const result = await handleComboChat({
     body: {},
     combo: {
@@ -2469,6 +2469,11 @@ test("handleComboChat returns a 503 when every model is unavailable before execu
   });
 
   const payload = (await result.json()) as any;
+  // nnd.30 (161) × upstream .53 #16319 fusion (DR 续期): the blanket 429 was
+  // refined upstream — transient locks (with a known expiry) → 429 + hint;
+  // wall/unknown-cause skips → 503. OMNIROUTE_BLOCKED_POOL_STATUS override
+  // still wins when set. This test has NO locks/expiry (pure availability
+  // false) → the split serves 503.
   assert.equal(result.status, 503);
   assert.equal(payload.error.code, "ALL_TARGETS_SKIPPED");
 });

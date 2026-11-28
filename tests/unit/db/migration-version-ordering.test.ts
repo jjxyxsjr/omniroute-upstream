@@ -214,6 +214,10 @@ test("the real migrations directory keeps its legacy text order, timestamps afte
     .sort()
     .filter((file) => /^(\d+)_(.+)\.sql$/.test(file));
   const legacyTextOrder = migrationFiles.filter((file) => /^\d{3}_/.test(file));
+  // nnd.49 (v3.8.54 merge): the fork's stacked 9xxx series (9213-9216, iid 241
+  // renumber) is a THIRD prefix class — exactly four digits >= 9000. Numeric
+  // order puts it between the frozen legacy set and the timestamped files.
+  const forkTextOrder = migrationFiles.filter((file) => /^9\d{3}_/.test(file));
   // Same-length digit prefixes: text order IS numeric order among the timestamped files.
   const timestampTextOrder = migrationFiles.filter((file) => /^\d{14}_/.test(file));
   assert.ok(
@@ -221,9 +225,10 @@ test("the real migrations directory keeps its legacy text order, timestamps afte
     `expected the full legacy set, got ${legacyTextOrder.length}`
   );
   assert.equal(
-    legacyTextOrder.length + timestampTextOrder.length,
+    legacyTextOrder.length + forkTextOrder.length + timestampTextOrder.length,
     migrationFiles.length,
-    "every migration prefix is either three digits (legacy) or fourteen (timestamp)"
+    "every migration prefix is three digits (legacy), four digits >= 9000 (fork 9xxx), " +
+      "or fourteen (timestamp)"
   );
 
   const runnerOrder = runner.getMigrationFiles().map((file) => path.basename(file.path));
@@ -235,8 +240,9 @@ test("the real migrations directory keeps its legacy text order, timestamps afte
   );
   assert.deepEqual(
     runnerOrder,
-    [...legacyTextOrder, ...timestampTextOrder],
-    "every timestamped migration comes after the whole legacy set, in numeric order"
+    [...legacyTextOrder, ...forkTextOrder, ...timestampTextOrder],
+    "every timestamped migration comes after the whole legacy set (fork 9xxx series " +
+      "between them), in numeric order"
   );
 });
 
@@ -247,7 +253,12 @@ test("the legacy set is exactly three digits, so numeric order equals text order
     .map((file) => /^(\d+)_/.exec(file)?.[1])
     .filter((prefix): prefix is string => prefix !== undefined && prefix.length < 14);
   for (const prefix of legacy) {
-    assert.equal(prefix.length, 3, `legacy prefix ${prefix} is not three digits`);
+    // nnd.49: three digits upstream, or the fork's four-digit 9xxx series
+    // (>= 9000, still above every legacy number, so text order stays numeric).
+    assert.ok(
+      prefix.length === 3 || /^9\d{3}$/.test(prefix),
+      `legacy prefix ${prefix} is not three digits (or the fork 9xxx series)`
+    );
   }
   assert.deepEqual([...legacy].sort(compareMigrationVersions), [...legacy].sort());
 });

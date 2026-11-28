@@ -244,9 +244,21 @@ ENV OMNIROUTE_WEBPACK_BUILD_CACHE=$OMNIROUTE_WEBPACK_BUILD_CACHE
 COPY . ./
 # The cache mount keeps .build/next/cache across builds on the same BuildKit host.
 # It holds only the SWC cache unless OMNIROUTE_WEBPACK_BUILD_CACHE=1.
-RUN --mount=type=cache,id=s/92ca8a61-c1ba-421f-a389-d48ac7258c2d-next-cache,target=/app/.build/next/cache \
-  mkdir -p /app/data \
+# Workaround for the #11318 Docker-build regression on this tip: the compression
+# worker pool references `new URL("compressionWorker.js", import.meta.url)`, but the
+# Docker path (build-next-isolated.mjs) never generates that artifact — only
+# prepublish.ts/colocate-standalone.mjs do, and neither is wired into the image
+# build. Webpack fails with "Module not found" and Turbopack panics
+# (ImportTracer::get_traces) on the same unresolvable reference. Bundle the worker
+# in place BEFORE `next build` (same esbuild recipe as prepublish.ts), then run the
+# repo's own colocate script after the build so every worker lands in the
+# standalone tree.
+RUN node_modules/.bin/esbuild open-sse/services/compression/compressionWorker.ts \
+    --bundle --platform=node --packages=external --format=esm \
+    --outfile=open-sse/services/compression/compressionWorker.js \
+  && mkdir -p /app/data \
   && npm run build \
+  && node scripts/build/colocate-standalone.mjs \
   && node --input-type=module -e "import { createRequire } from 'node:module'; import { pathToFileURL } from 'node:url'; const standaloneRoot = '/app/.build/next/standalone/node_modules/'; const require = createRequire('/app/.build/next/standalone/package.json'); for (const pkg of ['@atjsh/llmlingua-2', '@huggingface/transformers', 'js-tiktoken']) { const resolved = require.resolve(pkg); if (!resolved.startsWith(standaloneRoot)) throw new Error(pkg + ' resolved outside standalone: ' + resolved); await import(pathToFileURL(resolved).href); } const onnxRuntime = require.resolve('onnxruntime-node'); if (!onnxRuntime.startsWith(standaloneRoot)) throw new Error('onnxruntime-node resolved outside standalone: ' + onnxRuntime); await import(pathToFileURL(onnxRuntime).href);"
 
 # ── Runtime OS (Wolfi) ─────────────────────────────────────────────────────
@@ -315,6 +327,25 @@ RUN mkdir -p /app/data /run/codex-appserver /home/node/.codex \
 # already binds loopback-only by default (#12568). Override with
 # `-e REQUIRE_API_KEY=false` for an intentionally keyless deployment.
 ENV REQUIRE_API_KEY=true
+
+# nnd fork: hoist the source-independent runtime deps (apt packages + global CLI
+# tools) ABOVE the `COPY --from=builder` lines below. They previously lived in
+# runner-cli AFTER the builder-derived inputs, so ANY source change invalidated
+# the whole chain and re-paid a ~30min apt crawl plus a ~10min `npm install -g`
+# on every source-level rebuild (2026-08-26: cost the nnd.6 and first nnd.7
+# builds). Depending only on `base` keeps both layers permanently cached.
+# Side effect: the `-web` variant (runner-web) now also carries docker.io/git
+# and the CLI tools — we never build that target; trim here if that changes.
+RUN --mount=type=cache,id=s/92ca8a61-c1ba-421f-a389-d48ac7258c2d-apt-cache,target=/var/cache/apt,sharing=locked \
+  --mount=type=cache,id=s/92ca8a61-c1ba-421f-a389-d48ac7258c2d-apt-lists,target=/var/lib/apt/lists,sharing=locked \
+  apt-get update \
+  && apt-get install -y --no-install-recommends git ca-certificates docker.io docker-compose \
+  && rm -rf /var/lib/apt/lists/* \
+  && git config --system url."https://github.com/".insteadOf "ssh://git@github.com/"
+
+# Install CLI tools globally. Separate layer from apt for better cache reuse.
+RUN --mount=type=cache,id=s/92ca8a61-c1ba-421f-a389-d48ac7258c2d-npm-cache,target=/root/.npm \
+  npm install -g --no-audit --no-fund @openai/codex @anthropic-ai/claude-code droid openclaw@latest
 
 # `npm run build` (build-next-isolated → assembleStandalone) bundles ALL runtime
 # files into .build/next/standalone/ — .next, node_modules, migrations, scripts,
@@ -464,6 +495,11 @@ RUN --mount=type=cache,id=s/92ca8a61-c1ba-421f-a389-d48ac7258c2d-npm-cache,targe
     droid@0.212.0 \
     openclaw@2026.9.1 \
     @qoder-ai/qodercli@1.1.63
+
+# nnd fork: claude-code's postinstall native-binary fetch does not honor the
+# proxy reliably under npm12 allow-scripts - run its installer explicitly so
+# the version smoke below has the binary.
+RUN node /usr/local/lib/node_modules/@anthropic-ai/claude-code/install.cjs
 
 USER node
 

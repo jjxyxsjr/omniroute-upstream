@@ -1,4 +1,5 @@
 import { register } from "../registry.ts";
+import { stripInternalReasoningPlaceholder } from "../../utils/reasoningPlaceholder.ts";
 import { cacheCreationFields, mergeCacheCreationFields } from "../../utils/cacheWriteUsage.ts";
 import { FORMATS } from "../formats.ts";
 import { initThinkState, applyThinkTag, flushThinkBuffer } from "../../utils/thinkTagParser.ts";
@@ -199,7 +200,12 @@ export function claudeToOpenAIResponse(chunk, state) {
         }
         // Map Claude thinking_delta → OpenAI reasoning_content
         // Clients (Claude Code, Cursor, etc.) display reasoning_content as the thinking panel
-        results.push(createChunk(state, { reasoning_content: delta.thinking }));
+        // #78 (nnd.26): strip the internal replay sentinel if the model echoes it back —
+        // it is request scaffolding, never user-visible reasoning (#8081 family).
+        const visibleThinking = stripInternalReasoningPlaceholder(delta.thinking);
+        if (visibleThinking) {
+          results.push(createChunk(state, { reasoning_content: visibleThinking }));
+        }
       } else if (delta?.type === "signature_delta" && typeof delta.signature === "string") {
         // Never emitted to the client; kept only for continuity.
         const tracked = thinkingBlocksOf(state).get(chunk.index);

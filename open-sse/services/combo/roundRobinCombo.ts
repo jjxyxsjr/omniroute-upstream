@@ -567,8 +567,12 @@ export async function handleRoundRobinCombo({
   // it fires, rrExpired flips and every subsequent model attempt short-circuits
   // to the 504. Cleaned up in the loop's finally.
   const rrConfiguredTimeoutMs = (config as { comboTimeoutMs?: number }).comboTimeoutMs ?? 0;
+  // nnd.23 ①: floor applies only to the env-woken default, never to an
+  // explicit per-combo timeout (see comboAttemptLoop.ts twin).
   const rrLoopSafetyMs =
-    rrConfiguredTimeoutMs > 0 ? rrConfiguredTimeoutMs : COMBO_LOOP_SAFETY_TIMEOUT_MS;
+    rrConfiguredTimeoutMs > 0
+      ? rrConfiguredTimeoutMs
+      : Math.max(rrConfiguredTimeoutMs, COMBO_LOOP_SAFETY_TIMEOUT_MS);
   let rrExpired = false;
   let rrLoopSafetyTimer: ReturnType<typeof setTimeout> | null = null;
   let rrResolveSafety: ((res: Response) => void) | null = null;
@@ -722,7 +726,11 @@ export async function handleRoundRobinCombo({
         perTargetAdmission &&
         !(await perTargetAdmission({ modelStr, executionKey: target.executionKey, body }))
       ) {
-        log.info("COMBO-RR", `Skipping ${modelStr} — admission lane full (#9654)`);
+        log.warn("COMBO-RR", `Skipping ${modelStr} — admission lane full (#9654)`, {
+          model: modelStr,
+          reason: "admission_lane",
+          code: "chat_admission_busy",
+        });
         fallbackCount++;
         continue;
       }
@@ -1487,6 +1495,12 @@ export async function handleRoundRobinCombo({
 
   if (!lastStatus) {
     if (recordedAttempts === 0) {
+      // 007-a2 (replay): RR variant of the greppable warn.
+      log?.warn?.(
+        "COMBO_NO_CANDIDATE_RR",
+        "All combo targets skipped by pre-dispatch filters (round-robin)",
+        { combo: combo.name, code: "ALL_TARGETS_SKIPPED" }
+      );
       const quotaExcluded = collectQuotaWindowExclusions(filteredTargets);
       const quotaSkip = formatQuotaSkipMessage(quotaExcluded);
       return errorResponseWithComboDiagnostics(
@@ -1504,6 +1518,11 @@ export async function handleRoundRobinCombo({
         { code: "ALL_TARGETS_SKIPPED", type: "service_unavailable" }
       );
     }
+    log?.warn?.(
+      "COMBO_NO_CANDIDATE_RR",
+      "All combo candidates inactive — no connection survived filtering (round-robin)",
+      { combo: combo.name }
+    );
     return new Response(
       JSON.stringify({
         error: {

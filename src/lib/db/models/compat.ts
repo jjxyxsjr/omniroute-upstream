@@ -130,8 +130,12 @@ export type ModelCompatOverride = {
   apiFormat?: string;
   targetFormat?: string;
   supportsVision?: boolean;
-  /** Thinking-replay contract for this node's upstream — "redacted" | "text" | "none"
-   *  (see open-sse/translator/helpers/thinkingReplayMode.ts). */
+  /**
+   * Thinking-replay contract for this node's upstream — "redacted" | "text" | "none"
+   * (see open-sse/translator/helpers/thinkingReplayMode.ts). Fork lineage: #76 (nnd.26)
+   * shipped this as a loose `string | null`; upstream v3.8.54 landed the same feature
+   * with the shared typed contract, which wins here (nnd.49 merge — values identical).
+   */
   thinkingReplay?: ThinkingReplayMode;
 };
 
@@ -288,6 +292,7 @@ export type ModelCompatPatch = {
   apiFormat?: string | null;
   targetFormat?: string | null;
   supportsVision?: boolean | null;
+  // nnd.49 merge: upstream's typed form adopted over fork #76's loose `string | null`.
   thinkingReplay?: ThinkingReplayMode | null;
 };
 

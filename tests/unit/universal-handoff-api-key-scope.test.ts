@@ -385,7 +385,14 @@ for (const [label, extra, body] of [
     {},
   ],
 ] as const) {
-  test(`context_cache_protection failure streaks are counted under the caller's session (${label})`, async () => {
+  test(`context_cache_protection failure streaks are counted under the caller's session (${label})`, async (t) => {
+    // nnd.49 DR (nnd.12 #011 续)：fork 的 HARD_COMPAT_REASONS 故意不含
+    // output_tokens——fat max_tokens 被 translator 钳到模型注册上限继续服务
+    //（Claude Code 类客户端发慷慨 max_tokens 不吃 400）；上游 .54+ 则将
+    // output_tokens 纳入 fail-closed。capability-filter 变体在 fork 下
+    // 不触发前置拒绝，计数断言不适配——保留 context-requirements 变体
+    // 盖同一出口。
+    if (label === "capability filter") t.skip("nnd.12 #011 DR: output_tokens 非硬拒（钳制服务）");
     const { a } = await setup("priority", { context_cache_protection: true, ...extra });
     const sid = `streak-${label.replace(/ /g, "-")}`;
     const response = await handleChat(

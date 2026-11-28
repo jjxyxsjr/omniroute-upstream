@@ -1092,6 +1092,10 @@ export async function runNonStreamingProviderLeg(
     isEmptyContentResponse(responseBody, {
       provider,
       trustedEmptyTurn: hasTrustedEmptyTurn(executorResult.response),
+      // nnd.48 DR: the raw non-stream body may carry billed tokens while having
+      // no usable content — that is exactly the shape this fallback exists for.
+      // Skip the nnd.19 aggregation guards here (see errorClassifier opts).
+      forFamilyFallback: true,
     })
   ) {
     const buyerCostMicro = readBuyerCostMicro(responseBody);

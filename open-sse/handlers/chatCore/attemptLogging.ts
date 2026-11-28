@@ -281,6 +281,39 @@ export type PersistAttemptLogsArgs = {
    * completions pass it; non-streaming paths leave it undefined (column NULL).
    */
   ttft?: number | null;
+  /** Legacy alias callers still pass (line 441 destructure, 587 consumer). */
+  ttftMs?: number | null;
+  /**
+   * nnd.44 ②-fix (#227, operator ruling): wall-clock epochs for the TTFT-audit
+   * pair — TWO DIFFERENT events by construction:
+   *   firstByteEpochMs   → persisted to call_logs.first_byte_at  = FIRST
+   *                        OUTPUT event epoch (the #29 ttft source — first
+   *                        forwarded chunk with text/reasoning/tool);
+   *   firstForwardEpochMs→ persisted to call_logs.first_forward_at = upstream
+   *                        DISPATCH epoch (chatCore's #94 anchor, the moment
+   *                        the request left for the provider).
+   * first_byte_at − first_forward_at therefore recovers the seconds-level
+   * dispatch→first-output latency (ttft minus queueing). The nnd.42 pairing
+   * (headers-accepted vs first-chunk-forward) proved unable to separate: on
+   * GLM the first SSE frame rides in with the headers, so both columns
+   * collapsed onto one millisecond (live-fire 2026-11-11). Monotonic-clock
+   * internals never leave the process.
+   */
+  firstByteEpochMs?: number | null;
+  firstForwardEpochMs?: number | null;
+  /**
+   * nnd.44 ②b (#232): bounded forwarded-chunk epoch sample from streamTiming.
+   * Crosses to the artifact worker, which aggregates it into the call_logs
+   * chunk columns (chunk_itl_p99_ms / chunk_pause_2s_count / first_content_at)
+   * while it already sanitizes the payload; the main thread falls back to the
+   * same pure aggregation for rows that never produce an artifact. Aggregates
+   * only — the epoch list itself is never persisted.
+   */
+  chunkTiming?: {
+    epochs: number[];
+    truncated: boolean;
+    firstContentEpochMs: number | null;
+  } | null;
   /**
    * Encrypted-reasoning observation from the stream loops (flag + wall-clock
    * duration only). Efforts are read at the sink from the request bodies.
@@ -343,10 +376,29 @@ export type PersistAttemptLogsContext = {
    * history. Omitted/false for every non-video request.
    */
   videoContentRemoved?: boolean;
+  /**
+   * 2g-a: admission→dispatch gap in ms, read lazily at persist time so every
+   * call site (streaming completion AND the many non-stream error exits)
+   * reports queueing without threading the value through each one.
+   */
+  /**
+   * nnd.34 #93 (deploy/docs/157 §六-1): lazily-read wire-form head of the
+   * error response (first 512 chars, escape forms preserved — captured in
+   * providerFailure before any JSON.parse restoration). undefined for
+   * successful requests. Persisted to call_logs.error_raw_head.
+   */
+  getErrorRawHead?: () => string | undefined;
 };
 
 function toConnectionId(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+}
+
+/** Finite non-negative duration in ms, or null — the shared sanitizer for
+ * ttft/queueWait/itl log fields so garbage (NaN/Infinity/negative/wrong
+ * type) never reaches the persistence layer. */
+export function nonNegativeMs(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
 function buildAccountRotationMeta(
@@ -494,6 +546,7 @@ export function persistAttemptLogs(args: PersistAttemptLogsArgs, ctx: PersistAtt
     providerResponse,
     clientResponse,
     claudeCacheMeta,
+    ttftMs,
     claudeCacheUsageMeta,
     geminiPromptCache,
     cacheSource,
@@ -521,6 +574,7 @@ export function persistAttemptLogs(args: PersistAttemptLogsArgs, ctx: PersistAtt
     apiKeyInfo,
     noLogEnabled,
     correlationId,
+    getErrorRawHead,
     modelPinned,
     sessionTag,
     videoBridgeLogRedaction,
@@ -645,6 +699,9 @@ export function persistAttemptLogs(args: PersistAttemptLogsArgs, ctx: PersistAtt
         const existingStreamChunks =
           (pipelinePayloads.streamChunks as { client?: string[] } | undefined) ?? {};
         pipelinePayloads.streamChunks = {
+          ttftMs: nonNegativeMs(ttftMs),
+          // nnd.49 R2: fork 闭包通道（2g-a #94）摘除——统一走上游 ALS dispatch 戳通道
+          queueWaitMs: queueWaitMsFromDispatch(readUpstreamDispatchedAt(), startTime),
           ...existingStreamChunks,
           client: [...earlyClientBytes, ...(existingStreamChunks.client ?? [])],
         };
@@ -678,6 +735,37 @@ export function persistAttemptLogs(args: PersistAttemptLogsArgs, ctx: PersistAtt
     connectionId: finalConnectionId || undefined,
     duration: Date.now() - startTime,
     ttftMs: typeof ttft === "number" && Number.isFinite(ttft) && ttft >= 0 ? ttft : null,
+    // nnd.42: TTFT audit epochs (#223) — null on non-streaming paths.
+    firstByteAt: typeof args.firstByteEpochMs === "number" && Number.isFinite(args.firstByteEpochMs)
+      ? Math.round(args.firstByteEpochMs)
+      : null,
+    firstForwardAt: typeof args.firstForwardEpochMs === "number" && Number.isFinite(args.firstForwardEpochMs)
+      ? Math.round(args.firstForwardEpochMs)
+      : null,
+    // nnd.44 ②b (#232): forwarded-chunk epoch sample for worker aggregation
+    // into the call_logs chunk columns. Null on non-streaming paths.
+    chunkTiming:
+      args.chunkTiming && Array.isArray(args.chunkTiming.epochs)
+        ? {
+            epochs: args.chunkTiming.epochs.filter(
+              (epoch) => typeof epoch === "number" && Number.isFinite(epoch)
+            ),
+            truncated: args.chunkTiming.truncated === true,
+            firstContentEpochMs:
+              typeof args.chunkTiming.firstContentEpochMs === "number" &&
+              Number.isFinite(args.chunkTiming.firstContentEpochMs)
+                ? args.chunkTiming.firstContentEpochMs
+                : null,
+          }
+        : null,
+    // nnd.49 R2: queue_wait 统一上游 ALS 通道（upstreamDispatchedAt 上方已读）。
+    queueWaitMs: queueWaitMsFromDispatch(upstreamDispatchedAt, startTime),
+    // nnd.34 #93 (157 §六-1): wire-form error head, pre-JSON.parse — lazily
+    // read so every error exit persists it without threading values through.
+    errorRawHead: (() => {
+      const h = getErrorRawHead?.();
+      return typeof h === "string" && h.length > 0 ? h : null;
+    })(),
     tokens: tokens || {},
     // Estimated-token flag, computed here where tokens still carry the marker
     // (it does not survive spreads or JSON round-trips to the sink).

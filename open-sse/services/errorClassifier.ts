@@ -33,7 +33,21 @@ const NORMAL_STOP_CLAUDE_STOP = new Set(["end_turn"]);
 
 export function isEmptyContentResponse(
   responseBody: unknown,
-  opts?: { provider?: string | null; trustedEmptyTurn?: boolean }
+  opts?: {
+    provider?: string | null;
+    trustedEmptyTurn?: boolean;
+    /**
+     * nnd.48 DR: bypass ONLY the nnd.19 billed-token guards below. Those guards
+     * exist so STREAM-AGGREGATION summaries with positive billed tokens are not
+     * reclassified as fake-success empties (2026-09-07 glm-5.3 storm). The
+     * NON-STREAM family-fallback gate (nonStreamingProviderLeg) has the opposite
+     * interest: upstream #14160-era behavior retries an empty-content 200 on a
+     * family sibling before surfacing a 502 — and without the flag the guard
+     * skips the retry while detectMalformedNonStream still 502s the body, i.e.
+     * strictly worse than either intent (no fallback AND a user-visible 502).
+     */
+    forFamilyFallback?: boolean;
+  }
 ): boolean {
   const trustedEmptyStop =
     opts?.trustedEmptyTurn === true ||
@@ -73,6 +87,31 @@ export function isEmptyContentResponse(
     // rewriting it into a synthetic 502.
     if (trustedEmptyStop && NORMAL_STOP_OPENAI_FINISH.has(finishReason)) return false;
 
+    // nnd.15: thinking-burnout shape — a reasoning model spent the whole budget on
+    // reasoning_content, delivered zero visible text AND zero billed output tokens
+    // (completion_tokens === 0). Having reasoning prose is NOT user-visible content;
+    // flag it so streaming call-logs stop recording fake 200s (2026-09-05 ladder:
+    // 7/971 requests, content=null + reasoning + completion_tokens=0).
+    const usage = body.usage as Record<string, unknown> | undefined;
+    const completionTokens = Number(usage?.completion_tokens ?? NaN);
+    if (
+      !hasContent &&
+      !hasToolCalls &&
+      Number.isFinite(completionTokens) &&
+      completionTokens === 0
+    ) {
+      return true;
+    }
+
+    // nnd.19: billed output tokens mean the upstream DID generate content. An
+    // aggregation that lost every collected field (claude passthrough tool-only
+    // rounds before tool_use accumulation existed) must not be classified as a
+    // fake-success empty response — the 2026-09-07 glm-5.3 storm reclassified
+    // finished streams with completion_tokens=786 into 89 user-visible 502s.
+    // nnd.48 DR: skipped at the non-stream family-fallback gate (see opts).
+    if (!opts?.forFamilyFallback && Number.isFinite(completionTokens) && completionTokens > 0)
+      return false;
+
     return !hasContent && !hasReasoning && !hasToolCalls;
   }
 
@@ -88,7 +127,15 @@ export function isEmptyContentResponse(
       (opts?.trustedEmptyTurn === true && stopReason === "stop_sequence")
     )
       return false;
-    return !LEGIT_EMPTY_CLAUDE_STOP.has(stopReason);
+    if (LEGIT_EMPTY_CLAUDE_STOP.has(stopReason)) return false;
+    // nnd.19 (claude-shape twin of the choices guard above): billed
+    // output_tokens = real generation, whatever the aggregation lost.
+    // nnd.48 DR: skipped at the non-stream family-fallback gate (see opts).
+    const claudeUsage = body.usage as Record<string, unknown> | undefined;
+    const outputTokens = Number(claudeUsage?.output_tokens ?? NaN);
+    if (!opts?.forFamilyFallback && Number.isFinite(outputTokens) && outputTokens > 0)
+      return false;
+    return true;
   }
 
   if (typeof body.text === "string") {

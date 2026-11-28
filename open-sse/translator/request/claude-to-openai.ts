@@ -2,6 +2,7 @@ import { OPENAI_SERVICE_TIERS, SERVICE_TIER_PROVIDERS } from "../../config/servi
 import { register } from "../registry.ts";
 import { FORMATS } from "../formats.ts";
 import { adjustMaxTokens } from "../helpers/maxTokensHelper.ts";
+import { capMaxOutputTokens } from "../../../src/lib/modelCapabilities.ts";
 import {
   isClaudeServerWebSearchTool,
   isSoleClaudeServerWebSearchTool,
@@ -180,7 +181,12 @@ export function claudeToOpenAIRequest(model, body, stream, credentials: unknown 
 
   // Max tokens
   if (body.max_tokens) {
-    result.max_tokens = adjustMaxTokens(body, { honorExplicitCap: true });
+    const adjusted = adjustMaxTokens(body, { honorExplicitCap: true });
+    // 011 (nnd.12): clamp to the model's registered output cap (same shape as
+    // the Gemini/Kiro translators) instead of letting an oversized request
+    // hard-drop the only target as a capability mismatch. Unknown cap => pass
+    // through unchanged.
+    result.max_tokens = capMaxOutputTokens(model, adjusted) ?? adjusted;
   }
 
   // Temperature

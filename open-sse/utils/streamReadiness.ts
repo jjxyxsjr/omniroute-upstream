@@ -36,7 +36,16 @@ export function isParkedResponse(response: Response): boolean {
 }
 
 export type StreamReadinessResult =
-  | { ok: true; response: Response }
+  | {
+      ok: true;
+      response: Response;
+      /**
+       * Wall-clock moment the first non-ping content event arrived at the
+       * gateway (2g-a). chatCore pairs it with the dispatch timestamp to get
+       * real TTFT; absent when readiness was established without new reads.
+       */
+      firstContentEventAt?: number;
+    }
   | {
       ok: false;
       response: Response;
@@ -52,18 +61,33 @@ export type StreamReadinessResult =
        * Arrival moment of the most recent RAW upstream chunk (keepalive pings
        * included) within the readiness window, on STREAM_READINESS_TIMEOUT
        * results only: null = zero bytes ever arrived (upstream fully silent);
-       * an epoch-ms value = transport alive but no content event. Pure
-       * telemetry — no routing or retry decision reads it.
+       * an epoch-ms value = transport alive but no content event. NOT pure
+       * telemetry in this fork (nnd.20/nnd.38): the zero-byte/transport-alive
+       * split is routing-load-bearing — a zero-first-byte hang (null) means
+       * rotating a sibling target would only re-send the same heavy body to
+       * the same silent upstream, so shouldSwitchConnectionOnStreamReadinessTimeout
+       * terminates instead, while a transport-alive stall keeps the one
+       * bounded sibling switch.
        */
       anyByteAt?: number | null;
       /** An actual upstream rejection, not a readiness stall eligible for a probe retry. */
       upstreamFailure?: true;
     };
 
-/** Response-header carrier for the anyByteAt telemetry signal (see the type
- * above). "none" = zero bytes ever arrived; an epoch-ms number = the most
- * recent raw-chunk arrival. Lets external tooling (curl, dashboards, retries)
- * read the distinction straight off the 504 without touching the result object. */
+/**
+ * Response-header carrier for the anyByteAt signal (see the type above).
+ * "none" = zero bytes ever arrived; an epoch-ms number = the most recent
+ * raw-chunk arrival. Lets external tooling (curl, dashboards, retries) read
+ * the distinction straight off the 504 without touching the result object.
+ *
+ * nnd.21 候C: it is also the carrier across the executor boundary — the glm
+ * executor's inner readiness gate fails inside the executor, so its anyByteAt
+ * cannot ride the chatCore result object the way the outer gate's does; the
+ * synthetic failure response flows through providerFailure's generic branch
+ * where only headers survive all three glm transport paths (passthrough
+ * returns the response raw; the anthropic JSON translation clones headers —
+ * but drops error.code from the body).
+ */
 export const ANY_BYTE_AT_HEADER = "X-OmniRoute-Any-Byte-At";
 
 export function buildAnyByteAtHeader(anyByteAt: number | null): Record<string, string> {
@@ -927,12 +951,13 @@ export async function ensureStreamReadiness(
   };
   const startedAt = Date.now();
   // Arrival moment of the most recent RAW upstream chunk (keepalive pings
-  // included). Strictly per-call: a module-level stamp would let one stream's
-  // chunks mark every concurrent stream as "bytes arrived", so a genuinely
-  // silent hang could inherit a sibling request's timestamp and masquerade as
-  // a transport-alive stall. Surfaced on the timeout result (`anyByteAt`) and
-  // on the 504 (`X-OmniRoute-Any-Byte-At`) so operators can tell the two
-  // failure shapes apart at a glance.
+  // included). Strictly per-call (nnd.38): a module-level stamp would let one
+  // stream's chunks mark every concurrent stream as "bytes arrived", so a
+  // genuinely silent hang could inherit a sibling request's timestamp and
+  // masquerade as a transport-alive stall — slipping past the nnd.20 terminate
+  // rule as a switchable "slow but alive" stall. Surfaced on the timeout
+  // result (`anyByteAt`) and on the 504 (`X-OmniRoute-Any-Byte-At`) so
+  // operators can tell the two failure shapes apart at a glance.
   let lastChunkAt: number | null = null;
   const effectiveTimeoutMs = Math.max(0, Math.floor(options.timeoutMs));
   // Hard ceiling: the deadline may extend on liveness signals (bytes arriving),
@@ -1006,7 +1031,10 @@ export async function ensureStreamReadiness(
         "STREAM_READINESS_TIMEOUT",
         "stream_timeout",
         upstreamDiagnostic,
-        buildAnyByteAtHeader(lastChunkAt)
+        // 8b (fork): a short Retry-After marks the 504 as retryable for clients
+        // (the body's code/type already identify it; the header makes it
+        // legible to standard retry tooling).
+        { "Retry-After": "1", ...buildAnyByteAtHeader(lastChunkAt) }
       ),
     };
   };
@@ -1136,11 +1164,19 @@ export async function ensureStreamReadiness(
         const tail = decoder.decode(undefined, { stream: false });
         if (tail && appendStreamReadinessSignal(readinessState, tail)) {
           handedOffReader = true;
-          return { ok: true, response: buildReadyResponse() };
+          return {
+            ok: true,
+            response: buildReadyResponse(),
+            firstContentEventAt: lastChunkAt ?? undefined,
+          };
         }
         if (finishStreamReadinessSignal(readinessState)) {
           handedOffReader = true;
-          return { ok: true, response: buildReadyResponse() };
+          return {
+            ok: true,
+            response: buildReadyResponse(),
+            firstContentEventAt: lastChunkAt ?? undefined,
+          };
         }
 
         const classificationReason = "Stream ended before producing a non-ping SSE event";
@@ -1199,12 +1235,14 @@ export async function ensureStreamReadiness(
           ...(upstreamDiagnostic ? { upstreamDiagnostic } : {}),
           code: "STREAM_EARLY_EOF",
           type: "stream_early_eof",
+          anyByteAt: lastChunkAt,
           response: createErrorResponse(
             HTTP_STATUS.BAD_GATEWAY,
             classificationReason,
             "STREAM_EARLY_EOF",
             "stream_early_eof",
-            upstreamDiagnostic
+            upstreamDiagnostic,
+            buildAnyByteAtHeader(lastChunkAt)
           ),
         };
       }
@@ -1289,6 +1327,7 @@ export async function ensureStreamReadiness(
         return {
           ok: true,
           response: buildReadyResponse(),
+          firstContentEventAt: lastChunkAt ?? undefined,
         };
       }
     }

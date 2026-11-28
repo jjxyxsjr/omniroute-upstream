@@ -33,6 +33,7 @@ import {
 import { providerAllowsOptionalApiKey } from "@/shared/constants/providers";
 import { shouldUseApiKeyConnectionTest } from "./webSessionTestDispatch";
 import { testCodexAppServerConnection, makeDiagnosis } from "./codexAppServerHealth";
+import { getSharedConnectionTestDebounce } from "@/lib/connectionTestDebounce";
 import { persistConnectionTestHealth } from "./connectionTestHealth";
 import { lockModelIfPerModelQuota } from "@omniroute/open-sse/services/accountFallback.ts";
 import { clearTestedBreakers } from "@/lib/resilience/clearTestedBreakers";
@@ -63,12 +64,16 @@ import { getRequestPeerLocality } from "@/shared/utils/apiAuth";
 /** POST body is optional; when present, only known fields are validated. */
 const providerConnectionTestBodySchema = z.object({
   validationModelId: z.string().max(500).optional(),
+  /** nnd.35 #98: bypass the debounce for operator-initiated tests. */
+  forceRefresh: z.boolean().optional(),
 });
 
 // GHSA-jmq6-8j86-8xqj: getCliRuntimeStatus() spawns on the host (LOCAL_ONLY capability),
 // but these routes stay remote-reachable — only loopback/LAN callers and the scheduler probe.
 export type ConnectionTestOptions = {
   allowLocalRuntimeProbe?: boolean;
+  /** Bypass the #20/#27 debounce — operator Test button & scheduler probes. */
+  forceRefresh?: boolean;
   /**
    * S-01 (#15159): whether a provider validator reached from this test may spawn a
    * local child process (currently only the devin cloud-agent CLI fallback). These
@@ -974,7 +979,7 @@ async function testApiKeyConnection(connection: any, allowLocalSpawn = true) {
  * @param {string} validationModelId Optional custom model ID to test connection with
  * @returns {Promise<object>} Test result (same shape as the JSON response)
  */
-export async function testSingleConnection(
+async function runConnectionTest(
   connectionId: string,
   validationModelId?: string,
   options: ConnectionTestOptions = {}
@@ -1212,6 +1217,32 @@ export async function testSingleConnection(
   };
 }
 
+/**
+ * nnd.35 #98 (replay of #20/#27, orphaned by the 51 merge in b2be9e08d3 —
+ * module + tests survived, zero runtime importers since nnd.31). A dashboard
+ * tab left open re-fires the batch loop every ~300s; within the debounce
+ * window the previous completed result is replayed (debounced: true) with no
+ * upstream call, no DB health mutation, and no call_logs write. The scheduler
+ * and the operator's Test button pass forceRefresh to always run a real
+ * probe. Only completed tests (testedAt set) are cached.
+ */
+export async function testSingleConnection(
+  connectionId: string,
+  validationModelId?: string,
+  options: ConnectionTestOptions = {}
+) {
+  const debounce = getSharedConnectionTestDebounce();
+  const cached = debounce.lookup(connectionId, { forceRefresh: options.forceRefresh });
+  if (cached) {
+    return { ...(cached.result as Record<string, unknown>), debounced: true };
+  }
+  const result = await runConnectionTest(connectionId, validationModelId, options);
+  if (result && typeof result === "object" && (result as { testedAt?: unknown }).testedAt) {
+    debounce.record(connectionId, result, (result as { valid?: unknown }).valid !== true);
+  }
+  return result;
+}
+
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
@@ -1226,10 +1257,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (isValidationFailure(validation)) {
       return NextResponse.json({ error: validation.error }, { status: 400 });
     }
-    const { validationModelId } = validation.data;
+    const { validationModelId, forceRefresh } = validation.data;
 
     const data = await testSingleConnection(id, validationModelId, {
       allowLocalRuntimeProbe: getRequestPeerLocality(request) !== "remote",
+      forceRefresh,
       allowLocalSpawn: getRequestPeerLocality(request) !== "remote",
     });
 

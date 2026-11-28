@@ -43,6 +43,7 @@ export const COMBO_SKIP_REASONS = [
   "concurrency_cap",
   "admission_lane",
   "predictive_ttft",
+  "crash_storm",
   "auto_resilience_filter",
   "auto_strict_zero_cost",
   "auto_constraint_filter",

@@ -53,6 +53,7 @@
 
 import { createHash } from "node:crypto";
 import { computeHeadroom, type HeadroomSaturation } from "./headroomRanking.ts";
+import { resolveTtlMsFromEnv } from "../../utils/ttlFromEnv.ts";
 import type { ResolvedComboTarget } from "./types.ts";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -66,10 +67,19 @@ import type { ResolvedComboTarget } from "./types.ts";
 export const STICKINESS_HEADROOM_THRESHOLD = 0.15;
 
 /**
- * TTL matching the sessionManager.ts SESSION_TTL_MS default (15 min). Fixed here:
- * OMNIROUTE_SESSION_TTL_MIN only changes the sessionManager map, not combo bindings.
+ * nnd.49 融合判定＝保我方（DR 见 155）：上游 .54 将 TTL 定回 15 min 固定值并
+ * 明确解耦 sessionManager env——方向冲突按「生产验证过的故意行为保我方」裁。
+ * Sticky-binding TTL. Was 15 min (aligned with sessionManager) — but coding-agent
+ * turns regularly space 20-40 min apart (thinking, tool execution, user reading
+ * the diff). Every expiry forced the next turn onto a cold-prefix account
+ * (7% of big-session requests cold, avg TTFT 4.6s vs 3.2s cached — 2026-09-06
+ * production data). Now env-tunable, default 60 min, still bounded by
+ * MAX_ENTRIES LRU + the headroom/terminal/quota gates so a long-lived pin can
+ * never hold a dead connection.
+ * 上游解耦洞察成立：OMNIROUTE_SESSION_TTL_MIN 只管 sessionManager 映射；
+ * combo 绑定走独立 env OMNIROUTE_STICKINESS_TTL_MIN（默认 60）。
  */
-const TTL_MS = 15 * 60 * 1000;
+const TTL_MS = resolveTtlMsFromEnv("OMNIROUTE_STICKINESS_TTL_MIN", 60);
 
 /** Cap to prevent unbounded memory growth. */
 const MAX_ENTRIES = 500;

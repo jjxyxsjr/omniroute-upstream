@@ -4,6 +4,7 @@ import type {
 } from "../../utils/providerHttpAttempts.ts";
 import { projectFailureUsageErrorCode } from "./failureUsage.ts";
 import { isHedgeCancelledReasonError } from "../../services/combo/comboAbortReasons.ts";
+import { HEDGE_SUPERSEDED_MESSAGE } from "../../utils/hedgeSentinel.ts";
 import { isPassiveCodex, recordRejectedToken } from "../../services/tokenRefresh/passiveCodex.ts";
 
 export { extractSystemRoleMessages, relocateDirectiveOnlyMessages } from "./claudeSystemRole.ts";
@@ -492,7 +493,7 @@ async function runStreamingResponseInner(deps: StreamingDeps) {
     if (isHedgeCancelledReasonError(error)) {
       streamController.handleError(createSafeAbortError());
       return {
-        response: createErrorResult(599, "Superseded by hedge sibling", null, "hedge_cancelled"),
+        response: createErrorResult(599, HEDGE_SUPERSEDED_MESSAGE, null, "hedge_cancelled"),
         carry: {
           translatedBody,
           currentModel,

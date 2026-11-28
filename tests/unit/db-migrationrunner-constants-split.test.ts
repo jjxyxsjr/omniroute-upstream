@@ -321,6 +321,18 @@ describe("migrationRunner/constants — large-table integrity", () => {
       toVersion: "233",
       toName: "api_key_self_service_settings",
     });
+    // iid 241 (nnd): fork 213-216 renumbered into the 9xxx range so upstream can
+    // occupy the old slots on the next merge. nnd.49 (v3.8.54): upstream's 21 new
+    // entries sit BEFORE the fork block — the fork tail stays last by contract.
+    assert.deepEqual(
+      RENAMED_MIGRATION_COMPATIBILITY.slice(-4).map((e) => [e.fromVersion, e.toVersion]),
+      [
+        ["213", "9213"],
+        ["214", "9214"],
+        ["215", "9215"],
+        ["216", "9216"],
+      ]
+    );
   });
 
   it("name-locks every published Team draft slot to canonical migration 215", () => {

@@ -35,6 +35,15 @@ export const LEGACY_MIGRATION_MIN = 1;
 /** Formato antigo: exatamente 3 dígitos (todas as 236 existentes têm 3). */
 export const LEGACY_MIGRATION_RE = /^(\d{3})_(.+)\.sql$/;
 
+// nnd fork (nnd.49 / v3.8.54 merge): the fork keeps a STACKED 9xxx series in
+// src/lib/db/migrations/ (9213-9216, nnd.47 iid 241 renumber, registered in
+// RENAMED_MIGRATION_COMPATIBILITY) — exactly 4 digits starting with 9, i.e.
+// numbers >= 9000 that upstream's frozen 001-241 series will never reach.
+// Without this branch the classifier rejects them as "prefix-length" and the
+// numbering gate (and the tests that run the classifier over the real
+// directory) fail on every fork tree.
+export const FORK_MIGRATION_RE = /^(9\d{3})_(.+)\.sql$/;
+
 /**
  * Formato novo: carimbo UTC de 14 dígitos + descrição snake_case minúscula que começa
  * com letra. Começar com letra mantém o invariante de #17186 (o `name` gravado no ledger
@@ -218,6 +227,20 @@ export function classifyMigrationFilename(filename, options = {}) {
       };
     }
     return { kind: "legacy", version: legacy[1], value, description: legacy[2] };
+  }
+
+  // nnd fork: stacked 9xxx series (see FORK_MIGRATION_RE above). Classified as
+  // legacy-kind so the entries flow into the gate's fork-series sweep; they
+  // deliberately bypass the LEGACY_MIGRATION_MAX ceiling — the fork series
+  // lives ABOVE the frozen upstream range by design.
+  const fork = filename.match(FORK_MIGRATION_RE);
+  if (fork) {
+    return {
+      kind: "legacy",
+      version: fork[1],
+      value: Number.parseInt(fork[1], 10),
+      description: fork[2],
+    };
   }
 
   const prefix = filename.match(/^(\d+)(.*)$/);

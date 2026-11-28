@@ -2123,6 +2123,26 @@ Used by `scripts/cli/omniroute-media-mcp.mjs`. Set these in the local tool proce
 | `OMNIROUTE_MEDIA_MODEL` | `auto` | Model submitted by the media tool. Its provider must support the requested media types. |
 | `OMNIROUTE_MEDIA_API_KEY` | Configured provider API key or its environment reference | Optional credential override. Keep it in the local process environment; never commit it. |
 
+## nnd fork operational variables
+
+Fork-only operational knobs (nnd fork; re-registered nnd.48 after the v3.8.53 merge, first registered nnd.31). These are read by fork patch code and are absent upstream.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `OMNIROUTE_CALL_LOG_ARTIFACT_MAX_KB` | `512` | call_logs artifact byte cap in KB (fork #91), capped at 16 MB. Claude-Code-style clients resend the whole session every turn, so the fork keeps a messages tail instead of omitting both bodies when the cap trips. |
+| `OMNIROUTE_ARK_QUOTA_PROVIDERS` | unset | Ark plan quota fetcher provider scope (fork 012). Used by open-sse/services/quotaPreflight.ts. |
+| `OMNIROUTE_COMBO_MAX_DEADLINE_FAILURES` | see comboPredicates | Readiness-deadline failure budget per combo (fork #20/#55 family) — after N stalled-target 504s the combo terminates instead of rotating further. |
+| `OMNIROUTE_CRASH_STORM_WINDOW_MS` / `OMNIROUTE_CRASH_STORM_THRESHOLD` | see crashStormBreaker | Crash-storm breaker sampling window and same-signature threshold (fork #75). |
+| `OMNIROUTE_KEEP_HIDDEN_COMBO_CANDIDATES` | `1` | Hidden (isHidden) models stay combo candidates (fork 003c). |
+| `OMNIROUTE_RESET_AWARE_NO_QUOTA_FLOOR` | `0.02` | Reset-aware score floor for providers without a quota fetcher (fork 003/012). |
+| `STRIP_DEFER_TOOLS` | `1` | Legacy hotpatch strip kill switch (fork 005 era). |
+| `VOLC_ARK_ACCESS_KEY_ID` / `VOLC_ARK_SECRET_ACCESS_KEY` | unset | Volcengine Ark control-plane credentials for the V4 quota fetcher (fork 012). |
+| `OMNIROUTE_BASE_STREAM_READINESS` | unset | Base stream readiness gate override for `anthropic-compatible*` executors (fork #77/#80 family): `0` disables the gate, `auto` scales the deadline from request body size, a positive number fixes it in ms; unset keeps the glm-identical default gate. Used by open-sse/executors/baseStreamReadiness.ts. |
+| `OMNIROUTE_BLOCKED_POOL_STATUS` | unset | Blocked-pool response status operator override (fork #161 × upstream #16319 fusion): when set it wins over the transient-lock 429 / quota-wall 503 split. Used by open-sse/services/combo/comboAttemptLoop.ts. |
+| `OMNIROUTE_POOL_WAIT_CAP_MS` | unset | Opt-in bounded park (ms) for in-memory model locks (nnd.30 #89, .53 fusion): requests past the cap get the honest blocked-pool response instead of parking further; quota/auth walls are excluded. Used by open-sse/services/combo/comboAttemptLoop.ts. |
+| `OMNIROUTE_SEAT_QUEUE_SWAP_MS` | `30000` | Per-seat queue-wait clamp (nnd.49 ⑤, iid 250): saturated seats fail fast into next-seat rotation; clamped [1000, 300000]. Used by open-sse/handlers/chatCore/queueBudget.ts. |
+| `OMNIROUTE_SEAT_QUEUE_SWAP` | `1` | Master switch for the seat queue clamp: `0` restores pre-nnd.49 queue-wait behavior without a rebuild. |
+
 ## Session tracking
 
 | Variable | Default | Source File | Description |

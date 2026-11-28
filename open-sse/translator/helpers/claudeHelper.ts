@@ -8,8 +8,8 @@ import {
 import { getModelTargetFormat } from "../../config/providerModels.ts";
 import { NON_ANTHROPIC_THINKING_PLACEHOLDER } from "../../utils/reasoningPlaceholder.ts";
 import { sanitizeToolId } from "./schemaCoercion.ts";
-import { isRestoredClaudeThinkingBlock } from "../../services/claudeThinkingStore.ts";
 import { getThinkingReplayOverride } from "./thinkingReplayMode.ts";
+import { isRestoredClaudeThinkingBlock } from "../../services/claudeThinkingStore.ts";
 import { isRegisteredFeatureFlagEnabled } from "../../utils/registeredFeatureFlag.ts";
 
 /**
@@ -98,6 +98,29 @@ export { NON_ANTHROPIC_THINKING_PLACEHOLDER } from "../../utils/reasoningPlaceho
 // other Claude-compatible upstreams that do accept it are unaffected.
 // Ported from upstream decolua/9router#820 by @hiepau1231.
 const CLAUDE_FORMAT_PROVIDERS_WITHOUT_OUTPUT_CONFIG = new Set<string>(["minimax", "minimax-cn"]);
+
+/**
+ * Claude-compat providers whose upstreams reject `redacted_thinking` blocks
+ * outright (nnd.11; first seen on Volcano ark 2026-08-31: whitelist is
+ * text/thinking/image/…). Real Anthropic upstreams MUST keep the blocks
+ * verbatim — they validate signatures and 400 on any modification — so this
+ * is an explicit env allowlist (OMNIROUTE_NO_REDACTED_THINKING_PROVIDERS,
+ * comma-separated provider IDs) instead of a prefix guess. Listed providers
+ * fall back to plain-thinking conversion (reasoningCache text or placeholder).
+ */
+export function resolveProvidersWithoutRedactedThinking(
+  env: { OMNIROUTE_NO_REDACTED_THINKING_PROVIDERS?: string | undefined } = process.env
+): Set<string> {
+  const raw = env.OMNIROUTE_NO_REDACTED_THINKING_PROVIDERS;
+  if (!raw) return new Set();
+  return new Set(
+    raw
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0)
+  );
+}
+
 
 // Placeholder thinking text used as last-resort fallback when:
 //   - Target upstream is a non-Anthropic Claude-shape provider
@@ -666,10 +689,14 @@ export function prepareClaudeRequest(
   // endpoint that validates signatures — so it needs redacted_thinking too.
   const modelTargetsClaude =
     !!provider && !!model && getModelTargetFormat(provider, model) === "claude";
-  const supportsRedactedThinking = !isKimiCoding && (supportsPromptCaching || modelTargetsClaude);
+  const noRedactedProviders = resolveProvidersWithoutRedactedThinking();
+  const supportsRedactedThinking =
+    !isKimiCoding &&
+    !noRedactedProviders.has(String(provider || "")) &&
+    (supportsPromptCaching || modelTargetsClaude);
 
-  // Per-node thinking-replay declaration (modelCompatOverrides entry field
-  // `thinkingReplay`) overrides the provider-prefix assumption:
+  // #76 (nnd.26) — per-node thinking-replay declaration (modelCompatOverrides
+  // entry field `thinkingReplay`) overrides the provider-prefix assumption:
   //   "none" → synthesize nothing & leave replayed thinking blocks untouched
   //   "text" → force the plain-text branch (upstream needs non-empty thinking text)
   const thinkingReplayOverride = getThinkingReplayOverride(provider, model);
@@ -965,8 +992,7 @@ export function prepareClaudeRequest(
               delete block.data;
               delete block.signature;
             } else if (thinkingReplayOverride === "none") {
-              // declared no-precursor — leave the replayed block exactly as
-              // the client sent it
+              // #76: declared no-precursor — leave the replayed block exactly as the client sent it
             } else if (redactedAllowed) {
               // Keep verbatim: genuine signed blocks (e.g. restored by claudeThinkingStore)
               // must reach Anthropic unchanged; unsigned ones are dropped after this pass.
@@ -994,6 +1020,11 @@ export function prepareClaudeRequest(
                   }
                 }
                 block.type = "thinking";
+                if (!text) {
+                  console.info(
+                    `[INJECT] kind=thinking_precursor mode=placeholder provider=${provider} model=${model}`
+                  );
+                }
                 block.thinking = text || NON_ANTHROPIC_THINKING_PLACEHOLDER;
               } else {
                 // latestHasExistingThinking + non-empty text: preserve text, still clean up fields
@@ -1015,7 +1046,7 @@ export function prepareClaudeRequest(
         // tool_use. Use the same provider-aware shape selection as above.
         if (thinkingEnabled && !hasThinking && hasToolUse) {
           if (thinkingReplayOverride === "none") {
-            // declared no-precursor — synthesize nothing
+            // #76: declared no-precursor — synthesize nothing (LKEAP-verified bare tool_use passes)
           } else if (redactedAllowed) {
             // Inject nothing (see dropUnsignedAnthropicThinking below).
           } else if (isKimiCoding) {
@@ -1045,6 +1076,11 @@ export function prepareClaudeRequest(
     }
   }
 
+  // #76/nnd.48 DR: "text" and "none" node declarations skip this drop via
+  // redactedAllowed (an injected plain thinking block is unsigned by nature
+  // and must survive; "none" pins the client's blocks verbatim). An explicit
+  // "redacted" declaration means Anthropic-native handling, where dropping
+  // unsigned blocks IS the declared contract — upstream #18036 semantics.
   if (redactedAllowed) dropUnsignedAnthropicThinking(body);
 
   // 3. Tools: remove all cache_control, add only to the last non-deferred tool

@@ -23,7 +23,7 @@ import {
 import { getProviderByAlias, getProviderById } from "../../../src/shared/constants/providers.ts";
 import { resolveSearchProvider } from "../../config/searchRegistry.ts";
 import { estimateTokens } from "../contextManager.ts";
-import { containsMediaKind } from "../../utils/mediaParts.ts";
+import { containsMediaKind, detectMediaParts } from "../../utils/mediaParts.ts";
 import {
   requestMediaRequirements,
   nonImageMediaFailures,
@@ -192,6 +192,15 @@ export function filterVisibleComboTargets(
   targets: ResolvedComboTarget[],
   hiddenModelsByProvider: HiddenModelsByProvider = getHiddenModelsByProvider()
 ): ResolvedComboTarget[] {
+  // 003c (2026-08-25): OMNIROUTE_KEEP_HIDDEN_COMBO_CANDIDATES=1 decouples
+  // catalog visibility from combo candidacy for NAMED combos. Upstream couples
+  // them — hiding a model in the dashboard also removes it as a combo target —
+  // which forces operators to keep a combo-relevant model listed in /v1/models
+  // (re-exposing the model-list tail-item trap; deploy docs/180 + 060
+  // 2026-08-25). With the flag set, hidden means "invisible in the catalog"
+  // only; explicitly configured combo targets keep serving. Auto-combo
+  // candidate discovery still honors hidden — only named targets bypass.
+  if (process.env.OMNIROUTE_KEEP_HIDDEN_COMBO_CANDIDATES === "1") return targets;
   return targets.filter((target) => isComboTargetVisible(target, hiddenModelsByProvider));
 }
 
@@ -525,7 +534,75 @@ function estimateRequestInputTokens(body: Record<string, unknown>): number {
 }
 
 function valueContainsImagePart(value: unknown): boolean {
-  return containsMediaKind([{ content: [value] }], "image");
+  // 008 (2026-08-25): structural-only — a data:image URI sitting inside a tool
+  // argument (string, not a typed image part) must not mark the request as
+  // vision-requiring. That false positive permanently failed capability
+  // matching for the whole session (capability_mismatch sticking, deploy
+  // docs/060 2026-08-24 16:20 entry).
+  return containsMediaKind([{ content: [value] }], "image", { structuredOnly: true });
+}
+
+// ─── 2e/2f media guardrails (nnd.11) ─────────────────────────────────────────
+
+const DEFAULT_MAX_IMAGES_PER_REQUEST = 10;
+
+export type MediaGuardrailViolation = {
+  code: "mixed_media_not_supported" | "too_many_images";
+  message: string;
+};
+
+/** OMNIROUTE_MAX_IMAGES_PER_REQUEST: per-request inline image cap. 0 = off. */
+export function resolveMaxImagesPerRequest(
+  env: { OMNIROUTE_MAX_IMAGES_PER_REQUEST?: string | undefined } = process.env
+): number {
+  const raw = env.OMNIROUTE_MAX_IMAGES_PER_REQUEST;
+  if (raw === undefined || raw === "") return DEFAULT_MAX_IMAGES_PER_REQUEST;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0) return DEFAULT_MAX_IMAGES_PER_REQUEST;
+  return Math.floor(parsed);
+}
+
+/**
+ * Hard pre-dispatch checks that would otherwise surface as an opaque upstream
+ * 400 (GLM-V "图片输入格式/解析错误", code 1210):
+ *   - 2e: images mixed with video/audio blocks in one request — GLM-V docs
+ *     forbid mixing media kinds in a single request.
+ *   - 2f: more inline images than OMNIROUTE_MAX_IMAGES_PER_REQUEST (default
+ *     10; community norm + GLM-V multi-image fragility zai-org/GLM-V#232).
+ * The count cap is capacity policy (0 disables it); the mixed-media rule is
+ * correctness and always stays on.
+ */
+export function checkRequestMediaGuardrails(
+  body: Record<string, unknown>,
+  maxImages: number = resolveMaxImagesPerRequest()
+): MediaGuardrailViolation | null {
+  const messages = Array.isArray(body.messages) ? body.messages : [];
+  const input = Array.isArray(body.input) ? body.input : [];
+  const parts = [
+    ...detectMediaParts(messages as { role?: string; content?: unknown }[]),
+    ...detectMediaParts(input as { role?: string; content?: unknown }[]),
+  ];
+  if (parts.length === 0) return null;
+
+  const imageCount = parts.filter((p) => p.kind === "image").length;
+  const hasNonImage = parts.some((p) => p.kind === "video" || p.kind === "audio");
+  if (imageCount > 0 && hasNonImage) {
+    return {
+      code: "mixed_media_not_supported",
+      message:
+        "This request mixes images with video/audio content, which upstream models do not " +
+        "support in a single request — please send only one kind of media per request.",
+    };
+  }
+  if (maxImages > 0 && imageCount > maxImages) {
+    return {
+      code: "too_many_images",
+      message:
+        `This request carries ${imageCount} images, exceeding the per-request limit of ` +
+        `${maxImages} — please reduce the number of inline images.`,
+    };
+  }
+  return null;
 }
 
 export function deriveRequestCompatibilityRequirements(
@@ -577,6 +654,13 @@ function isNearBoundaryOverrideReject(
   return requirements.requiredContextTokens <= override * OVERRIDE_REJECT_TRUST_MARGIN;
 }
 
+// 011 (nnd.12, DR 续): output_tokens left this set — an oversized max_tokens
+// is clamped to the model's registered cap by the request translators (see
+// claude-to-openai / openai-to-claude + #54 learned caps) instead of
+// hard-dropping the target, so a fat max_tokens request keeps its fallback
+// ladder. It stays a (soft) compatibility signal. Upstream .53's media hard
+// reasons (audio/video/pdf/file) are ABSORBED — same direction as our 2e/2f
+// media guardrails.
 const HARD_COMPAT_REASONS = new Set([
   "tools",
   "vision",
@@ -585,7 +669,6 @@ const HARD_COMPAT_REASONS = new Set([
   "pdf",
   "file",
   "structured_output",
-  "output_tokens",
 ]);
 
 /**

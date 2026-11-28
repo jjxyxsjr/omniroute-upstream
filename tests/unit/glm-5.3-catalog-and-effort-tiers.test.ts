@@ -99,44 +99,85 @@ test("catalog suppresses inferred tiers for every GLM registry entry without a p
   }
   assert.ok(audited > 0);
 });
+(["glm-5.3-flash", ["low", "high", "max"]],
+  test("catalog exposes only GLM effort tiers that each provider can route", () => {
+    const routedTiers = new Map<string, string[]>([
+      ["glm-5.3-flash", ["low", "high", "max"]],
+      ["glm-5.3", ["low", "high", "max"]],
+      ["glm-5.3-high", ["high"]],
+      ["glm-5.3-low", ["low"]],
+      ["glm-5.3-max", ["max"]],
+      ["glm-5.3-flash", ["low", "high", "max"]],
+      ["glm-5.3-flash-high", ["high"]],
+      ["glm-5.3-flash-low", ["low"]],
+      ["glm-5.3-flash-max", ["max"]],
+      ["glm-5.2", ["high", "max"]],
+      ["glm-5.2-high", ["high"]],
+      ["glm-5.2-max", ["max"]],
+    ]);
 
-test("catalog exposes only GLM effort tiers that each provider can route", () => {
-  const routedTiers = new Map<string, string[]>([
-    ["glm-5.3-flash", ["low", "high", "max"]],
-    ["glm-5.3", ["low", "high", "max"]],
-    ["glm-5.3-high", ["high"]],
-    ["glm-5.3-low", ["low"]],
-    ["glm-5.3-max", ["max"]],
-    ["glm-5.3-flash", ["low", "high", "max"]],
-    ["glm-5.3-flash-high", ["high"]],
-    ["glm-5.3-flash-low", ["low"]],
-    ["glm-5.3-flash-max", ["max"]],
-    ["glm-5.2", ["high", "max"]],
-    ["glm-5.2-high", ["high"]],
-    ["glm-5.2-max", ["max"]],
-  ]);
-
-  for (const provider of ["glm", "glm-cn", "glmt", "zcode"]) {
-    for (const model of getRegistryEntry(provider)!.models ?? []) {
-      const enriched = metadataRegistry.enrichCatalogModelEntry({
-        id: `${provider}/${model.id}`,
-        object: "model",
-        owned_by: provider,
-        root: model.id,
-      }) as Record<string, unknown>;
-      const capabilities = enriched.capabilities as Record<string, unknown>;
-      const expected = provider === "zcode" ? [] : (routedTiers.get(model.id) ?? []);
-      assert.equal(capabilities.supportsThinking, true, `${provider}/${model.id}`);
-      assert.deepEqual(capabilities.effort_tiers, expected, `${provider}/${model.id}`);
+    for (const provider of ["glm", "glm-cn", "glmt", "zcode"]) {
+      for (const model of getRegistryEntry(provider)!.models ?? []) {
+        const enriched = metadataRegistry.enrichCatalogModelEntry({
+          id: `${provider}/${model.id}`,
+          object: "model",
+          owned_by: provider,
+          root: model.id,
+        }) as Record<string, unknown>;
+        const capabilities = enriched.capabilities as Record<string, unknown>;
+        const expected = provider === "zcode" ? [] : (routedTiers.get(model.id) ?? []);
+        assert.equal(capabilities.supportsThinking, true, `${provider}/${model.id}`);
+        assert.deepEqual(capabilities.effort_tiers, expected, `${provider}/${model.id}`);
+      }
     }
-  }
-});
+  }));
 for (const provider of ["glm", "glm-cn", "glmt"]) {
   test(`${provider} advertises the GLM-5.3 base model and effort tiers (GLM_SHARED_MODELS)`, () => {
     const ids = modelIds(provider);
     for (const id of GLM_5_3_IDS) {
       assert.ok(ids.includes(id), `${provider} should expose ${id}; got ${ids.join(", ")}`);
     }
+  });
+
+  test("GLM-5.3-Flash is registered on shared GLM providers (1M ctx / 128K out / vision / max-default effort)", () => {
+    // 2026-08-26 native-multimodal release; thinking cannot be disabled and text
+    // params match GLM-5.3 (reasoning_effort low|high|max, default max).
+    // https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash
+    for (const provider of ["glm", "glm-cn", "glmt"]) {
+      const models = getRegistryEntry(provider)!.models ?? [];
+      const flash = models.find((m) => m.id === "glm-5.3-flash");
+      assert.ok(
+        flash,
+        `${provider} should expose glm-5.3-flash; got ${models.map((m) => m.id).join(", ")}`
+      );
+      assert.equal(flash.contextLength, 1_000_000, `${provider} context`);
+      assert.equal(flash.maxOutputTokens, 131_072, `${provider} max output`);
+      assert.equal(flash.supportsVision, true, `${provider} vision`);
+      assert.equal(flash.supportsReasoning, true, `${provider} reasoning`);
+      assert.deepEqual(
+        flash.supportedThinkingEfforts,
+        ["low", "high", "max"],
+        `${provider} efforts`
+      );
+    }
+  });
+
+  test("modelSpecs carries the 1M/128K spec for glm-5.3-flash", () => {
+    const spec = MODEL_SPECS["glm-5.3-flash"];
+    assert.ok(spec, "MODEL_SPECS should include glm-5.3-flash");
+    assert.equal(spec.contextWindow, 1_000_000);
+    assert.equal(spec.maxOutputTokens, 131_072);
+    assert.equal(spec.supportsThinking, true);
+    assert.equal(spec.supportsTools, true);
+  });
+
+  test("GLM_PRICING gives glm-5.3-flash its own published rate (not GLM-5.3 parity)", () => {
+    const pricing = GLM_PRICING["glm-5.3-flash"];
+    assert.ok(pricing, "GLM_PRICING should include glm-5.3-flash");
+    // nnd.31: upstream 51 priced flash independently (real per-token rate),
+    // unlike the other 5.3 ids which keep GLM-5.2 parity.
+    assert.equal(pricing.input, 0.075);
+    assert.equal(pricing.output, 0.25);
   });
 
   test(`${provider} GLM-5.3 entries mirror the GLM-5.2 shape (1M ctx, 128K out)`, () => {

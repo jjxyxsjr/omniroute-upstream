@@ -12,10 +12,17 @@ import {
   STREAM_READINESS_MAX_TIMEOUT_MS,
   STREAM_READINESS_TIMEOUT_MS,
   STREAM_RECOVERY,
+  HTTP_STATUS,
 } from "../../config/constants.ts";
+import { isEmptyContentResponse } from "../../services/errorClassifier.ts";
 import { incrementTokenUsage } from "../../services/geminiRateLimitTracker.ts";
 import { forgetClaudeThinkingForClientResponse } from "../../services/claudeThinkingStore.ts";
-import { requestTtftMs, streamEmittedOutput } from "../../utils/streamTiming.ts";
+import {
+  requestTtftMs,
+  streamEmittedOutput,
+  streamTimingChunkSample,
+  streamTimingEpochs,
+} from "../../utils/streamTiming.ts";
 import { readStreamPartialUsage } from "../../utils/streamPartialUsage.ts";
 import { clearPostOutputFailureStreak } from "../../services/accountFallback/postOutputFailureStreak.ts";
 import { FORMATS } from "../../translator/formats.ts";
@@ -158,6 +165,7 @@ export async function runStreamingTail(deps: StreamingTailDeps) {
     semanticCacheEnabled,
     skillRequestId,
     startTime,
+    getUpstreamDispatchedAt,
     stream,
     streamController,
     streamUserAgent,
@@ -302,6 +310,13 @@ export async function runStreamingTail(deps: StreamingTailDeps) {
         classificationError: classificationReason,
         errorType: streamReadiness.type,
         errorCode: streamReadiness.code,
+        // 8b/#47: first-raw-byte arrival moment so the attempt loop can tell a
+        // zero-byte hang (null — terminate per the 9-08 lesson) from a
+        // transport-alive-but-contentless timeout (timestamp — one bounded
+        // switch). Dropped here during the v3.8.52 restructure, which silently
+        // disabled the nnd.20 zero-byte rule; the response header carries the
+        // same signal but nothing parsed it.
+        anyByteAt: streamReadiness.anyByteAt ?? null,
         response: failureResponse,
       },
       carry: { onPipelineStreamError, onClientDisconnectFinalize, turnExecutionHandedOffToStream },
@@ -445,12 +460,55 @@ export async function runStreamingTail(deps: StreamingTailDeps) {
     partialUsage: streamPartialUsage,
   }) => {
     const ttft = requestTtftMs(streamTimingOriginOffsetMs, firstOutputMs);
-    const normalizedStreamStatus = streamStatus || 200;
+    // nnd.44 ②-fix (#227, operator ruling 2026-11-11): the audit pair must be
+    // two DIFFERENT events or the split collapses to zero. Live-fire proof:
+    // "first byte = headers/transform-construction" and "first forward = first
+    // chunk enqueued" landed in the same tick on GLM (the upstream emits its
+    // first SSE frame immediately with the headers), so both columns carried
+    // the same instant while ttft_ms held the real 4-9s. Ruling:
+    //   first_forward_at := upstream DISPATCH moment (chatCore's
+    //                        #94/#29 anchor — request actually sent upstream)
+    //   first_byte_at    := FIRST OUTPUT event epoch (the #29 ttft source:
+    //                        first forwarded chunk with text/reasoning/tool)
+    // Δ = dispatch → first output ≈ ttft_ms − queue_wait — seconds-level truth.
+    const streamEpochs = streamTimingEpochs(transformStream);
+    const upstreamDispatchEpochMs =
+      typeof getUpstreamDispatchedAt === "function" ? getUpstreamDispatchedAt() : null;
+    // nnd.44 ②b (#232): bounded forwarded-chunk epoch sample → the artifact
+    // worker aggregates it into call_logs (ITL p99 / >2s stalls / first
+    // content at). Sampled on the forward path, aggregated off-thread,
+    // persisted as scalars only.
+    const chunkTiming = streamTimingChunkSample(transformStream);
+    let normalizedStreamStatus = streamStatus || 200;
     if (streamCompletionRecorded) return;
     streamCompletionRecorded = true;
     if (normalizedStreamStatus !== 200) {
       if (streamFailureCompletionRecorded) return;
       streamFailureCompletionRecorded = true;
+    }
+    // nnd.15/19: streaming fake-success guard — the non-streaming branch runs
+    // isEmptyContentResponse at its own tail, but streaming completions never
+    // did, so thinking-burnout responses (content=null, reasoning prose,
+    // completion_tokens=0) logged as 200 with zero user-visible output.
+    // The stream already reached the client — this cannot retry — but the
+    // call-log row is reclassified so audits, stats and the fake-success
+    // ledger see the truth instead of a fake 200.
+    if (
+      normalizedStreamStatus === 200 &&
+      streamResponseBody &&
+      isEmptyContentResponse(streamResponseBody)
+    ) {
+      // nnd.19: report the ACTUAL billed token counts — the nnd.15 wording
+      // hardcoded "(completion_tokens=0)" and misled the 2026-09-07 storm
+      // diagnosis (real reclassifications carried completion_tokens=786).
+      const emptyUsage = (streamResponseBody as Record<string, unknown>).usage as
+        Record<string, unknown> | undefined;
+      log?.warn?.(
+        "STREAM_EMPTY_CONTENT",
+        `${provider}/${modelInfo.model} stream completed with zero visible content (usage=${JSON.stringify(emptyUsage ?? null)}) — reclassifying as empty_content`
+      );
+      persistFailureUsage(HTTP_STATUS.BAD_GATEWAY, "empty_content");
+      normalizedStreamStatus = HTTP_STATUS.BAD_GATEWAY;
     }
     let cacheUsageLogMeta: ReturnType<typeof buildCacheUsageLogMeta>;
     let streamConnectionId = pendingConnId ?? connectionId;
@@ -620,6 +678,18 @@ export async function runStreamingTail(deps: StreamingTailDeps) {
       // #13130: persist TTFT so call_logs.ttft_ms lets the dashboard compute
       // generation-time TPS instead of wall-clock TPS.
       ttft,
+      // nnd.44 ②-fix (#227): first_byte_at = FIRST OUTPUT event epoch (the
+      // #29 ttft source); first_forward_at = upstream DISPATCH epoch. The old
+      // headers-accepted/first-chunk pair is kept accessible via
+      // streamTimingEpochs but no longer persisted — it provably collapses to
+      // one instant when the upstream emits its first frame with the headers.
+      firstByteEpochMs: streamEpochs.firstOutputEpochMs,
+      firstForwardEpochMs:
+        upstreamDispatchEpochMs != null && Number.isFinite(upstreamDispatchEpochMs)
+          ? upstreamDispatchEpochMs
+          : null,
+      // nnd.44 ②b (#232): forwarded-chunk epoch sample for worker aggregation.
+      chunkTiming,
       reasoningMeta: streamReasoningMeta ?? null,
     });
 

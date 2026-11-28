@@ -29,6 +29,7 @@ import {
   AUTH_CREDENTIAL_ERROR_PATTERNS,
   isProviderModelUnsupported400,
   cooldownUntilMs,
+  isPlannedBlackoutRateLimitedUntil,
 } from "../accountFallback.ts";
 import { isModelNotFound404 } from "../accountFallback/perModelFailureScope.ts";
 import { isRequestScoped400 } from "../accountFallback/requestScoped400.ts";
@@ -743,6 +744,15 @@ export function isLocalQueueCapacityErrorBody(errorBody: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const code = String((error as Record<string, unknown>).code || "").toUpperCase();
   const type = String((error as Record<string, unknown>).type || "").toLowerCase();
+  // nnd.48 DR: 二开#13 used to list the account-semaphore codes
+  // (SEMAPHORE_TIMEOUT / SEMAPHORE_QUEUE_FULL / account_semaphore_capacity)
+  // here, making a full gate a TERMINAL combo stop. Upstream .53 #18442 (our
+  // own upstreamed refinement of #13) carries the same "no cooldown / no
+  // backoff / no failure classification" intent via the request-scoped
+  // predicate isAccountSemaphoreCapacityFailure while deliberately keeping
+  // same-target retry + sibling fall-through ("a slot can free up while the
+  // retry waits") — a momentary local gate says nothing about other targets.
+  // Aligned with upstream; #13's 记账豁免 goal survives through #18442.
   return (
     code === "RATE_LIMIT_QUEUE_TIMEOUT" ||
     code === "RATE_LIMIT_QUEUE_FULL" ||
@@ -867,11 +877,20 @@ export function getConnectionStatusQuotaCutoffReason(
 export function getPersistedConnectionCooldownSkipReason(
   target: { modelStr: string; connectionId?: string | null },
   connection: Record<string, unknown> | null | undefined,
-  allowRateLimitedConnection = false
+  allowRateLimitedConnection = false,
+  lastResort = false
 ): string | null {
   if (!target.connectionId || !connection) return null;
   if (hasFutureRateLimitUntil(connection.rateLimitedUntil)) {
-    return `Skipping ${target.modelStr} — connection ${target.connectionId} has persisted cooldown until ${String(connection.rateLimitedUntil)}`;
+    // nnd.44 ③ (#213): encoding-aware exemption for the last-resort dispatch —
+    // a future EPOCH-encoded cooldown (real 429) may be retried once past,
+    // an ISO-encoded planned blackout / operator manual lock never is
+    // (isPlannedBlackoutRateLimitedUntil is the raw-encoding discriminator).
+    const epochCooldownExemptable =
+      lastResort && !isPlannedBlackoutRateLimitedUntil(connection.rateLimitedUntil);
+    if (!epochCooldownExemptable) {
+      return `Skipping ${target.modelStr} — connection ${target.connectionId} has persisted cooldown until ${String(connection.rateLimitedUntil)}`;
+    }
   }
   if (allowRateLimitedConnection) return null;
   const status = normalizeConnectionStatus(connection.testStatus);
@@ -922,7 +941,8 @@ export function getPersistedConnectionCooldownSkipReason(
 export async function resolvePersistedConnectionCooldownSkipReason(
   target: { modelStr: string; connectionId?: string | null },
   fetchConnection: (id: string) => Promise<Record<string, unknown> | null | undefined>,
-  allowRateLimitedConnection = false
+  allowRateLimitedConnection = false,
+  lastResort = false
 ): Promise<string | null> {
   if (!target.connectionId) return null;
   let connection: Record<string, unknown> | null | undefined;
@@ -932,7 +952,12 @@ export async function resolvePersistedConnectionCooldownSkipReason(
     // A DB read failure must never block dispatch — fall through to the upstream call.
     return null;
   }
-  return getPersistedConnectionCooldownSkipReason(target, connection, allowRateLimitedConnection);
+  return getPersistedConnectionCooldownSkipReason(
+    target,
+    connection,
+    allowRateLimitedConnection,
+    lastResort
+  );
 }
 
 /** @param {string} errorText */
@@ -966,4 +991,29 @@ export function isParamValidation400(errorText: string | null | undefined): bool
     /\bis illegal.*range\b/i.test(text) ||
     PARAM_VALIDATION_PATTERNS.some((p) => p.test(text))
   );
+}
+
+/**
+ * nnd.23 ①: default STARTUP rotation budget for combos that don't set
+ * comboTimeoutMs themselves. The upstream rotation-cutoff (combo.ts: "stop
+ * trying further targets once elapsed >= comboTimeoutMs") and both loop
+ * safety timers are wired to comboTimeoutMs but default it to 0 = cutoff
+ * dormant, safety falls back to the blunt 10-min floor — so a stalled
+ * startup phase could rotate seats for minutes (observed: 3 seats × ~90s =
+ * 303s user wait, 2026-09-10 midnight window). This default wakes the cutoff
+ * for every combo: after ~240s of startup (dispatch → first content), no NEW
+ * seat rounds start — in-flight attempts are untouched (the safety floor
+ * stays at COMBO_LOOP_SAFETY_TIMEOUT_MS via Math.max, so long NON-streaming
+ * generations that legitimately exceed the startup budget are never killed
+ * by this knob). Per-combo config still wins; explicit "0" disables.
+ */
+export function resolveComboStartupBudgetMs(
+  env: Record<string, string | undefined> = process.env
+): number {
+  const raw = env.OMNIROUTE_COMBO_STARTUP_BUDGET_MS;
+  if (raw == null || raw.trim() === "") return 240_000;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return 240_000;
+  if (parsed === 0) return 0;
+  return Math.min(600_000, Math.max(60_000, Math.floor(parsed)));
 }
