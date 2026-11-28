@@ -34,8 +34,11 @@
  *
  * FAIL-OPEN: a missing/malformed schedule must NEVER change behavior — parse
  * errors, unknown shapes and even unexpected throws all fall through to null
- * (no gate). Per-entry: an invalid entry is dropped, not guessed into "*".
- * KILL SWITCH: OMNIROUTE_COMBO_SCHEDULE_GATE=off bypasses the whole module.
+ * (no gate). Per-entry: an invalid entry is dropped, not guessed into "*"
+ * (dropped entries emit a console.warn so operator misconfigurations stay
+ * visible — fail-open means requests pass, never that the config is ignored
+ * silently). KILL SWITCH: OMNIROUTE_COMBO_SCHEDULE_GATE=off bypasses the whole
+ * module.
  *
  * RESPONSE (window hit, before any upstream call): honest retryable 429 in the
  * plannedBlackoutGate family (#89 exit B → nnd.30 #161 → nnd.44①c) — standard
@@ -91,8 +94,24 @@ function parseDays(value: unknown): number[] | null {
   return null;
 }
 
+/**
+ * Parse-layer contract (F10/F11, iid 260): a dropped entry warns with the combo
+ * name — a misconfigured window must stay visible in the logs instead of
+ * silently changing (or not changing) behavior. Fail-open: requests pass.
+ */
+function warnEntryDropped(comboName: string | undefined, mode: string, reason: string): void {
+  console.warn(
+    `[comboScheduleGate] combo "${comboName ?? "unknown"}": dropped ${mode} schedule entry — ` +
+      `${reason} (fail-open: window ignored, requests pass)`
+  );
+}
+
 /** One entry → QuotaSchedule-compatible shape; null when the entry is invalid. */
-function parseWindowEntry(mode: "allow" | "block", entry: unknown): ParsedWindow | null {
+function parseWindowEntry(
+  mode: "allow" | "block",
+  entry: unknown,
+  comboName?: string
+): ParsedWindow | null {
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
   const raw = entry as Record<string, unknown>;
   const days = parseDays(raw.days);
@@ -111,6 +130,18 @@ function parseWindowEntry(mode: "allow" | "block", entry: unknown): ParsedWindow
     endMinute <= 0 || endMinute > MINUTES_PER_DAY
   )
     return null;
+  // F10 (iid 260): start === end is a zero-length window by intent, but the
+  // upstream engine reads end <= start as "wrap past midnight" — with days "*"
+  // that silently turns "12:00-12:00" into a 24h all-day ban (a real erroneous
+  // block). The operator cannot have meant that: drop the entry, warn, pass.
+  if (startMinute === endMinute) {
+    warnEntryDropped(
+      comboName,
+      mode,
+      `start === end (${startMinute}) is a zero window; the engine would wrap it into a 24h block`
+    );
+    return null;
+  }
   const timezone =
     typeof raw.timezone === "string" && raw.timezone.trim() ? raw.timezone.trim() : DEFAULT_TIMEZONE;
   return { mode, days, startMinute, endMinute, timezone };
@@ -121,7 +152,7 @@ function parseWindowEntry(mode: "allow" | "block", entry: unknown): ParsedWindow
  * upstream engine. Only valid entries survive; with none valid the gate is a
  * no-op (fail-open). Zero-window configs ({"block":[]}) also no-op.
  */
-function parseComboSchedule(rawSchedule: unknown): QuotaSchedule[] | null {
+function parseComboSchedule(rawSchedule: unknown, comboName?: string): QuotaSchedule[] | null {
   if (!rawSchedule || typeof rawSchedule !== "object" || Array.isArray(rawSchedule)) return null;
   const out: QuotaSchedule[] = [];
   let index = 0;
@@ -129,7 +160,7 @@ function parseComboSchedule(rawSchedule: unknown): QuotaSchedule[] | null {
     const rows = (rawSchedule as Record<string, unknown>)[mode];
     if (!Array.isArray(rows)) continue;
     for (const entry of rows) {
-      const w = parseWindowEntry(mode, entry);
+      const w = parseWindowEntry(mode, entry, comboName);
       if (!w) continue;
       // Only isScheduleActive/resolveActiveSchedule fields matter; the rest are
       // neutral fills required by the QuotaSchedule type.
@@ -176,16 +207,16 @@ export async function comboScheduleGateResponse(
   try {
     if (gateDisabledByEnv()) return null;
     const rawSchedule = (combo as { schedule?: unknown } | null | undefined)?.schedule;
-    const schedules = parseComboSchedule(rawSchedule);
+    const comboName =
+      combo && typeof (combo as { name?: unknown }).name === "string"
+        ? (combo as { name: string }).name
+        : "unknown-combo";
+    const schedules = parseComboSchedule(rawSchedule, comboName);
     if (!schedules) return null;
 
     const verdict = resolveActiveSchedule(schedules, nowMs);
     if (verdict.kind !== "closed") return null; // active | unscheduled → pass
 
-    const comboName =
-      combo && typeof (combo as { name?: unknown }).name === "string"
-        ? (combo as { name: string }).name
-        : "unknown-combo";
     const localNow = (() => {
       // Mirror localDayAndMinute via the verdict schedule's own tz (all our
       // windows carry the same DEFAULT_TIMEZONE unless configured otherwise).

@@ -40,6 +40,21 @@ async function gateCode(combo: unknown, nowMs: number): Promise<number | null> {
   return res ? res.status : null;
 }
 
+/** console.warn 收集器（同 combo-decision-trace.test.ts 惯例）；用完必须 restore。 */
+function stubWarn(): { calls: string[]; restore(): void } {
+  const calls: string[] = [];
+  const original = console.warn;
+  console.warn = ((...args: unknown[]) => {
+    calls.push(args.map(String).join(" "));
+  }) as typeof console.warn;
+  return {
+    calls,
+    restore: () => {
+      console.warn = original;
+    },
+  };
+}
+
 test("无 schedule 字段 → 放行（零回归合同）", async () => {
   assert.equal(await gateCode({ name: "max" }, FRI(14)), null);
   assert.equal(await gateCode({ name: "max", schedule: undefined }, FRI(14)), null);
@@ -138,8 +153,41 @@ test("fail-open：非法配置一律放行，绝不误禁", async () => {
   assert.equal(
     await gateCode(comboWith({ block: [{ days: "*", start: "12:00", end: "21:00", timezone: "Mars/Olympus" }] }), FRI(14)),
     null,
-    "未知 IANA tz 由 localDayAndMinute 回落服务器本地——合同=不抛错；本例回落 UTC 后 14:00BJ=06:00 局部不在窗 → 放行"
+    "未知 IANA tz 不透传（F11 起由 parse 层丢弃，见专用用例）→ 条目丢弃后无有效窗 → 放行"
   );
+});
+
+test("F10: start===end 零窗条目被丢弃＋warn——绝不静默变 24h 全天封禁（iid 260）", async () => {
+  // 旧引擎语义（end<=start 走 wrap）：days "*"+12:00-12:00 会变成全天封禁——
+  // 下面两个时刻按旧语义都必须拦；新合同=parse 层判非法 → 条目丢弃 → 无有效窗 → 放行。
+  const hhmm = comboWith({ block: [{ days: "*", start: "12:00", end: "12:00" }] });
+  const numeric = comboWith({ block: [{ days: "*", startMinute: 720, endMinute: 720 }] });
+  const { calls, restore } = stubWarn();
+  try {
+    assert.equal(await gateCode(hhmm, FRI(14)), null, "HH:MM 形式 start===end → 放行");
+    assert.equal(await gateCode(hhmm, FRI(3)), null, "凌晨 3 点也放行（旧语义会全天封禁）");
+    assert.equal(await gateCode(numeric, FRI(14)), null, "startMinute/endMinute 数值形式同样丢弃");
+    assert.equal(calls.length, 3, "每个被丢弃条目恰一条 warn");
+    assert.match(calls[0], /\[comboScheduleGate\] combo "promax"/, "warn 带模块标签与 combo 名");
+    assert.match(calls[0], /start === end/, "warn 说明丢弃原因");
+    assert.match(calls[2], /start === end \(720\)/);
+    // 邻近合法窗不受伤：12:00–21:00 仍诚实拦（start<end 不受 F10 影响）
+    const healthy = comboWith({ block: [{ days: "*", start: "12:00", end: "21:00" }] });
+    assert.notEqual(await gateCode(healthy, FRI(14)), null, "合法窗照常拦截");
+    assert.equal(calls.length, 3, "合法窗不产生 warn");
+  } finally {
+    restore();
+  }
+});
+
+test("fail-open 顶层 catch 不回归：意外抛错仍放行，绝不新增故障模式", async () => {
+  const evil = {
+    name: "evil",
+    get schedule(): unknown {
+      throw new Error("simulated config explosion");
+    },
+  };
+  assert.equal(await gateCode(evil, FRI(14)), null, "throwing getter → 顶层 catch → null 放行");
 });
 
 test("kill switch：OMNIROUTE_COMBO_SCHEDULE_GATE=off 整体旁路", async () => {
