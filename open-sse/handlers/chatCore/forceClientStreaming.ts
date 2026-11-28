@@ -19,15 +19,14 @@
  * handle SSE.
  */
 
+import { isEnvFlagOn } from "../../utils/envFlag.ts";
+
 const FORCE_CLIENT_STREAMING_ENV = "OMNIROUTE_FORCE_CLIENT_STREAMING";
 
 export function isForceClientStreamingEnabled(
   env: { [k: string]: string | undefined } = process.env
 ): boolean {
-  const v = env[FORCE_CLIENT_STREAMING_ENV];
-  if (typeof v !== "string") return false;
-  const n = v.trim().toLowerCase();
-  return n === "1" || n === "true" || n === "on";
+  return isEnvFlagOn(env[FORCE_CLIENT_STREAMING_ENV]);
 }
 
 /**

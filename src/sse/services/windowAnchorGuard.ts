@@ -50,13 +50,13 @@
  */
 
 import { cooldownUntilMs } from "@omniroute/open-sse/services/accountFallback.ts";
+import { isEnvFlagOn } from "@omniroute/open-sse/utils/envFlag.ts";
 import { localDayAndMinute } from "@/lib/quota/schedules";
 import { isAutomatedTestProcess } from "@/shared/utils/testProcess";
 
 const LOG_PREFIX = "[WindowAnchorGuard]";
 const DEFAULT_TICK_MS = 60 * 1000;
 const MIN_TICK_MS = 5 * 1000;
-const TRUE_ENV_VALUES = new Set(["1", "true", "yes", "on"]);
 
 /** Default providers under anchor protection (GLM 5h session window). */
 const DEFAULT_PROVIDERS = "glm-cn";
@@ -101,7 +101,7 @@ function getGuardState() {
 
 function isEnvFlagEnabled(name: string): boolean {
   const value = typeof process !== "undefined" ? process.env[name] : undefined;
-  return !!value && TRUE_ENV_VALUES.has(value.trim().toLowerCase());
+  return isEnvFlagOn(value);
 }
 
 function isBuildProcess(): boolean {
