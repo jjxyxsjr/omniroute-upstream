@@ -64,7 +64,7 @@ test("producer: zero-byte hang → anyByteAt null + header 'none' + typed 504", 
   assert.equal(result.anyByteAt, null, "zero bytes ever → explicit null, not undefined");
   const response = (result as { response?: Response }).response;
   assert.equal(response?.status, 504);
-  assert.equal(response?.headers.get("X-OmniRoute-Any-Byte-At"), "none");
+  assert.equal(response?.headers.get(ANY_BYTE_AT_HEADER), "none");
   assert.equal(response?.headers.get("Retry-After"), "1");
 });
 
@@ -83,7 +83,7 @@ test("producer: ping-only stream → anyByteAt timestamp + header carries it", a
     "ping byte timestamp survives (nnd.20 bound: not a far-future stamp)"
   );
   const response = (result as { response?: Response }).response;
-  const headerValue = response?.headers.get("X-OmniRoute-Any-Byte-At");
+  const headerValue = response?.headers.get(ANY_BYTE_AT_HEADER);
   assert.match(
     String(headerValue),
     /^\d+$/,

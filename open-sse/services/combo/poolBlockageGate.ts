@@ -98,11 +98,15 @@ function sleepAbortable(ms: number, signal?: AbortSignal | null): Promise<boolea
  * across those calls so total park time stays under the cap.
  *
  * ⚠️ 语义更正（iid 260 R1 评审）：实现与上行注释不符——本 gate 是
- * per-invocation 的（comboAttemptLoop 在每次 dispatchWithCooldownRetry 重入
- * 时新建），redispatch 是递归新调用 → 预算每轮重置为满 capMs，无跨轮总上限
- * （旧 .53 waiter 有共享预算＋maxAttempts 双界）。当前生产三旋钮未设＝
+ * per-invocation 的（redispatch 是递归新调用 → 预算每轮重置为满 capMs，无跨轮
+ * 总上限；旧 .53 waiter 有共享预算＋maxAttempts 双界）。当前生产三旋钮未设＝
  * disabled，差异不可达；若将来显式设 OMNIROUTE_POOL_WAIT_CAP_MS，须先过
  * 四象限并在此实现真跨轮共享预算。
+ *
+ * 分支注记（iid 260 R4 评审）：本分支（feat/antipattern-cleanup）的
+ * comboAttemptLoop 尚未接线本 gate——生产路径仍是 :655-671 的内联 past-cap
+ * 块；接线形态见 feat/pool-gate-consolidation（8111b17274），该分支合并后
+ * 本注自动消解。
  */
 export function createPoolBlockageGate(args: {
   comboName: string;
