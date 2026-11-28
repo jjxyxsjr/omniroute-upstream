@@ -33,7 +33,6 @@ import {
 import { providerAllowsOptionalApiKey } from "@/shared/constants/providers";
 import { shouldUseApiKeyConnectionTest } from "./webSessionTestDispatch";
 import { testCodexAppServerConnection, makeDiagnosis } from "./codexAppServerHealth";
-import { testArkPlanConnection } from "./arkPlanHealth";
 import { getSharedConnectionTestDebounce } from "@/lib/connectionTestDebounce";
 import { persistConnectionTestHealth } from "./connectionTestHealth";
 import { lockModelIfPerModelQuota } from "@omniroute/open-sse/services/accountFallback.ts";
@@ -1039,15 +1038,6 @@ async function runConnectionTest(
   // connection down. Returns null for non-app-server connections (fall through).
   const appServerResult = await testCodexAppServerConnection(connection);
 
-  // nnd.35 #97 (replay of #18, dropped by the 51 merge in b2be9e08d3): Ark plan
-  // nodes (volces.com/api/{coding,plan}) fall through to a BILLED POST
-  // /v1/messages probe in the generic validator (their /models 404s) — the
-  // hourly sweep kept the plan active around the clock and polluted the 5h
-  // window's first-request anchor (docs/201). A positively-successful V4
-  // control-plane quota probe is non-billed and proves plan + AK/SK + network
-  // in one call — short-circuit valid. Returns null on anything else.
-  const arkPlanResult = await testArkPlanConnection(connection);
-
   if ((runtime as any)?.diagnosis) {
     result = {
       valid: false,
@@ -1058,10 +1048,6 @@ async function runConnectionTest(
   } else if (appServerResult) {
     result = await runWithProxyContext(proxyInfo?.proxy || null, () =>
       Promise.resolve(appServerResult)
-    );
-  } else if (arkPlanResult) {
-    result = await runWithProxyContext(proxyInfo?.proxy || null, () =>
-      Promise.resolve(arkPlanResult)
     );
   } else if (shouldUseApiKeyConnectionTest(connection.authType, provider)) {
     const enrichedConnection = validationModelId
