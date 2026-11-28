@@ -79,6 +79,8 @@ git fetch origin            # ⚠️ 远端名是 origin（无 upstream 远端�
 
 上游把根 AGENTS.md 当贡献者参考文档，多个 docs-sync 门禁（`scripts/check/check-docs-counts-sync.mjs`、`tests/unit/routing-strategy-docs-sync-15159.test.ts`）在本文件锚定代码实测数字。本文件是 fork 运维指南，不承载上游贡献者内容，但锚点行必须保留且与代码同步（上游无错公理）——**每次合并上游/数字变动后随迁移计数一起更新**（nnd.48 起；数字正源=代码/`docs/reference/PROVIDER_REFERENCE.md`，本段只做镜像）：
 
-- **OmniRoute** — unified AI proxy/router. One endpoint, LLM providers (count: `npm run facts`), auto-fallback.
-- **Combo routing** (`open-sse/services/combo.ts`): public strategies (count: `npm run facts`). Full strategy table: `docs/routing/AUTO-COMBO.md`.
-- Auto-Combo — `docs/routing/AUTO-COMBO.md`
+- **OmniRoute** — unified AI proxy/router. One endpoint, hundreds of LLM providers, auto-fallback.
+- **Combo routing** (`open-sse/services/combo.ts`): the public strategies are `ROUTING_STRATEGY_VALUES` in `src/shared/constants/routingStrategies.ts` (`quota-share` is internal).
+- Auto-Combo (scoring factors, strategy table) — `docs/routing/AUTO-COMBO.md`
+
+锚点契约（2026-11-29 勘正，nnd.51 研究实测）：上面三行须与上游 AGENTS.md 对应行**逐字同源**——上游自 2026-11-13「phase 2」起，agent 指令文件一律**不带派生计数、不列策略清单，只指向注册表**（`tests/unit/routing-strategy-docs-sync-15159.test.ts` 的 DOC-01 逐字断言这三行；nnd.49 起 fork 沿用旧式"count: npm run facts"写法，该测试在 fork 上一直是 1 红）。每次合并上游后对照上游同三行。
