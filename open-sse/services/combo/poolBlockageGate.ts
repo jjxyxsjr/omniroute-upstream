@@ -129,11 +129,6 @@ function sleepAbortable(ms: number, signal?: AbortSignal | null): Promise<boolea
  * 总上限；旧 .53 waiter 有共享预算＋maxAttempts 双界）。当前生产三旋钮未设＝
  * disabled，差异不可达；若将来显式设 OMNIROUTE_POOL_WAIT_CAP_MS，须先过
  * 四象限并在此实现真跨轮共享预算。
- *
- * 分支注记（iid 260 R4 评审）：本分支（feat/antipattern-cleanup）的
- * comboAttemptLoop 尚未接线本 gate——生产路径仍是 :655-671 的内联 past-cap
- * 块；接线形态见 feat/pool-gate-consolidation（8111b17274），该分支合并后
- * 本注自动消解。
  */
 export function createPoolBlockageGate(args: {
   comboName: string;
