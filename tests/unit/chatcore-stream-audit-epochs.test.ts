@@ -85,9 +85,28 @@ test("audit sources are DIFFERENT events: output epoch trails the first forwarde
   );
   // And the persisted pair (dispatch → first output) separates by
   // construction: dispatch precedes even the transform construction.
+  // iid 260 ⑰：原 `auditDelta >= 80` 形如真实时差上界，实则被上一条断言
+  // 算术蕴含——auditDelta = forwardToOutput + (firstForward−firstByte) + 60，
+  // 单调钟下 (firstForward−firstByte) ≥ 0，而 forwardToOutput ≥ 30 已在
+  // 上文以真实 45ms 帧距断言，故 auditDelta ≥ 90 恒成立（80 永远不可能
+  // 独立失败）。改为确定性派生断言：dispatch 相对首字节至少提前 60ms 且
+  // auditDelta 至少等于"实测转发距 + 60"——语义不变、不额外要求真实
+  // 时间余量，也不改成假钟（本文件头部明言禁同时刻 mock，闸的是真实
+  // 帧距，注入钟会废掉它的立身之本）。
   const fakeDispatchEpoch = epochs.firstByteEpochMs! - 60;
   const auditDelta = epochs.firstOutputEpochMs! - fakeDispatchEpoch;
-  assert.ok(auditDelta >= 80, `dispatch→output must be ≥80ms, got ${auditDelta}ms`);
+  // R2 评审修正：原式 `auditDelta >= forwardToOutput + 60` 在单调钟下等价于
+  // `(firstForward−firstByte) ≥ 0`，形似时差上界实则近乎恒真。改为明示形：
+  // ① 钟不回退（firstForward ≥ firstByte）；② dispatch 偏移恰为 60ms。
+  assert.ok(
+    epochs.firstForwardEpochMs! >= epochs.firstByteEpochMs!,
+    `firstForward (${epochs.firstForwardEpochMs}) must not precede firstByte (${epochs.firstByteEpochMs})`
+  );
+  assert.equal(
+    auditDelta,
+    forwardToOutput + (epochs.firstForwardEpochMs! - epochs.firstByteEpochMs!) + 60,
+    "auditDelta must be the exact composition: forward gap + dispatch offset (+60ms)"
+  );
 
   const sample = streamTimingChunkSample(stream);
   assert.ok(sample, "chunk sample present for a multi-frame stream");

@@ -106,8 +106,15 @@ export async function findEarliestPlannedBlackout(
         }
       }
     }
-  } catch {
-    return null; // best-effort by design: terminal-error construction must never throw
+  } catch (err) {
+    // Best-effort by design: terminal-error construction must never throw.
+    // A silent null here falls back to the legacy empty-pool exit instead of
+    // the honest-429 contract, so the failure is not allowed to be invisible.
+    console.warn(
+      "[plannedBlackoutGate] earliest-wall scan failed — falling back to legacy empty-pool exit:",
+      err instanceof Error ? err.message : err
+    );
+    return null;
   }
   return earliestIso ? { untilIso: earliestIso, provider: earliestProvider } : null;
 }

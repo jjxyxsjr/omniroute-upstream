@@ -126,7 +126,14 @@ export async function selectLastResortTarget(
           | Record<string, unknown>
           | null
           | undefined;
-      } catch {
+      } catch (err) {
+        // A failed read must not silently downgrade the ban check into "no
+        // ban" — that would let a walled account through the last-resort
+        // gate. Keep the fail-soft behavior but leave a trace.
+        console.warn(
+          "[lastResortDispatch] connection read failed — treating as unbanned this round:",
+          err instanceof Error ? err.message : err
+        );
         connection = null;
       }
       const rawUntil = connection?.rateLimitedUntil;

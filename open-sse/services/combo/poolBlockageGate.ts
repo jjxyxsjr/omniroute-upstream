@@ -96,12 +96,30 @@ function sleepAbortable(ms: number, signal?: AbortSignal | null): Promise<boolea
  * Per-request gate. `parkFor` may be called multiple times across combo
  * setTry re-entries (each re-entry re-evaluates); the wait budget is shared
  * across those calls so total park time stays under the cap.
+ *
+ * ⚠️ 语义更正（iid 260 R1 评审）：实现与上行注释不符——本 gate 是
+ * per-invocation 的（redispatch 是递归新调用 → 预算每轮重置为满 capMs，无跨轮
+ * 总上限；旧 .53 waiter 有共享预算＋maxAttempts 双界）。当前生产三旋钮未设＝
+ * disabled，差异不可达；若将来显式设 OMNIROUTE_POOL_WAIT_CAP_MS，须先过
+ * 四象限并在此实现真跨轮共享预算。
+ *
+ * 分支注记（iid 260 R4 评审）：本分支（feat/antipattern-cleanup）的
+ * comboAttemptLoop 尚未接线本 gate——生产路径仍是 :655-671 的内联 past-cap
+ * 块；接线形态见 feat/pool-gate-consolidation（8111b17274），该分支合并后
+ * 本注自动消解。
  */
 export function createPoolBlockageGate(args: {
   comboName: string;
   log?: GateLog;
   signal?: AbortSignal | null;
   env?: Record<string, string | undefined>;
+  /** Test seam (iid 260 ⑰): injectable clock. Default = Date.now. A fake clock
+   * must be advanced by the injected wait (below) or the poll loop spins. */
+  now?: () => number;
+  /** Test seam (iid 260 ⑰): injectable abortable wait. Default = the real
+   * setTimeout-based sleepAbortable; resolves `true` on natural wake, `false`
+   * on client abort. Omitted args keep byte-identical production behavior. */
+  wait?: (ms: number, signal?: AbortSignal | null) => Promise<boolean>;
 }): {
   parkFor: (earliestReadyAtMs: number | null) => Promise<PoolGateDecision>;
   /** True if at least one park happened (for logging/observability). */
@@ -112,6 +130,8 @@ export function createPoolBlockageGate(args: {
   const comboName = args.comboName;
   const log = args.log ?? null;
   const signal = args.signal ?? null;
+  const nowMs = args.now ?? Date.now;
+  const wait = args.wait ?? sleepAbortable;
   let budgetLeftMs = capMs;
   let parked = false;
 
@@ -124,7 +144,7 @@ export function createPoolBlockageGate(args: {
   const parkFor = async (earliestReadyAtMs: number | null): Promise<PoolGateDecision> => {
     if (capMs <= 0) return "timeout";
     if (earliestReadyAtMs == null || !Number.isFinite(earliestReadyAtMs)) return "timeout";
-    const remaining = earliestReadyAtMs - Date.now();
+    const remaining = earliestReadyAtMs - nowMs();
     if (remaining > budgetLeftMs) return "timeout";
     const cur = parkedPerCombo.get(comboName) ?? 0;
     if (cur >= parkMax) {
@@ -146,18 +166,18 @@ export function createPoolBlockageGate(args: {
       // Poll slices: wake early for abort + pick up cap-slot releases whose
       // readyAt is unknown (the skip site reports a 1s poll signal).
       while (true) {
-        const left = earliestReadyAtMs - Date.now();
+        const left = earliestReadyAtMs - nowMs();
         if (left <= 0) break;
         const slice = Math.min(left, PARK_POLL_SLICE_MS, budgetLeftMs);
         if (slice <= 0) break;
-        const sliceStart = Date.now();
-        const woke = await sleepAbortable(slice, signal);
-        budgetLeftMs = Math.max(0, budgetLeftMs - (Date.now() - sliceStart));
+        const sliceStart = nowMs();
+        const woke = await wait(slice, signal);
+        budgetLeftMs = Math.max(0, budgetLeftMs - (nowMs() - sliceStart));
         if (!woke) return "abort";
-        if (earliestReadyAtMs - Date.now() <= 0) break;
+        if (earliestReadyAtMs - nowMs() <= 0) break;
         if (budgetLeftMs <= 0) break;
       }
-      const ready = earliestReadyAtMs - Date.now() <= 0;
+      const ready = earliestReadyAtMs - nowMs() <= 0;
       if (!ready && budgetLeftMs <= 0) return "timeout";
       log?.info?.("COMBO", `Pool gate woke for ${comboName} — redispatching`);
       return "redispatch";

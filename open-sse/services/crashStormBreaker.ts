@@ -16,6 +16,8 @@
  *   OMNIROUTE_CRASH_STORM_WINDOW_MS  滑窗毫秒（默认 300000=5 分钟）
  */
 
+import { HEDGE_SUPERSEDED_PATTERN } from "../utils/hedgeSentinel.ts";
+
 const MAX_TRACKED_SIGNATURES = 256;
 const MAX_SAMPLES_PER_KEY = 64;
 const SIGNATURE_MAX_LEN = 120;
@@ -74,7 +76,7 @@ export function recordCrashFailure(
   // CRASH_STORM_OPEN while sibling streams were succeeding), which pushed
   // traffic onto quota-walled ark accounts and leaked raw 429s. Excluded by
   // text, not by status — targetTimeoutRunner's null-body 599 stays counted.
-  if (/superseded by hedge/i.test(String(message ?? ""))) return;
+  if (HEDGE_SUPERSEDED_PATTERN.test(String(message ?? ""))) return;
   const signature = normalizeCrashSignature(message);
   if (!signature) return;
 

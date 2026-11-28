@@ -15,16 +15,21 @@
  * back to the default (on) — nnd.18 convention: a typo'd env must never
  * silently flip behavior.
  */
+import { resolveEnvFlag } from "../../utils/envFlag.ts";
+
 export function resolveForceUpstreamStreaming(
   env: Record<string, string | undefined> = process.env
 ): boolean {
-  const raw = env.OMNIROUTE_FORCE_UPSTREAM_STREAM;
-  if (raw == null || raw.trim() === "") return true;
-  const value = raw.trim().toLowerCase();
-  if (value === "0" || value === "false" || value === "off") return false;
-  if (value === "1" || value === "true") return true;
-  console.warn(
-    `[forceUpstreamStreaming] OMNIROUTE_FORCE_UPSTREAM_STREAM="${raw.trim()}" not recognized (use 1/true or 0/false/off) — defaulting to ON`
-  );
+  const resolution = resolveEnvFlag(env.OMNIROUTE_FORCE_UPSTREAM_STREAM);
+  if (resolution === "off") return false;
+  if (resolution === "unset") {
+    const raw = env.OMNIROUTE_FORCE_UPSTREAM_STREAM;
+    if (raw != null && raw.trim() !== "") {
+      console.warn(
+        `[forceUpstreamStreaming] OMNIROUTE_FORCE_UPSTREAM_STREAM="${raw.trim()}" not recognized (use 1/true/on or 0/false/off) — defaulting to ON`
+      );
+    }
+    return true;
+  }
   return true;
 }

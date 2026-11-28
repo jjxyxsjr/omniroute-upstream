@@ -41,7 +41,6 @@ import {
 } from "@omniroute/open-sse/services/accountFallback/antiAvalanche.ts";
 import { estimateTokens } from "@omniroute/open-sse/services/contextManager.ts";
 import { maybeForceClientStreaming } from "@omniroute/open-sse/handlers/chatCore/forceClientStreaming";
-import { createLifecycle, markFailed } from "@omniroute/open-sse/handlers/chatCore/requestLifecycle";
 import { getCodexPlanType } from "@omniroute/open-sse/services/codexPlanEligibility.ts";
 import { getCombo, getComboForModel, getModelInfo } from "../services/model";
 import { stripContextWindowSuffix } from "@omniroute/open-sse/services/model.ts";
@@ -236,7 +235,6 @@ import {
   registerCodexQuotaFetcher,
 } from "@omniroute/open-sse/services/codexQuotaFetcher.ts";
 import { registerBailianCodingPlanQuotaFetcher } from "@omniroute/open-sse/services/bailianQuotaFetcher.ts";
-import { registerArkPlanQuotaFetcher } from "@omniroute/open-sse/services/arkQuotaFetcher.ts";
 import { registerQwenTokenPlanQuotaFetcher } from "@omniroute/open-sse/services/qwenTokenPlanQuotaFetcher.ts";
 import { registerCrofUsageFetcher } from "@omniroute/open-sse/services/crofUsageFetcher.ts";
 import { registerDeepseekQuotaFetcher } from "@omniroute/open-sse/services/deepseekQuotaFetcher.ts";
@@ -279,14 +277,6 @@ registerQuotaTrackersBatch();
 // This hooks into the quotaPreflight + quotaMonitor systems so that combos
 // can proactively switch accounts before quota is exhausted.
 registerBailianCodingPlanQuotaFetcher();
-
-// Register the Volcengine Ark Coding/Agent Plan quota fetcher (fork patch 012).
-// Control-plane OpenAPI (GetCodingPlanUsage / GetAFPUsage) with Volcengine
-// Signature V4 — credentials live on the connection (providerSpecificData,
-// enc:v1-encrypted) or the VOLC_ARK_* env fallback. Registering a fetcher for
-// the custom anthropic-compatible Ark node ALSO unblocks reset-aware
-// connection expansion (providers without fetchers expand to bare targets).
-registerArkPlanQuotaFetcher();
 
 // Register the Qwen Cloud / Model Studio personal Token Plan fetcher (#9603).
 // Cookie-authenticated console gateway — 5-hour + weekly sliding windows.
@@ -911,15 +901,8 @@ async function handleChatImplementation(
       true;
   }
 
-  // #116: create lifecycle tracker at admission boundary
-  const lifecycle = createLifecycle(
-    reqId || `req-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    { user: apiKeyInfo?.name || "unknown", model: typeof body?.model === "string" ? body.model : "unknown" }
-  );
-
   const admissionRejection = await admissionContext.acquire(apiKeyInfo?.id, { signal }, body);
   if (admissionRejection) {
-    markFailed(lifecycle, `admission rejected: ${admissionRejection.status}`);
     void logAdmissionRejection(admissionRejection, {
       path: new URL(request.url).pathname,
       model: typeof body?.model === "string" && body.model ? body.model : "-",
