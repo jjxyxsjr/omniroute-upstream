@@ -250,6 +250,25 @@ test("wiring: resolveForceUpstreamStreaming imported and resolved in chatCore", 
   );
 });
 
+// ── 13. comboScheduleGate → combo.ts（iid 258，:17 import；:853 handleComboChat entry hook）
+// 与 §5 plannedBlackoutGate 同宿主同模（新文件＋入口枢轴）：import＋入口两行 hook 双锚
+// （调用＋命中即 return）。import 行尾带 `// iid 258` 注释——锚只认到分号，行尾注释/空白不锚。
+// fail-open 是模块内语义（解析失败/异常放行＋env 总开关 OMNIROUTE_COMBO_SCHEDULE_GATE=off），
+// 守卫锚的是"接线在"，不是"必须拦截"（同 §7 口径）。
+test("wiring: comboScheduleGate import + handleComboChat entry hook in combo", () => {
+  const src = read("../../open-sse/services/combo.ts");
+  assert.match(
+    src,
+    /import \{\s*comboScheduleGateResponse\s*\} from "\.\/combo\/comboScheduleGate\.ts";/,
+    "组合级时间窗（iid 258，promax 12:00–21:00 封禁）失效，高峰照放行"
+  );
+  assert.match(
+    src,
+    /const scheduleGateResponse =\s*await comboScheduleGateResponse\(options\.combo\);\s*if \(scheduleGateResponse\) return scheduleGateResponse;/,
+    "时间窗闸 import 在而调用不在＝断线形态，封禁窗不生效"
+  );
+});
+
 // ── 新工具自身的消费守卫（R2 评审补盲区）────────────────────────────
 // envFlag / hedgeSentinel 是本战役新增的单源工具——如果有人回退到内联
 // 解析/内联文案，单源化就无声失效。这里锚的是"消费方 import 行"。
