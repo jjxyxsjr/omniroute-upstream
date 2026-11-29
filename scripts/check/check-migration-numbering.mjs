@@ -235,9 +235,9 @@ export function findMigrationAnomalies(filenames, knownDuplicates, knownGaps, op
   const versions = [...legacyVersions].map((v) => parseInt(v, 10)).sort((a, b) => a - b);
   const gaps = [];
   // nnd.48 DR: fork stacked 9xxx series — nnd.47 #241 renumbered the fork's
-  // former 213-216 migrations into 9213-9216 (registered in
-  // RENAMED_MIGRATION_COMPATIBILITY, src/lib/db/migrationRunner/constants.ts)
-  // to defuse upstream slot collisions. Those files are a separate numbering
+  // former 213-216 migrations into 9xxx (9213-9216 then; 9214-9216 retired in
+  // nnd.52 as duplicates of upstream 163/195/223) to defuse upstream slot
+  // collisions. Those files are a separate numbering
   // series: the min..max sweep must not count the span between the upstream
   // series and the fork 9xxx series as thousands of gaps. Each series is
   // swept independently (KNOWN_GAPS applies within the upstream series as

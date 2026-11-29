@@ -85,8 +85,8 @@ const HIGHEST_LEGACY = REAL_VERSIONS.filter((version) => /^\d{3}$/.test(version)
   .sort()
   .at(-1)!;
 /**
- * nnd.49 (v3.8.54 merge): the fork's stacked 9xxx series (9213-9216, iid 241
- * renumber) sits numerically BETWEEN the frozen legacy set and the timestamped
+ * nnd.49 (v3.8.54 merge): the fork's stacked 9xxx series (9213-9216 at the
+ * time, iid 241 renumber; only 9213 since nnd.52) sits numerically BETWEEN the frozen legacy set and the timestamped
  * files — so the element right before the first timestamp is the fork tail on
  * fork trees, or the legacy top on upstream-only trees.
  */

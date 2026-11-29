@@ -214,8 +214,8 @@ test("the real migrations directory keeps its legacy text order, timestamps afte
     .sort()
     .filter((file) => /^(\d+)_(.+)\.sql$/.test(file));
   const legacyTextOrder = migrationFiles.filter((file) => /^\d{3}_/.test(file));
-  // nnd.49 (v3.8.54 merge): the fork's stacked 9xxx series (9213-9216, iid 241
-  // renumber) is a THIRD prefix class — exactly four digits >= 9000. Numeric
+  // nnd.49 (v3.8.54 merge): the fork's stacked 9xxx series (9213-9216 at the
+  // time, iid 241 renumber; only 9213 since nnd.52) is a THIRD prefix class — exactly four digits >= 9000. Numeric
   // order puts it between the frozen legacy set and the timestamped files.
   const forkTextOrder = migrationFiles.filter((file) => /^9\d{3}_/.test(file));
   // Same-length digit prefixes: text order IS numeric order among the timestamped files.

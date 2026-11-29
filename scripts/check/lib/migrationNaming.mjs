@@ -36,8 +36,8 @@ export const LEGACY_MIGRATION_MIN = 1;
 export const LEGACY_MIGRATION_RE = /^(\d{3})_(.+)\.sql$/;
 
 // nnd fork (nnd.49 / v3.8.54 merge): the fork keeps a STACKED 9xxx series in
-// src/lib/db/migrations/ (9213-9216, nnd.47 iid 241 renumber, registered in
-// RENAMED_MIGRATION_COMPATIBILITY) — exactly 4 digits starting with 9, i.e.
+// src/lib/db/migrations/ (9213 since nnd.52, the iid 241 renumber; its ledger entry
+// is in RENAMED_MIGRATION_COMPATIBILITY) — exactly 4 digits starting with 9, i.e.
 // numbers >= 9000 that upstream's frozen 001-241 series will never reach.
 // Without this branch the classifier rejects them as "prefix-length" and the
 // numbering gate (and the tests that run the classifier over the real
