@@ -223,8 +223,6 @@ export function createStreamingResponse(sourceFormat, model, text?: string) {
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache",
         Connection: "keep-alive",
-        "X-Accel-Buffering": "no",
-        "X-Accel-Buffering": "no",
         // Synthetic SSE built here bypasses the central response-header path,
         // so carry the no-buffering instruction explicitly.
         "X-Accel-Buffering": "no",
