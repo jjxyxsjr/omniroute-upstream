@@ -654,13 +654,6 @@ function isNearBoundaryOverrideReject(
   return requirements.requiredContextTokens <= override * OVERRIDE_REJECT_TRUST_MARGIN;
 }
 
-// 011 (nnd.12, DR 续): output_tokens left this set — an oversized max_tokens
-// is clamped to the model's registered cap by the request translators (see
-// claude-to-openai / openai-to-claude + #54 learned caps) instead of
-// hard-dropping the target, so a fat max_tokens request keeps its fallback
-// ladder. It stays a (soft) compatibility signal. Upstream .53's media hard
-// reasons (audio/video/pdf/file) are ABSORBED — same direction as our 2e/2f
-// media guardrails.
 const HARD_COMPAT_REASONS = new Set([
   "tools",
   "vision",
@@ -669,6 +662,7 @@ const HARD_COMPAT_REASONS = new Set([
   "pdf",
   "file",
   "structured_output",
+  "output_tokens",
 ]);
 
 /**

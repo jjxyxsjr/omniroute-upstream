@@ -164,13 +164,8 @@ test("a sole survivor that fits once sized does not pull hard-rejected targets b
 });
 
 test("without the advisory the context check still counts the full max_tokens", async () => {
-  // nnd.48 DR (patch 011/nnd.12): output_tokens is a SOFT compatibility signal
-  // in the fork — an oversized max_tokens never drops a target (translators
-  // clamp to the model's registered cap), so `limited` is DEMOTED, not removed.
-  // Its context verdict still counts toward tiering: only the full requested
-  // budget (125k input + 131k > 200k window) makes it too small, demoting it
-  // behind the known-compatible `big` and the uncatalogued target. Under
-  // advisory=true the same target would keep its declared place.
+  // `limited` is dropped for its output limit either way. Its context verdict
+  // still counts toward tiering, and only the full budget makes it too small.
   saveModelsDevCapabilities({
     "tier-strict": {
       limited: capabilityEntry(200_000, 64_000),
@@ -180,7 +175,6 @@ test("without the advisory the context check still counts the full max_tokens", 
   assert.deepEqual(await orderFor("tier-strict", ["uncatalogued", "limited", "big"], {}, false), [
     "tier-strict/big",
     "tier-strict/uncatalogued",
-    "tier-strict/limited",
   ]);
 });
 

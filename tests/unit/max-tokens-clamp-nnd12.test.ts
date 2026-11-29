@@ -4,10 +4,13 @@
  * registered ceiling (e.g. 200000 vs glm-5.3-flash's 131072) got its only
  * combo target filtered out (output_tokens hard-compat failure) and surfaced
  * a 400 capability_mismatch — the request could have been served with the
- * ceiling. Now: the capability filter keeps the target, and the request
- * translators clamp max_tokens to the resolved cap (same shape the Gemini and
- * Kiro translators already use). High-cap models (ark 1M non-thinking lanes)
- * are unaffected.
+ * ceiling. High-cap models (ark 1M non-thinking lanes) are unaffected.
+ *
+ * nnd.51: 011 retired → upstream outputLimitPolicy + global setting
+ * outputLimitAdvisory=true. Part a (output_tokens kept out of the fork's
+ * HARD_COMPAT_REASONS) is gone: the filter follows upstream again — an
+ * oversized max_tokens drops the target unless the advisory is on (test 1).
+ * The translator clamps (tests 2–4) stay.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -50,22 +53,31 @@ function target(modelStr: string) {
 
 const noopLog = { info() {}, warn() {}, error() {}, debug() {} };
 
-test("011 an oversized max_tokens no longer hard-drops the only target", () => {
+// nnd.51: 011 retired → upstream outputLimitPolicy + global setting outputLimitAdvisory=true
+test("011 retired (nnd.51): oversized max_tokens keeps the only target under the advisory", () => {
   const body = {
     model: "pro",
     max_tokens: 200_000,
     stream: true,
     messages: [{ role: "user", content: "hello" }],
   };
-  const kept = filterTargetsByRequestCompatibility(
-    [target("glm-cn/glm-5.3-flash")],
-    body,
-    noopLog
+  const only = [target("glm-cn/glm-5.3-flash")];
+
+  // Upstream default / strict mode: output_tokens is a hard compatibility reason.
+  assert.deepEqual(
+    filterTargetsByRequestCompatibility(only, body, noopLog),
+    [],
+    "without the advisory the only target is dropped"
   );
+
+  // What the combo resolver passes down once the global setting is true.
+  const kept = filterTargetsByRequestCompatibility(only, body, noopLog, undefined, {
+    outputLimitAdvisory: true,
+  });
   assert.deepEqual(
     kept.map((t) => t.modelStr),
     ["glm-cn/glm-5.3-flash"],
-    "the target survives — the translator clamps instead of the filter rejecting"
+    "the target survives — the output budget is clamped downstream instead of the filter rejecting"
   );
 });
 
