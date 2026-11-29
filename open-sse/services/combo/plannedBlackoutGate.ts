@@ -122,8 +122,8 @@ export async function findEarliestPlannedBlackout(
  * The planned-blackout honest gate for the empty-pool exit. Returns a 429 with
  * Retry-After + the recovery moment (Beijing) when the pool was emptied by a
  * planned blackout, or null when it was not (caller keeps its legacy 404).
- * Mirrors the semantics of comboAttemptLoop's all-targets-skipped exit (#89
- * exit B): standard Retry-After header, diagnostics body, recovery hint.
+ * Mirrors the semantics of the blocked-pool exit in poolBlockageExit.ts (#89):
+ * standard Retry-After header, diagnostics body, recovery hint.
  */
 export async function buildPlannedBlackoutResponse(combo: ComboLike): Promise<Response | null> {
   const blackout = await findEarliestPlannedBlackout(combo);

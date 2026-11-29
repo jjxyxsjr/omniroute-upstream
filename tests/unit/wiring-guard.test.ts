@@ -56,18 +56,25 @@ test("wiring: quotaWallLockRestore replay wired in instrumentation-node", () => 
   );
 });
 
-// ── 3. lastResortDispatch → comboAttemptLoop.ts（#213，:61 import；exit A :702 / exit B :848）
-test("wiring: lastResortDispatch import + both exits in comboAttemptLoop", () => {
+// ── 3. lastResortDispatch → comboAttemptLoop.ts（exit B）＋ poolBlockageExit.ts（exit A）
+//      nnd.52 X5：exit A 随受阻池出口块迁入 poolBlockageExit.ts（随迁前例，非删断言）。
+test("wiring: lastResortDispatch import + both exits (B in the loop, A in poolBlockageExit)", () => {
   const src = read("../../open-sse/services/combo/comboAttemptLoop.ts");
   assert.match(
     src,
     /import \{ tryLastResortDispatch \} from "\.\/lastResortDispatch\.ts";/,
     "lastResortDispatch import 消失——A/B 两出口全哑"
   );
+  const exit = read("../../open-sse/services/combo/poolBlockageExit.ts");
   assert.match(
-    src,
+    exit,
     /await tryLastResortDispatch\(\{\s*state,\s*deps,\s*exit: "A",/,
-    "last-resort 出口 A（终态错误前）接线行消失"
+    "last-resort 出口 A（终态错误前）接线行消失（nnd.52 起在 poolBlockageExit.ts）"
+  );
+  assert.match(
+    exit,
+    /import \{ tryLastResortDispatch \} from "\.\/lastResortDispatch\.ts";/,
+    "poolBlockageExit.ts 的 lastResortDispatch import 消失——出口 A 全哑"
   );
   assert.match(
     src,
@@ -91,20 +98,38 @@ test("wiring: poolBlockageGate import + gate/parkFor + two exits in comboAttempt
     /const poolGate = createPoolBlockageGate\(\{\s*comboName: deps\.combo\.name,\s*log: deps\.log,\s*signal: deps\.signal,\s*\}\);/,
     "per-request gate 创建行消失——等待预算不再随请求存活（260⑱ 并桩拆桩回归）"
   );
+  const exit = read("../../open-sse/services/combo/poolBlockageExit.ts");
   assert.match(
-    src,
-    /const gateDecision = await poolGate\.parkFor\(earliestLockReadyAtMs\);/,
-    "parkFor 薄调用行消失——有界挂起机制与调用方断线（260⑱ 并桩拆桩回归）"
+    exit,
+    /const gateDecision = await gate\.parkFor\(earliestLockReadyAtMs\);/,
+    "parkFor 薄调用行消失——有界挂起机制与调用方断线（nnd.52 起在 poolBlockageExit.ts）"
   );
   assert.match(
-    src,
-    /errorResponseWithComboDiagnostics\(\s*resolveBlockedPoolStatus\(\),/,
+    exit,
+    /errorResponseWithComboDiagnostics\(resolveBlockedPoolStatus\(\), blockedMessage, diag, \{/,
     "受阻池诚实 429/503 出口（ALL_TARGETS_SKIPPED）未走 resolveBlockedPoolStatus"
   );
   assert.match(
     src,
     /const blockedPoolStatus = resolveBlockedPoolStatus\(\s*process\.env,\s*skippedRateLimitedUntil\s*\);/,
     "终局 #161 融合参（瞬态429/硬墙503＋显式 env 覆盖）未走 resolveBlockedPoolStatus 单源——env 双读回流"
+  );
+});
+
+// ── 4b. poolBlockageExit → comboAttemptLoop.ts（nnd.52 X5：93 行内联块 → 一处薄调用）
+//      attempt: extra 是形参名（模块侧读 attempt.evaluateGates）——写成简写 extra 会让四个
+//      "闸门启用"场景全红（pool-gate-combo-integration-30 B/C/C2/E），锚里一并钉死。
+test("wiring: parkForBlockedPool import + zero-attempt hook in comboAttemptLoop", () => {
+  const src = read("../../open-sse/services/combo/comboAttemptLoop.ts");
+  assert.match(
+    src,
+    /import \{ parkForBlockedPool \} from "\.\/poolBlockageExit\.ts";/,
+    "poolBlockageExit import 消失——受阻池闸门机制还在但循环再不调用（有界挂起全哑）"
+  );
+  assert.match(
+    src,
+    /if \(!state\.lastStatus && state\.recordedAttempts === 0\) \{\s*const parked = await parkForBlockedPool\(\{\s*state,\s*deps,\s*attempt: extra,\s*gate: poolGate,\s*redispatch: \(\) => dispatchWithCooldownRetry\(\{ state, deps, extra \}\),\s*\}\);\s*if \(parked\) return parked;/,
+    "受阻池零尝试钩子的调用形状变了（守卫/实参名/重派回调三者缺一即回归）"
   );
 });
 
@@ -314,6 +339,249 @@ describe("iid 260 新工具消费守卫（单源防回退）", () => {
         /=== "1"\s*\|\|\s*\w+(\.\w+)*\s*===\s*"true"/,
         `${rel} 出现了内联布尔词表（应使用 utils/envFlag.ts）`
       );
+    }
+  });
+});
+
+// ── fork-hooks 清单与"恰好一次"（nnd.52 第 6 项：防同步层）──────────────────────────
+// 上游文件里每个留驻的 fork 触点带一行 `// fork-hook(#NNN slug)`：NNN＝155 台账补丁号
+// （GitLab iid 只许出现在冒号后的句子里），slug＝触点级、宿主内唯一。fork 自有模块只在文件头带
+// `fork-module(#NNN slug)`，模块内部不再写 fork-hook（上游合并碰不到 fork 自己的文件，标记在那儿
+// 没有防护价值；补丁归属写普通注释）。下面三张表是"声明在册"，断言是"仍在宿主里"：
+//   §14 在册触点仍在宿主（≥1 次）、宿主里的标记写法全部合规且都已登记 ← 上游合并把触点解掉 ⇒ 0 次 ⇒ 红
+//   §15 易双投/易断线的调用行恰好出现声明次数＋关键钩子的形状 ← nnd.48 default.ts 双投块那一类回归
+//   §16 新 fork 模块：文件在、文件头在、宿主 import 行在    ← 只测叶子不测接线的补盲
+// 新增触点先登记再提交。能力边界同文件头：守卫只认源文本，抓不了语义漂移。
+const FORK_HOOK_RE = /fork-hook\(#(\d{1,3}) ([a-z][A-Za-z0-9]{0,23})\)/g;
+const FORK_MODULE_RE = /fork-module\(#(\d{1,3}) ([a-z][A-Za-z0-9]{0,23})\)/g;
+
+const H = {
+  artifacts: "../../src/lib/usage/callLogArtifacts.ts",
+  tail: "../../src/lib/usage/callLogTailMessages.ts",
+  loop: "../../open-sse/services/combo/comboAttemptLoop.ts",
+  poolExit: "../../open-sse/services/combo/poolBlockageExit.ts",
+  glm: "../../open-sse/executors/glm.ts",
+  claudeDoor: "../../open-sse/executors/glm/claudeDoor.ts",
+  boundedDispatch: "../../open-sse/executors/glm/boundedDispatch.ts",
+  def: "../../open-sse/executors/default.ts",
+  bodyStream: "../../open-sse/executors/default/claudeBodyStream.ts",
+  claudeDefaults: "../../open-sse/executors/default/zaiGlm53ClaudeDefaults.ts",
+} as const;
+
+/** 宿主内必须至少出现 min 次 `fork-hook(#id slug)`（min 省略＝1）。 */
+const FORK_HOOKS: ReadonlyArray<{ id: number; slug: string; host: string; min?: number }> = [
+  // src/lib/usage/callLogArtifacts.ts：#91 尾部保留（import＋ladder 插档）＋上限旋钮
+  { id: 91, slug: "messagesTail", host: H.artifacts, min: 2 },
+  { id: 91, slug: "artifactMaxKb", host: H.artifacts },
+  // callLogArtifacts.ts 属于 Node 原生加载闭包（artifact worker／CLI 诊断）：它的每个运行时 import 目标
+  // 都必须在 scripts/ci/native-worker-v8-layout.mjs 的 nativeSources 里，且只能用可擦除语法。
+  { id: 91, slug: "messagesTail", host: "../../scripts/ci/native-worker-v8-layout.mjs" },
+  // open-sse/services/combo/comboAttemptLoop.ts：#89 受阻池闸门（import＋钩子两处）/ #191 兜底出口 B / #4 留痕日志 ×2
+  { id: 89, slug: "poolParkExit", host: H.loop, min: 2 },
+  { id: 89, slug: "blockedPoolStatus", host: H.loop },
+  { id: 191, slug: "lastResortExit", host: H.loop, min: 2 },
+  { id: 4, slug: "noCandidateWarn", host: H.loop, min: 2 },
+  // open-sse/executors/glm.ts：Claude 门 / 有界派发 / 就绪判定
+  { id: 39, slug: "glmBoundedDispatch", host: H.glm, min: 3 },
+  { id: 39, slug: "glmFastFail", host: H.glm },
+  { id: 194, slug: "glmVariantPrefix", host: H.glm },
+  { id: 37, slug: "glmPassthroughBody", host: H.glm },
+  { id: 194, slug: "glmDoorLog", host: H.glm },
+  { id: 208, slug: "glmReadinessVerdict", host: H.glm },
+  { id: 37, slug: "glmPassthroughResponse", host: H.glm },
+  { id: 194, slug: "glmFallbackWire", host: H.glm, min: 3 },
+  { id: 194, slug: "variantTripwire", host: H.glm },
+  { id: 193, slug: "tierDoor", host: H.glm },
+  // open-sse/executors/default.ts
+  { id: 80, slug: "claudeBodyStream", host: H.def, min: 2 },
+  { id: 193, slug: "claudeVariantDefaults", host: H.def, min: 2 },
+  { id: 194, slug: "glmVariantPrefix", host: H.def },
+];
+
+/** [宿主, 调用行正则, 期望次数] —— 必须恰好：多＝双投（nnd.48 合并病），少＝断线。
+ *  只钉 fork 自己的符号：上游增减它自己的调用点不该让这里变红。 */
+const EXACTLY: ReadonlyArray<[host: string, pattern: RegExp, expected: number]> = [
+  [H.def, /applyZaiGlm53ClaudeDefaults\(/g, 1],
+  [H.def, /alignClaudeBodyStreamFlag\(/g, 1],
+  // 第 4 实参必须是上游那个 const（单一事实源）——锚到调用的右括号，换成本地副本即 0
+  [
+    H.def,
+    /applyZaiGlm53ClaudeDefaults\((?:[^()]|\([^()]*\))*?ZAI_GLM_53_EFFORT_MODEL_PATTERN\s*\)/g,
+    1,
+  ],
+  [H.glm, /dispatchGlmRequest\(/g, 1],
+  [H.glm, /isGlmClaudePassthroughBody\(/g, 1],
+  [H.glm, /resolveGlmEffortTierTransport\(/g, 1],
+  [H.glm, /glmNeedsReadinessVerdict\(/g, 1],
+  [H.glm, /glmFallbackWireMatchesBody\(/g, 1],
+  [H.glm, /warnGlmVariantLeakOnce\(/g, 1],
+  // 1 处定义＋壳里 1 处调用：有人绕过前缀剥离壳直接调裸表即红
+  [H.glm, /parseGlmEffortTierBare\(/g, 2],
+  [H.loop, /parkForBlockedPool\(/g, 1],
+  [H.loop, /createPoolBlockageGate\(/g, 1],
+  [H.poolExit, /tryLastResortDispatch\(\{/g, 1],
+  [H.poolExit, /gate\.parkFor\(/g, 1],
+  [H.artifacts, /buildMessagesTailArtifactForSizeLimit\(/g, 1],
+  [H.artifacts, /resolveCallLogArtifactMaxBytesOverride\(\)/g, 1],
+];
+
+/** [宿主, 形状正则, 说明] —— 必须恰好出现 1 次：钩子的实参名写错（X5 开发中真踩过 `extra,`）、
+ *  或把关键实参换掉，光数调用名抓不到。 */
+const SHAPES: ReadonlyArray<[host: string, pattern: RegExp, what: string]> = [
+  [
+    H.glm,
+    /response = await dispatchGlmRequest\(\{\s*url,\s*fetchOpts: \{[^}]*\},\s*stream: input\.stream,[^}]*?dispatch: \(dispatchUrl, dispatchOpts\) =>\s*this\.dispatchRequest\(dispatchUrl, dispatchOpts, input\.credentials\),\s*\}\);/,
+    "GLM 派发钩子：流式臂原样（stream: input.stream）、两臂都走带守卫的 dispatchRequest",
+  ],
+  [
+    H.loop,
+    /parkForBlockedPool\(\{\s*state,\s*deps,\s*attempt: extra,\s*gate: poolGate,\s*redispatch: \(\) => dispatchWithCooldownRetry\(\{ state, deps, extra \}\),\s*\}\)/,
+    "受阻池钩子：闸门与重派回调的实参名",
+  ],
+  [
+    H.artifacts,
+    /buildMessagesTailArtifactForSizeLimit\(artifact, \{\s*omitOversizedPipeline,\s*preserveErrorForSizeLimit,\s*\}\)/,
+    "尾部保留：注入上游的两个模块私有助手（不复制、不循环导入）",
+  ],
+  [
+    H.def,
+    /withDefaults = alignClaudeBodyStreamFlag\(withDefaults, requestFormat, targetFormat, stream\);/,
+    "claude 体 stream 印记：四个实参",
+  ],
+];
+
+/** 新 fork 模块：文件、文件头、宿主 import 三件套。 */
+const FORK_MODULES: ReadonlyArray<{
+  file: string;
+  header: RegExp;
+  host: string;
+  importLine: RegExp;
+}> = [
+  {
+    file: H.tail,
+    header: /fork-module\(#91 messagesTail\)/,
+    host: H.artifacts,
+    importLine:
+      /import \{\s*buildMessagesTailArtifactForSizeLimit,\s*resolveCallLogArtifactMaxBytesOverride,\s*\} from "\.\/callLogTailMessages\.ts";/,
+  },
+  {
+    file: H.poolExit,
+    header: /fork-module\(#89 poolParkExit\)/,
+    host: H.loop,
+    importLine: /import \{ parkForBlockedPool \} from "\.\/poolBlockageExit\.ts";/,
+  },
+  {
+    file: H.claudeDoor,
+    header: /fork-module\(#37 claudeDoor\)/,
+    host: H.glm,
+    importLine:
+      /import \{\s*glmFallbackWireMatchesBody,\s*glmNeedsReadinessVerdict,\s*isGlmClaudePassthroughBody,\s*resolveGlmEffortTierTransport,\s*warnGlmVariantLeakOnce,\s*\} from "\.\/glm\/claudeDoor\.ts";/,
+  },
+  {
+    file: H.boundedDispatch,
+    header: /fork-module\(#39 glmBoundedDispatch\)/,
+    host: H.glm,
+    importLine: /import \{ dispatchGlmRequest \} from "\.\/glm\/boundedDispatch\.ts";/,
+  },
+  {
+    file: H.bodyStream,
+    header: /fork-module\(#80 claudeBodyStream\)/,
+    host: H.def,
+    importLine: /import \{ alignClaudeBodyStreamFlag \} from "\.\/default\/claudeBodyStream\.ts";/,
+  },
+  {
+    file: H.claudeDefaults,
+    header: /fork-module\(#193 claudeVariantDefaults\)/,
+    host: H.def,
+    importLine:
+      /import \{ applyZaiGlm53ClaudeDefaults \} from "\.\/default\/zaiGlm53ClaudeDefaults\.ts";/,
+  },
+];
+
+describe("fork-hooks §14 清单：在册触点仍在宿主、写法合规、无未登记触点", () => {
+  const count = (src: string, id: number, slug: string): number =>
+    (src.match(new RegExp(`fork-(?:hook|module)\\(#${id} ${slug}\\)`, "g")) ?? []).length;
+
+  test("三张表非空（表被清空则下面全部恒绿）", () => {
+    assert.ok(FORK_HOOKS.length >= 20, `FORK_HOOKS 只剩 ${FORK_HOOKS.length} 行`);
+    assert.ok(EXACTLY.length >= 16, `EXACTLY 只剩 ${EXACTLY.length} 行`);
+    assert.ok(FORK_MODULES.length >= 6, `FORK_MODULES 只剩 ${FORK_MODULES.length} 行`);
+    assert.ok(SHAPES.length >= 4, `SHAPES 只剩 ${SHAPES.length} 行`);
+  });
+
+  test("每个在册触点在其宿主里至少出现声明的次数（0＝被上游合并解掉）", () => {
+    for (const { id, slug, host, min = 1 } of FORK_HOOKS) {
+      const n = count(read(host), id, slug);
+      assert.ok(n >= min, `${host}: fork-hook(#${id} ${slug}) 期望 ≥${min} 次、实际 ${n} 次`);
+    }
+  });
+
+  test("上游宿主里的标记写法全部合规，且都已登记", () => {
+    for (const host of new Set(FORK_HOOKS.map((h) => h.host))) {
+      const src = read(host);
+      // 旧写法 fork-hook(123) / fork-hook(#260) / fork-hook(#1 a · #2 b) 一律红：id 必须是 155 补丁号且带 slug
+      for (const m of src.matchAll(/fork-(?:hook|module)\(([^)]*)\)/g)) {
+        assert.match(
+          `fork-hook(${m[1]})`,
+          /^fork-hook\(#\d{1,3} [a-z][A-Za-z0-9]{0,23}\)$/,
+          `${host}: 不合规标记 fork-…(${m[1]})`
+        );
+      }
+      for (const m of src.matchAll(FORK_HOOK_RE)) {
+        const listed = FORK_HOOKS.some(
+          (h) => h.id === Number(m[1]) && h.slug === m[2] && h.host === host
+        );
+        assert.ok(listed, `${host}: fork-hook(#${m[1]} ${m[2]}) 未登记（新触点先进 FORK_HOOKS）`);
+      }
+      assert.doesNotMatch(
+        src,
+        FORK_MODULE_RE,
+        `${host}: 上游文件里不该出现 fork-module 文件头标记`
+      );
+    }
+  });
+
+  test("fork 模块内部不写 fork-hook；文件头标记与 FORK_MODULES 一一对应", () => {
+    for (const { file, header } of FORK_MODULES) {
+      const src = read(file);
+      assert.doesNotMatch(src, /fork-hook\(/, `${file}: 模块内部不写 fork-hook（约定见本节头注）`);
+      const heads = [...src.matchAll(FORK_MODULE_RE)];
+      assert.equal(heads.length, 1, `${file}: fork-module 文件头应恰好一个`);
+      assert.match(src, header, `${file}: fork-module 文件头与登记不符`);
+    }
+  });
+
+  test("FORK_HOOKS 里没有重复登记的 (宿主, slug)", () => {
+    const seen = new Set<string>();
+    for (const { id, slug, host } of FORK_HOOKS) {
+      const key = `${host}::${slug}`;
+      assert.ok(!seen.has(key), `${key} 重复登记（#${id}）`);
+      seen.add(key);
+    }
+  });
+});
+
+describe("fork-hooks §15 恰好一次＋形状：易双投/易断线的调用行", () => {
+  test("调用行出现次数＝声明次数", () => {
+    for (const [host, pattern, expected] of EXACTLY) {
+      const n = (read(host).match(pattern) ?? []).length;
+      assert.equal(n, expected, `${host}: /${pattern.source}/ 期望 ${expected} 次、实际 ${n} 次`);
+    }
+  });
+
+  test("关键钩子的形状各恰好一次", () => {
+    for (const [host, pattern, what] of SHAPES) {
+      const n = (read(host).match(pattern) ?? []).length;
+      assert.equal(n, 1, `${host}: ${what} —— 期望 1 次、实际 ${n} 次`);
+    }
+  });
+});
+
+describe("fork-hooks §16 新 fork 模块：文件在、文件头在、宿主 import 在", () => {
+  test("模块三件套", () => {
+    for (const { file, header, host, importLine } of FORK_MODULES) {
+      assert.match(read(file), header, `${file}: fork-module 文件头缺失`);
+      assert.match(read(host), importLine, `${host}: 缺 ${file} 的 import 行`);
     }
   });
 });

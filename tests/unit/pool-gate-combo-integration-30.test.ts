@@ -16,19 +16,15 @@ const ORIGINAL_DATA_DIR = process.env.DATA_DIR;
 process.env.DATA_DIR = TEST_DATA_DIR;
 
 const { handleComboChat } = await import("../../open-sse/services/combo.ts");
-const { lockModel, clearAllModelLockouts } = await import(
-  "../../open-sse/services/accountFallback.ts"
-);
-const { saveModelsDevCapabilities, clearModelsDevCapabilities } = await import(
-  "../../src/lib/modelsDevSync.ts"
-);
+const { lockModel, clearAllModelLockouts } =
+  await import("../../open-sse/services/accountFallback.ts");
+const { saveModelsDevCapabilities, clearModelsDevCapabilities } =
+  await import("../../src/lib/modelsDevSync.ts");
 const { resetAllComboMetrics } = await import("../../open-sse/services/comboMetrics.ts");
-const { resetAll: resetAllSemaphores } = await import(
-  "../../open-sse/services/rateLimitSemaphore.ts"
-);
-const { resetPoolGateStateForTests } = await import(
-  "../../open-sse/services/combo/poolBlockageGate.ts"
-);
+const { resetAll: resetAllSemaphores } =
+  await import("../../open-sse/services/rateLimitSemaphore.ts");
+const { resetPoolGateStateForTests } =
+  await import("../../open-sse/services/combo/poolBlockageGate.ts");
 
 const SAVED_ENV: Record<string, string | undefined> = {};
 const GATE_ENV_KEYS = [
@@ -54,8 +50,14 @@ test.after(() => {
   } catch {}
 });
 
-function createLog() {
-  return { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
+/** A no-op logger, or one that records `info(tag, message)` lines (for asserting which path answered). */
+function createLog(recording?: string[]) {
+  return {
+    info: (tag: string, message: string) => recording?.push(`${tag} ${message}`),
+    warn: () => {},
+    error: () => {},
+    debug: () => {},
+  };
 }
 
 function setEnv(overrides: Record<string, string>) {
@@ -74,6 +76,7 @@ async function runCombo(opts: {
   lockMs: number;
   signal?: AbortSignal;
   dispatchCount?: { n: number };
+  logLines?: string[];
 }) {
   lockModel("openai", "", "gate-model", "rate_limit", opts.lockMs);
   const dispatchCount = opts.dispatchCount ?? { n: 0 };
@@ -93,7 +96,7 @@ async function runCombo(opts: {
       });
     },
     isModelAvailable: async () => true,
-    log: createLog(),
+    log: createLog(opts.logLines),
     settings: null,
     relayOptions: null,
     allCombos: null,
@@ -104,16 +107,28 @@ async function runCombo(opts: {
 
 test("A: 短冷却(1.2s)在帽内 → 挂起重派 → 200（胡健荣 12:04 缩影）", async () => {
   await freshState();
-  setEnv({});
+  // nnd.52 X5: the cap must be SET — with it unset the gate is off and this scenario is answered
+  // by upstream's #16319 model-lock wait (then it no longer exercises the fork's park + redispatch).
+  setEnv({ OMNIROUTE_POOL_WAIT_CAP_MS: "5000" });
   saveModelsDevCapabilities({
     openai: { "gate-model": { limit_context: 128000 } },
   });
   const t0 = Date.now();
-  const { result, dispatchCount } = await runCombo({ lockMs: 1200 });
+  const logLines: string[] = [];
+  const { result, dispatchCount } = await runCombo({ lockMs: 1200, logLines });
   const elapsed = Date.now() - t0;
   assert.equal(result.status, 200, `期望挂起后成功，实际 ${result.status}`);
   assert.equal(dispatchCount.n, 1);
   assert.ok(elapsed >= 1100, `应真实等待锁过期，实际 ${elapsed}ms`);
+  // The fork gate answered (not upstream's #16319 wait): it parked, then woke and redispatched.
+  assert.ok(
+    logLines.some((line) => line.includes("Pool gate parking request")),
+    "应经 fork 闸门挂起"
+  );
+  assert.ok(
+    logLines.some((line) => line.includes("Pool gate woke")),
+    "应经 fork 闸门唤醒重派"
+  );
 });
 
 test("B: 长冷却(60s)超帽 → 429 + 标准 Retry-After + 恢复提示", async () => {
@@ -166,13 +181,18 @@ test("C2: CAP=0 + STATUS=503 → 状态码回到旧版（单一热回退锚组�
 
 test("D: 挂起中客户端断开 → 499，槽位归还", async () => {
   await freshState();
-  setEnv({});
+  // nnd.52 X5: cap SET so the request really parks in the fork gate (abort → the fork's 499).
+  // (a lock that outlives the cap never parks: it gets the honest 429 at once — scenario B)
+  setEnv({ OMNIROUTE_POOL_WAIT_CAP_MS: "10000" });
   saveModelsDevCapabilities({ openai: { "gate-model": { limit_context: 128000 } } });
   const controller = new AbortController();
   setTimeout(() => controller.abort(), 120);
   const { result, dispatchCount } = await runCombo({ lockMs: 8000, signal: controller.signal });
   assert.equal(result.status, 499);
   assert.equal(dispatchCount.n, 0);
+  // The fork gate's 499, not upstream's "Request aborted".
+  const body = await result.json();
+  assert.match(String(body?.error?.message), /blocked pool/);
 });
 
 test("E: OMNIROUTE_BLOCKED_POOL_STATUS=503 → 状态码热锚生效", async () => {

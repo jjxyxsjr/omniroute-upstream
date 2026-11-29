@@ -20,7 +20,11 @@ describe("#80 resolveForceUpstreamStreaming env truth table", () => {
     [{ OMNIROUTE_FORCE_UPSTREAM_STREAM: "0" }, false, "0 → off (kill switch)"],
     [{ OMNIROUTE_FORCE_UPSTREAM_STREAM: "false" }, false, "false → off"],
     [{ OMNIROUTE_FORCE_UPSTREAM_STREAM: "off" }, false, "off → off"],
-    [{ OMNIROUTE_FORCE_UPSTREAM_STREAM: "yes" }, true, "non-canonical → 回落默认 ON（nnd.18 非法值回落+告警）"],
+    [
+      { OMNIROUTE_FORCE_UPSTREAM_STREAM: "yes" },
+      true,
+      "non-canonical → 回落默认 ON（nnd.18 非法值回落+告警）",
+    ],
   ];
   for (const [env, expected, name] of cases) {
     test(name, () => {
@@ -84,6 +88,11 @@ describe("#80b claude-body stream alignment (DefaultExecutor)", () => {
     new URL("../../open-sse/executors/default.ts", import.meta.url),
     "utf8"
   );
+  // nnd.52 X8: the stamp itself moved to the fork module; the host keeps import + call line.
+  const moduleSource = readFileSync(
+    new URL("../../open-sse/executors/default/claudeBodyStream.ts", import.meta.url),
+    "utf8"
+  );
 
   test("transformRequest stamps executor stream on claude-format bodies", async () => {
     const { DefaultExecutor } = await import("../../open-sse/executors/default.ts");
@@ -100,7 +109,20 @@ describe("#80b claude-body stream alignment (DefaultExecutor)", () => {
     assert.equal(outOff.stream, false, "stream=false stays false (kill-switch parity)");
   });
 
-  test("source guard: claude stamp keyed on requestFormat", () => {
-    assert.match(source, /requestFormat === "claude"[\s\S]{0,400}withDefaults = \{ \.\.\.\(withDefaults as Record<string, unknown>\), stream \};/);
+  test("source guard: stamp keyed on requestFormat+targetFormat, and still called by the host", () => {
+    assert.match(
+      moduleSource,
+      /if \(requestFormat !== "claude" \|\| targetFormat !== "claude"\) return body;/
+    );
+    assert.match(moduleSource, /\{ \.\.\.\(body as Record<string, unknown>\), stream \} as T;/);
+    // "import 在而调用不在" is the broken shape this guard exists for.
+    assert.match(
+      source,
+      /import \{ alignClaudeBodyStreamFlag \} from "\.\/default\/claudeBodyStream\.ts";/
+    );
+    assert.match(
+      source,
+      /withDefaults = alignClaudeBodyStreamFlag\(withDefaults, requestFormat, targetFormat, stream\);/
+    );
   });
 });

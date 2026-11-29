@@ -11,11 +11,11 @@
  * 本模块只回答一个问题：**现在全池最早恢复时刻在等待帽之内吗？**
  *   - 在 → 请求有界挂起，到点唤醒重走派发（"redispatch"）
  *   - 不在 / 帽关闭 / 队列满 / 客户端断开 → 交给调用方走诚实错误出口
- *     （429 + Retry-After，见 comboAttemptLoop 的零尝试受阻分支）
+ *     （429 + Retry-After，见 poolBlockageExit.ts 的受阻池出口）
  *
- * iid 260 ⑱ 并桩（双实现合一）：comboAttemptLoop 的 .53 融合内联块只保留
- * 请求态部分（零尝试门槛、earliest 锁扫描、决策映射），有界等待机制全部
- * 归宿本模块——per-request gate 在 dispatchWithCooldownRetry 顶部创建，
+ * iid 260 ⑱ 并桩（双实现合一）：请求态部分（零尝试门槛、earliest 锁扫描、
+ * 决策映射）在 poolBlockageExit.ts（nnd.52 抽离），comboAttemptLoop 只留一处
+ * 薄钩子；有界等待机制全部归宿本模块——per-request gate 在 dispatchWithCooldownRetry 顶部创建，
  * 决策映射契约：redispatch → 重走派发；abort → 499；engaged 下的 timeout →
  * lastResort exit A 先行、再落诚实 429（exit A 失败体不外露）；**未启用
  * （opt-in 未设）下的 timeout → 调用方原样落穿到 .53 融合终局路径**——

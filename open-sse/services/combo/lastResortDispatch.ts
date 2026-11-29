@@ -9,9 +9,10 @@
  * targets unavailable while the pool itself carried no real load). GLM 全员
  * 烧穿时无兜底 (iid 213) — this module is that兜底, narrowly.
  *
- * WHAT IT DOES: at the two terminal exits of comboAttemptLoop (exit A =
- * blocked-pool 429 after the model-lock park timed out; exit B =
- * all-targets-skipped honest 429), fire ONE extra dispatch against the
+ * WHAT IT DOES: at the two terminal exits of the combo attempt loop (exit A in
+ * poolBlockageExit.ts = blocked-pool 429 after the model-lock park timed out;
+ * exit B in comboAttemptLoop.ts = all-targets-skipped honest 429), fire ONE
+ * extra dispatch against the
  * least-bad target. Cost is strictly bounded:
  *
  *   COST CEILING (note 7): at most ONE upstream attempt per REQUEST (note 9,

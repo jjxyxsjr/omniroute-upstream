@@ -5,14 +5,14 @@ import os from "node:os";
 import path from "node:path";
 
 import { useDecollidedMigrationsDir } from "./helpers/decollidedMigrationsDir.ts";
+import { resolveCallLogArtifactMaxBytesOverride } from "../../src/lib/usage/callLogTailMessages.ts";
 
 useDecollidedMigrationsDir();
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-call-log-tail-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
 
-const { writeCallArtifact, readCallArtifact } = await import(
-  "../../src/lib/usage/callLogArtifacts.ts"
-);
+const { writeCallArtifact, readCallArtifact, getArtifactMaxBytesForTest } =
+  await import("../../src/lib/usage/callLogArtifacts.ts");
 
 const OMITTED = "[omitted: call log artifact size limit exceeded]";
 
@@ -71,13 +71,19 @@ test("an oversized chat body keeps tail messages instead of omitting everything"
 
   assert.notEqual(stored.requestBody, OMITTED);
   assert.ok(Array.isArray(messages), "messages array should survive");
-  assert.ok(messages.length > 0 && messages.length < 49, `tail messages kept, got ${messages?.length}`);
+  assert.ok(
+    messages.length > 0 && messages.length < 49,
+    `tail messages kept, got ${messages?.length}`
+  );
   assert.deepEqual(messages[0], { _omniroute_truncated_array: true, originalLength: 48 });
   // Tail retention: the LAST authored turn must be present (the newest turns
   // carry the failure context — the whole point of #91).
   const last = messages[messages.length - 1];
   const lastText = JSON.stringify(last);
-  assert.ok(lastText.includes("end-msg-47"), `last message retained, got tail starting at ${lastText.slice(0, 60)}`);
+  assert.ok(
+    lastText.includes("end-msg-47"),
+    `last message retained, got tail starting at ${lastText.slice(0, 60)}`
+  );
 });
 
 test("the tail-retained artifact fits the size budget on disk", () => {
@@ -98,7 +104,10 @@ function agenticBody(toolTurns: number, perTurnBytes: number) {
     turns.push({ role: "user", content: `旧历史轮 ${i}` });
     turns.push({ role: "assistant", content: "ok" });
   }
-  turns.push({ role: "user", content: [{ type: "text", text: "这是最重要的一条真人输入 end-human" }] });
+  turns.push({
+    role: "user",
+    content: [{ type: "text", text: "这是最重要的一条真人输入 end-human" }],
+  });
   // Each tool turn = tool_result + assistant ack = 2 messages, so the human
   // input ends up `toolTurns * 2` messages from the end.
   for (let i = 0; i < toolTurns; i++) {
@@ -149,7 +158,10 @@ test("translated bodies: tool_result flattened to text parts is still machine co
   const req = stored.requestBody as Record<string, unknown>;
   assert.notEqual(stored.requestBody, OMITTED);
   const serialized = JSON.stringify(req.messages);
-  assert.ok(serialized.includes("end-human-T"), "human input survives when trailing turns are translated text");
+  assert.ok(
+    serialized.includes("end-human-T"),
+    "human input survives when trailing turns are translated text"
+  );
   assert.ok(
     Buffer.byteLength(JSON.stringify(stored.requestBody)) <= 512 * 1024,
     "translated bulk turns are budgeted as machine context"
@@ -196,4 +208,48 @@ test("oversized messages individually shrink instead of breaking the budget", ()
   assert.ok(first.includes("x".repeat(100)), "turn text is cut but kept");
   const last = JSON.stringify(messages[messages.length - 1]);
   assert.ok(last.includes("truncated: call log size limit"), "cut turns say so");
+});
+
+// ── nnd.52 X6: the cap override resolver (moved to callLogTailMessages.ts) ──────────────
+// OMNIROUTE_CALL_LOG_ARTIFACT_MAX_KB had no test before (env audit: reading point ✓, docs ✓,
+// test ✗). The truth table is asserted against BOTH the resolver and the ladder's real cap
+// (getArtifactMaxBytesForTest), so the two can never drift.
+test("OMNIROUTE_CALL_LOG_ARTIFACT_MAX_KB truth table: override, ceiling, and the lenient parseInt edges", () => {
+  const KEY = "OMNIROUTE_CALL_LOG_ARTIFACT_MAX_KB";
+  const DEFAULT = 512 * 1024;
+  const saved = process.env[KEY];
+  const cases: Array<[string | undefined, number | null, number]> = [
+    // [raw, resolver, real ladder cap]
+    [undefined, null, DEFAULT],
+    ["", null, DEFAULT],
+    ["0", null, DEFAULT],
+    ["-5", null, DEFAULT],
+    ["abc", null, DEFAULT],
+    ["0x10", null, DEFAULT], // parseInt stops at "x" → 0 → invalid
+    ["4096", 4096 * 1024, 4096 * 1024],
+    ["16384", 16384 * 1024, 16384 * 1024], // the ceiling itself is allowed
+    ["999999", 16384 * 1024, 16384 * 1024], // a typo cannot turn call_logs into a disk-eater
+    ["4096abc", 4096 * 1024, 4096 * 1024], // lenient parseInt (pinned as-is — not a documented contract)
+    ["1.9", 1024, 1024],
+    [" 2048 ", 2048 * 1024, 2048 * 1024],
+  ];
+  try {
+    for (const [raw, resolverExpected, capExpected] of cases) {
+      if (raw === undefined) delete process.env[KEY];
+      else process.env[KEY] = raw;
+      assert.equal(
+        resolveCallLogArtifactMaxBytesOverride(raw === undefined ? {} : { [KEY]: raw }),
+        resolverExpected,
+        `resolver for ${JSON.stringify(raw)}`
+      );
+      assert.equal(
+        getArtifactMaxBytesForTest({ pipeline: undefined } as never),
+        capExpected,
+        `ladder cap for ${JSON.stringify(raw)}`
+      );
+    }
+  } finally {
+    if (saved === undefined) delete process.env[KEY];
+    else process.env[KEY] = saved;
+  }
 });

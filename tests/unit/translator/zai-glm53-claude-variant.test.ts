@@ -11,7 +11,28 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyZaiGlm53ClaudeDefaults } from "../../../open-sse/executors/default.ts";
+import { readFileSync } from "node:fs";
+import { applyZaiGlm53ClaudeDefaults } from "../../../open-sse/executors/default/zaiGlm53ClaudeDefaults.ts";
+
+// Same literal as default.ts's module-private ZAI_GLM_53_EFFORT_MODEL_PATTERN. The module takes
+// the pattern as a parameter (executors/default/*.ts never import ../default.ts, and a second
+// copy of the regex would be a second definition of "what is a GLM-5.3 effort variant"); that
+// production passes the upstream const is pinned by tests/unit/wiring-guard.test.ts (fork-hooks),
+// and the test below pins that THIS copy is the same literal as default.ts's.
+const EFFORT_MODEL_PATTERN = /^(glm-5\.3(?:-flash)?)-(low|high|max)$/i;
+
+test("the pattern this file passes is byte-identical to default.ts's module-private constant", () => {
+  const defaultSrc = readFileSync(
+    new URL("../../../open-sse/executors/default.ts", import.meta.url),
+    "utf8"
+  );
+  assert.ok(
+    defaultSrc.includes(
+      `const ZAI_GLM_53_EFFORT_MODEL_PATTERN = ${EFFORT_MODEL_PATTERN.toString()};`
+    ),
+    "default.ts's ZAI_GLM_53_EFFORT_MODEL_PATTERN drifted from this file's copy"
+  );
+});
 
 const claudeBody = (over: Record<string, unknown> = {}) => ({
   model: "glm-5.3-flash-high",
@@ -25,7 +46,8 @@ test("variant → base + thinking.budget_tokens (glm-cn, the production hole)", 
   const out = applyZaiGlm53ClaudeDefaults(
     "glm-cn",
     "glm-5.3-flash-high",
-    claudeBody()
+    claudeBody(),
+    EFFORT_MODEL_PATTERN
   ) as Record<string, unknown>;
   assert.equal(out.model, "glm-5.3-flash", "suffix stripped");
   assert.equal(out.reasoning_effort, undefined, "openai-wire effort must not ride the claude wire");
@@ -50,7 +72,8 @@ test("routing-prefixed target id (glm-cn/glm-5.3-flash-high) still translates", 
   const out = applyZaiGlm53ClaudeDefaults(
     "glm-cn",
     "glm-cn/glm-5.3-flash-high",
-    claudeBody({ model: "glm-cn/glm-5.3-flash-high" })
+    claudeBody({ model: "glm-cn/glm-5.3-flash-high" }),
+    EFFORT_MODEL_PATTERN
   ) as Record<string, unknown>;
   assert.equal(out.model, "glm-5.3-flash", "prefix dropped, suffix stripped");
   assert.equal((out.thinking as Record<string, unknown>).budget_tokens, 122880);
@@ -61,7 +84,8 @@ test("routing-prefixed target id (glm-cn/glm-5.3-flash-high) still translates", 
     claudeBody({
       model: "glm-cn/glm-5.3-flash-high",
       thinking: { type: "enabled", budget_tokens: 38912 },
-    })
+    }),
+    EFFORT_MODEL_PATTERN
   ) as Record<string, unknown>;
   assert.equal(withInject.model, "glm-5.3-flash");
   assert.equal((withInject.thinking as Record<string, unknown>).budget_tokens, 38912);
@@ -71,7 +95,8 @@ test("low variant gets the 1024 floor budget; client thinking budget wins", () =
   const out = applyZaiGlm53ClaudeDefaults(
     "glm-cn",
     "glm-5.3-flash-low",
-    claudeBody({ model: "glm-5.3-flash-low" })
+    claudeBody({ model: "glm-5.3-flash-low" }),
+    EFFORT_MODEL_PATTERN
   ) as Record<string, unknown>;
   assert.equal(out.model, "glm-5.3-flash");
   assert.equal((out.thinking as Record<string, unknown>).budget_tokens, 1024);
@@ -79,7 +104,8 @@ test("low variant gets the 1024 floor budget; client thinking budget wins", () =
   const kept = applyZaiGlm53ClaudeDefaults(
     "glm-cn",
     "glm-5.3-flash-high",
-    claudeBody({ thinking: { type: "enabled", budget_tokens: 4096 } })
+    claudeBody({ thinking: { type: "enabled", budget_tokens: 4096 } }),
+    EFFORT_MODEL_PATTERN
   ) as Record<string, unknown>;
   assert.equal(
     (kept.thinking as Record<string, unknown>).budget_tokens,
@@ -90,16 +116,31 @@ test("low variant gets the 1024 floor budget; client thinking budget wins", () =
 
 test("base ids and foreign providers return untouched (no blast radius)", () => {
   const base = claudeBody({ model: "glm-5.3-flash" });
-  const outBase = applyZaiGlm53ClaudeDefaults("glm-cn", "glm-5.3-flash", base);
+  const outBase = applyZaiGlm53ClaudeDefaults(
+    "glm-cn",
+    "glm-5.3-flash",
+    base,
+    EFFORT_MODEL_PATTERN
+  );
   assert.equal(outBase, base, "base id on glm-cn keeps today's bare, working shape");
 
   const zaiLegacy = claudeBody(); // variant, but a provider outside the gate
-  const outForeign = applyZaiGlm53ClaudeDefaults("some-other-provider", "glm-5.3-flash-high", zaiLegacy);
+  const outForeign = applyZaiGlm53ClaudeDefaults(
+    "some-other-provider",
+    "glm-5.3-flash-high",
+    zaiLegacy,
+    EFFORT_MODEL_PATTERN
+  );
   assert.equal(outForeign, zaiLegacy);
 
   // zai variants on the claude wire reach this pass already stripped by the
   // OpenAI-door sibling — the base result must not be re-mutated.
   const alreadyStripped = claudeBody({ model: "glm-5.3-flash", reasoning_effort: "high" });
-  const outStripped = applyZaiGlm53ClaudeDefaults("zai", "glm-5.3-flash", alreadyStripped);
+  const outStripped = applyZaiGlm53ClaudeDefaults(
+    "zai",
+    "glm-5.3-flash",
+    alreadyStripped,
+    EFFORT_MODEL_PATTERN
+  );
   assert.equal(outStripped, alreadyStripped, "legacy zai shape is left alone");
 });

@@ -20,12 +20,16 @@ import {
   getGlmTransport,
   isGlmClaudePassthrough,
 } from "../config/glmProvider.ts";
+// fork-hook(#39 glmBoundedDispatch): non-stream response-start bound + deadline fast-fail; door logic lives in ./glm/
+import { isDirectResponseStartTimeout } from "../utils/directResponseStartTimeout.ts";
+import { dispatchGlmRequest } from "./glm/boundedDispatch.ts";
 import {
-  directFetchWithBoundedResponseStart,
-  isDirectResponseStartTimeout,
-  resolveDirectHeadersTimeoutMs,
-  resolveNonStreamTotalBudgetMs,
-} from "../utils/directResponseStartTimeout.ts";
+  glmFallbackWireMatchesBody,
+  glmNeedsReadinessVerdict,
+  isGlmClaudePassthroughBody,
+  resolveGlmEffortTierTransport,
+  warnGlmVariantLeakOnce,
+} from "./glm/claudeDoor.ts";
 import { applyProviderRequestDefaults } from "../services/providerRequestDefaults.ts";
 import { stripUnsupportedParams } from "../translator/paramSupport.ts";
 import { getRotatingApiKey } from "../services/apiKeyRotator.ts";
@@ -47,10 +51,7 @@ import {
   clampToLearned,
   getLearnedReasoningEffort,
 } from "../services/learnedReasoningEffortCaps.ts";
-import {
-  STREAM_READINESS_MAX_TIMEOUT_MS,
-  STREAM_READINESS_TIMEOUT_MS,
-} from "../config/constants.ts";
+import { STREAM_READINESS_TIMEOUT_MS } from "../config/constants.ts";
 import { EFFORT_BUDGETS, THINKING_LEVEL_MAP } from "../services/thinkingBudget.ts";
 import { resolveSuppressThinkClose, THINKING_MARKER_HEADER } from "../utils/thinkCloseMarker.ts";
 
@@ -93,40 +94,10 @@ type GlmEffortTier = {
  * https://docs.z.ai/devpack/latest-model
  * https://docs.z.ai/guides/llm/glm-5.3
  */
-/**
- * Effort-tier door choice for execute(). The tier table's transport assumes an
- * OpenAI-shaped body; a claude-pinned connection (anthropic passthrough) hands
- * us a claude-shaped body, and the OpenAI coding door rejects its wire form —
- * text blocks happen to be tolerated, image blocks 400
- * ("messages[0].content[1].type", iid 240 trial live-fire). Such bodies stay on
- * the anthropic door, where the claude-wire variant translation (base id +
- * thinking.budget_tokens, applyZaiGlm53ClaudeDefaults in default.ts) carries
- * the effort instead.
- */
-export function resolveGlmEffortTierTransport(
-  effortTier: GlmEffortTier,
-  providerSpecificData: unknown,
-  body: unknown
-): GlmTransport {
-  if (
-    effortTier.transport !== "openai" ||
-    (isGlmClaudePassthrough(providerSpecificData) && looksClaudeShaped(asRecord(body)))
-  ) {
-    return "anthropic";
-  }
-  return "openai";
-}
-
 function parseGlmEffortTier(model: string): GlmEffortTier | null {
-  // Routing may stamp the resolved target id ("glm-cn/glm-5.3-flash-high");
-  // the tier table keys on the bare id.
+  // fork-hook(#194 glmVariantPrefix): routing may stamp "glm-cn/glm-5.3-flash-high"; the table keys on the bare id
   const bare = model.includes("/") ? (model.split("/").pop() as string) : model;
   return parseGlmEffortTierBare(bare);
-}
-
-/** @internal test seam — the tier table keyed on the bare model id. */
-export function __testParseGlmEffortTier(model: string): GlmEffortTier | null {
-  return parseGlmEffortTier(model);
 }
 
 function parseGlmEffortTierBare(bare: string): GlmEffortTier | null {
@@ -237,45 +208,6 @@ function hasTools(body: unknown): boolean {
   return Array.isArray(record?.tools) && record.tools.length > 0;
 }
 
-/**
- * True when the request body is already Anthropic/Claude-shaped (safe for the
- * passthrough fast path). OpenAI-shaped bodies — tools wrapped as
- * `{type:"function",function:{...}}`, string/parallel system — must take the
- * openai→claude translation instead (2026-09-05 422 incident).
- */
-function looksClaudeShaped(
-  record: Record<string, unknown> | null | undefined
-): record is Record<string, unknown> {
-  if (!record) return false;
-  const tools = record.tools;
-  if (Array.isArray(tools) && tools.length > 0) {
-    const first = tools[0];
-    if (!first || typeof first !== "object") return false;
-    const firstRec = first as Record<string, unknown>;
-    // Claude tools carry a top-level name + input_schema; openai wraps in .function.
-    if ("function" in firstRec || !("name" in firstRec)) return false;
-  }
-  const system = record.system;
-  if (typeof system === "string") return false; // openai string system
-  return true;
-}
-
-// Tripwire (iid 241): an effort-variant id leaving for the wire untranslated is
-// the iid 240 bug class. Known tiers fold above; anything still variant-shaped
-// at the outbound boundary means a NEW variant the tables don't know yet — say
-// it once per id so ops sees it in logs before upstream 400s do.
-const VARIANT_LEAK_WARNED = new Set<string>();
-function warnGlmVariantLeakOnce(model: string): void {
-  const bare = model.includes("/") ? (model.split("/").pop() as string) : model;
-  if (!/^glm-\d/i.test(bare)) return;
-  if (!/-(low|high|max|xhigh|medium|ultra)$/i.test(bare)) return;
-  if (VARIANT_LEAK_WARNED.has(bare)) return;
-  VARIANT_LEAK_WARNED.add(bare);
-  console.warn(
-    `[TRIPWIRE] glm variant id "${bare}" left untranslated at the wire boundary — extend the tier/translation tables (iid 240 class)`
-  );
-}
-
 function isRetryableGlmFallbackStatus(status: number): boolean {
   return status === 404 || status === 408 || status === 409 || status === 429 || status >= 500;
 }
@@ -284,8 +216,7 @@ function isRetryableGlmFallbackError(error: unknown): boolean {
   if (!error) return false;
   const err = error instanceof Error ? error : new Error(String(error));
   if (err.name === "AbortError") return false;
-  // nnd.14 完成优先: 首字节死线超时不再换门/换号重试——重试只会重做长生成并放大上游负载
-  // (2026-09-03 风暴: 45s×4 轮重试 = 3-6 分钟用户死寂)。快速失败交给客户端决策。
+  // fork-hook(#39 glmFastFail): a first-byte deadline timeout must not retry another door/account (完成优先)
   if (isDirectResponseStartTimeout(error)) return false;
   return true;
 }
@@ -462,7 +393,7 @@ export class GlmExecutor extends DefaultExecutor {
 
     const transformed = this.transformRequest(effectiveModel, body, stream, credentials);
     const record = asRecord(transformed);
-    if (record?.model) warnGlmVariantLeakOnce(String(record.model));
+    if (record?.model) warnGlmVariantLeakOnce(String(record.model)); // fork-hook(#194 variantTripwire)
 
     // #7364: unlike DefaultExecutor.execute() (default.ts), GlmExecutor.execute()
     // never calls the base execute() loop — it drives its own fetch via
@@ -516,14 +447,9 @@ export class GlmExecutor extends DefaultExecutor {
       return transformed;
     }
 
-    // Claude passthrough (psd.targetFormat="claude"): a claude-shaped body (chatCore already
-    // resolved targetFormat=claude for direct requests) goes to the Anthropic door untouched —
-    // translating openai→claude here would be a lossy double roundtrip. But combo leaves and
-    // other paths can still hand us an OPENAI-shaped body (the executor is the translation
-    // point for those) — passing those through raw sends openai tools to the Anthropic door
-    // and upstream 422s (2026-09-05 incident: tools[0].name missing). Shape-detect instead
-    // of trusting the flag alone.
-    if (isGlmClaudePassthrough(credentials.providerSpecificData) && looksClaudeShaped(record)) {
+    // fork-hook(#37 glmPassthroughBody): a claude-shaped body on a claude-pinned connection skips the openai→claude
+    // translation (shape-detected: openai-shaped bodies still translate — 2026-09-05 422 incident)
+    if (isGlmClaudePassthroughBody(credentials.providerSpecificData, record)) {
       const existingThinking = asRecord(record.thinking);
       if (
         existingThinking &&
@@ -649,53 +575,19 @@ export class GlmExecutor extends DefaultExecutor {
     let response: Response;
     try {
       this.assertOutboundUrlAllowed(url); // GHSA-4f49: glm has its own fetch path
-      const fetchOpts = {
-        method: "POST",
-        headers,
-        body: JSON.stringify(transformedBody),
-        signal: combinedSignal || undefined,
-      };
-      // nnd.49 fusion: v3.8.54 routes the wire transport through
-      // this.dispatchRequest (guarded redirect handling + connect guard, see
-      // executors/dispatchPin.ts) instead of a bare fetch. Keep that door on
-      // BOTH arms below so the guarded dispatch survives the merge — the
-      // bounded wrapper composes over it as its fetchImpl.
-      const dispatch = (
-        dispatchUrl: string,
-        dispatchOpts: RequestInit
-      ): Promise<Response> =>
-        this.dispatchRequest(dispatchUrl, dispatchOpts, input.credentials);
-      // nnd.14: non-streaming requests previously had NO response-start bound (301s
-      // client-timeout hangs, 2026-09-03 storm's 17 rows). Streaming keeps its existing
-      // readiness/deadline machinery — only the non-stream fetch gets the direct bound.
-      // nnd.22 补丁①: the bound is a TOTAL outer budget sized to the inner worst case,
-      // NOT a flat copy of the pooled window. The dispatch above resolves to the
-      // ambient patched fetch (proxyFetch) — its direct path already runs the
-      // two-segment logic internally (45s pooled poisoning probe → fresh socket up
-      // to the stream-readiness ceiling). The old flat 45s outer bound short-circuited
-      // all of that: non-stream bodies needing >45s to first byte got a single-shot
-      // wall on every rotated account (2026-09-10 11:25-12:05 BJ storm, 124KB
-      // context-handoff bodies on glm-5.3-flash). Worst case now = pooled + fresh
-      // + 5s slack (prod ≈170s), preserving nnd.14's anti-hang intent.
-      response = input.stream
-        ? await dispatch(url, fetchOpts as RequestInit)
-        : await directFetchWithBoundedResponseStart(
-            url,
-            fetchOpts as RequestInit,
-            (dispatchUrl, dispatchOpts) =>
-              dispatch(dispatchUrl as string, dispatchOpts as RequestInit),
-            // nnd.35 #96: bind the body (fetchOpts.body is the serialized
-            // transformedBody) so the floor carries #88 volume tiers +
-            // reasoning-effort awareness — the bare call flat-45s'ed large
-            // cold prefills the inner two-segment logic would allow.
-            resolveNonStreamTotalBudgetMs(
-              resolveDirectHeadersTimeoutMs(
-                process.env,
-                typeof fetchOpts.body === "string" ? fetchOpts.body : null
-              ),
-              STREAM_READINESS_MAX_TIMEOUT_MS
-            )
-          );
+      // fork-hook(#39 glmBoundedDispatch): non-stream requests get a response-start bound; the stream arm is untouched
+      response = await dispatchGlmRequest({
+        url,
+        fetchOpts: {
+          method: "POST",
+          headers,
+          body: JSON.stringify(transformedBody),
+          signal: combinedSignal || undefined,
+        },
+        stream: input.stream, // fork-hook(#39 glmBoundedDispatch)
+        dispatch: (dispatchUrl, dispatchOpts) =>
+          this.dispatchRequest(dispatchUrl, dispatchOpts, input.credentials),
+      });
     } finally {
       if (timeoutId) clearTimeout(timeoutId);
     }
@@ -731,29 +623,14 @@ export class GlmExecutor extends DefaultExecutor {
       });
     }
 
-    // iid 241: call_logs.target_format records the PLAN; this line records the
-    // ACTUAL door that answered (they diverge under failover / tier routing —
-    // the iid 240 investigation had to dig artifacts for exactly this).
+    // fork-hook(#194 glmDoorLog): call_logs.target_format records the PLAN; this records the ACTUAL door that answered (iid 241)
     console.info(
       `[DOOR] provider=${this.provider} transport=${transport} status=${response.status} model=${input.model}`
     );
 
-    // nnd.48: same non-SSE exemption as the base executor's #111 gate — under
-    // #80 forced upstream streaming, an upstream that answers JSON to a
-    // stream:true request (ignores the flag) has no `data:` frames to judge;
-    // running the SSE readiness verdict on it turned a complete JSON answer
-    // into 502 STREAM_EARLY_EOF (chat-cooldown-aware-retry "[flag off]" red).
-    // SSE responses keep the full readiness contract.
-    // Anthropic 通道不吃豁免（#208，与上游 PR #21512 审稿修正同源）：该通道自己
-    // 翻译流（finalizeAnthropicTransportResult → translateSseResponse），没有
-    // "流请求回 JSON"的出口——JSON 体若放行会被当 SSE 翻译：响应头以 200 发出、
-    // 流内无答案，流末才由空内容流守卫报错（Provider returned empty content），
-    // 且不再触发换通道。保留就绪判定＝判失败 → 5xx →（线制匹配时）换通道重试
-    // （#196② 豁免之前的行为）。
-    const isSseResponse =
-      (response.headers?.get?.("content-type") || "").toLowerCase().includes("event-stream");
-    const needsReadinessVerdict = transport === "anthropic" || isSseResponse;
-    if (input.stream && response.ok && needsReadinessVerdict) {
+    // fork-hook(#208 glmReadinessVerdict): a JSON answer to stream:true is exempt from the SSE verdict on the OpenAI door
+    // only (#196②); the Anthropic door translates its own stream and must keep failing the verdict (→ door switch)
+    if (input.stream && response.ok && glmNeedsReadinessVerdict(transport, response)) {
       const readiness = await ensureStreamReadiness(response, {
         timeoutMs: STREAM_READINESS_TIMEOUT_MS,
         provider: this.provider,
@@ -806,16 +683,9 @@ export class GlmExecutor extends DefaultExecutor {
       clientResponseFormat: input.clientResponseFormat ?? null,
     });
 
-    // Claude passthrough: the response is already in the format chatCore expects —
-    // translating claude→openai here would force a lossy reverse roundtrip downstream.
+    // fork-hook(#37 glmPassthroughResponse): the response is already in chatCore's format — no claude→openai roundtrip
     if (isGlmClaudePassthrough(input.credentials?.providerSpecificData)) {
-      return {
-        response: rawResponse,
-        url,
-        headers,
-        transformedBody,
-        targetFormat: FORMATS.CLAUDE,
-      };
+      return { ...result, targetFormat: FORMATS.CLAUDE };
     }
 
     const translatedResponse =
@@ -844,7 +714,7 @@ export class GlmExecutor extends DefaultExecutor {
       return this.executeTransport(
         input,
         resolveGlmEffortTierTransport(
-          effortTier,
+          effortTier, // fork-hook(#193 tierDoor)
           input.credentials?.providerSpecificData,
           input.body
         )
@@ -856,14 +726,9 @@ export class GlmExecutor extends DefaultExecutor {
       this.config.baseUrl
     );
     const fallbackTransport: GlmTransport = primaryTransport === "openai" ? "anthropic" : "openai";
-    // iid 241 GAP1: the doors are two wires into the SAME account (one quota
-    // pool), so a door switch never rescues a quota 429 — and the coding door
-    // cannot take a claude-wire body: text blocks happen to be tolerated, image
-    // blocks 400 ("content[1].type", the iid 240 production path). Only ride a
-    // fallback door whose wire matches the body; otherwise return the primary
-    // result and let the combo layer rotate accounts.
-    const fallbackWireMatchesBody =
-      fallbackTransport === "anthropic" || !looksClaudeShaped(asRecord(input.body));
+    // fork-hook(#194 glmFallbackWire): only ride a fallback door whose wire matches the body (iid 241 GAP1 — the two
+    // doors share one account/quota pool, and the coding door rejects claude-wire bodies)
+    const fallbackWireMatchesBody = glmFallbackWireMatchesBody(fallbackTransport, input.body);
 
     let primaryResult: GlmExecuteResult | null = null;
     try {
@@ -872,6 +737,7 @@ export class GlmExecutor extends DefaultExecutor {
         return primaryResult;
       }
       if (!fallbackWireMatchesBody) {
+        // fork-hook(#194 glmFallbackWire)
         input.log?.debug?.(
           "GLM_FALLBACK",
           `${primaryTransport} returned ${primaryResult.response.status}; skipping ${fallbackTransport} fallback — claude-wire body on a shared-account door (iid 241 GAP1)`
@@ -885,6 +751,7 @@ export class GlmExecutor extends DefaultExecutor {
     } catch (error) {
       if (!isRetryableGlmFallbackError(error)) throw error;
       if (!fallbackWireMatchesBody) {
+        // fork-hook(#194 glmFallbackWire)
         input.log?.debug?.(
           "GLM_FALLBACK",
           `${primaryTransport} error (${error instanceof Error ? error.message : String(error)}); skipping ${fallbackTransport} fallback — claude-wire body on a shared-account door (iid 241 GAP1)`
