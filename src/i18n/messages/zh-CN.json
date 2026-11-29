@@ -2454,7 +2454,7 @@
     "defaultVariantLabel": "默认",
     "freeTierAvailable": "免费套餐可用",
     "usedInPeriodTitle": "本期使用情况",
-    "usedInPeriodHint": "所选周期内至少处理过一次请求的账号、提供商、API Key 与模型。无流量的连接与 Key 不计入。"
+    "usedInPeriodHint": "所选周期内至少处理过一次请求的账号、提供者、API Key 与模型。无流量的连接与 Key 不计入。"
   },
   "apiManager": {
     "tabGeneral": "常规",
@@ -2980,8 +2980,8 @@
     "modalityTabsAria": "媒体类型",
     "serviceKindsAria": "服务类型",
     "providerNotConnectedOption": "{name}（未连接）",
-    "providerNotConnected": "<provider></provider> 尚未连接。<connect>连接该提供商</connect>或选择其他提供商后再生成。",
-    "noProviderConnected": "该媒体类型尚无已连接的提供商。<provider></provider> 需要连接：<connect>连接该提供商</connect>后方可生成。"
+    "providerNotConnected": "<provider></provider> 尚未连接。<connect>连接该提供者</connect>或选择其他提供者后再生成。",
+    "noProviderConnected": "该媒体类型尚无已连接的提供者。<provider></provider> 需要连接：<connect>连接该提供者</connect>后方可生成。"
   },
   "search": {
     "searchQuery": "搜索词",
@@ -12878,8 +12878,8 @@
       "promptPlaceholder": "输入您的消息…（按 Enter 发送，Shift+Enter 换行）"
     },
     "playgroundTabs": "Playground 模式",
-    "streamFailed": "提供商在应答前返回了错误。请检查所选模型的提供商是否已连接，或更换模型重试。",
-    "emptyResponse": "模型返回了空响应。请检查所选模型的提供商是否已连接，或更换模型重试。"
+    "streamFailed": "提供者在应答前返回了错误。请检查所选模型的提供者是否已连接，或更换模型重试。",
+    "emptyResponse": "模型返回了空响应。请检查所选模型的提供者是否已连接，或更换模型重试。"
   },
   "miniPlayground": {
     "endpoint": "端点",
@@ -15300,7 +15300,7 @@
       "healthCheckTimeoutMs": "健康检查超时（毫秒）",
       "handoffThreshold": "交接阈值",
       "handoffModel": "交接摘要模型",
-      "handoffProviders": "交接提供商",
+      "handoffProviders": "交接提供者",
       "maxMessagesForSummary": "摘要最大消息数",
       "maxComboDepth": "嵌套组合最大深度",
       "maxGlobalAttempts": "单请求最大尝试数",
