@@ -608,46 +608,58 @@ test("combo does not retry stream readiness timeouts on the same model", async (
 test("nnd.20 readiness-deadline failure budget terminates combo before exhausting all targets", async () => {
   const calls: string[] = [];
   const log = createLog();
+  // nnd.51: the budget became upstream's (PR #18721, collected at nnd.49) and its
+  // default is unset = off; production keeps the nnd.20 behaviour through
+  // OMNIROUTE_COMBO_MAX_DEADLINE_FAILURES=3 in the env file. The knob is read per
+  // attempt (executeTargetAttempt.ts), so pin it for this case the way production
+  // does — without the pin this test asserts a default that no longer exists and
+  // rotates all five targets ("expected 3, got 5"; red since nnd.49).
+  const savedBudget = process.env.OMNIROUTE_COMBO_MAX_DEADLINE_FAILURES;
+  process.env.OMNIROUTE_COMBO_MAX_DEADLINE_FAILURES = "3";
+  try {
+    const result = await handleComboChat({
+      body: {
+        stream: true,
+        messages: [{ role: "user", content: "hello" }],
+      },
+      combo: {
+        name: "deadline-budget-test",
+        strategy: "priority",
+        models: [
+          { model: "glm/zombie-1", weight: 0 },
+          { model: "openai/zombie-2", weight: 0 },
+          { model: "gemini/zombie-3", weight: 0 },
+          { model: "anthropic/zombie-4", weight: 0 },
+          { model: "deepseek/zombie-5", weight: 0 },
+        ],
+        config: { maxRetries: 0, retryDelayMs: 0 },
+      },
+      handleSingleModel: async (_body: unknown, modelStr: string) => {
+        calls.push(modelStr);
+        return applyStreamReadiness(zombieStreamResponse());
+      },
+      isModelAvailable: async () => true,
+      log,
+      settings: null,
+      allCombos: null,
+      relayOptions: null as unknown,
+    });
 
-  const result = await handleComboChat({
-    body: {
-      stream: true,
-      messages: [{ role: "user", content: "hello" }],
-    },
-    combo: {
-      name: "deadline-budget-test",
-      strategy: "priority",
-      models: [
-        { model: "glm/zombie-1", weight: 0 },
-        { model: "openai/zombie-2", weight: 0 },
-        { model: "gemini/zombie-3", weight: 0 },
-        { model: "anthropic/zombie-4", weight: 0 },
-        { model: "deepseek/zombie-5", weight: 0 },
-      ],
-      config: { maxRetries: 0, retryDelayMs: 0 },
-    },
-    handleSingleModel: async (_body: unknown, modelStr: string) => {
-      calls.push(modelStr);
-      return applyStreamReadiness(zombieStreamResponse());
-    },
-    isModelAvailable: async () => true,
-    log,
-    settings: null,
-    allCombos: null,
-    relayOptions: null as unknown,
-  });
-
-  assert.ok(!result.ok, "combo should terminate on the deadline budget");
-  assert.equal(result.status, 504);
-  assert.equal(
-    calls.length,
-    3,
-    `deadline budget (3) must stop target rotation early — got ${calls.length} dispatches: ${calls.join(", ")}`
-  );
-  assert.ok(
-    log.entries.some(
-      (e) => e.level === "warn" && String(e.msg).includes("Readiness-deadline failure budget")
-    ),
-    "termination should be logged for observability"
-  );
+    assert.ok(!result.ok, "combo should terminate on the deadline budget");
+    assert.equal(result.status, 504);
+    assert.equal(
+      calls.length,
+      3,
+      `deadline budget (3) must stop target rotation early — got ${calls.length} dispatches: ${calls.join(", ")}`
+    );
+    assert.ok(
+      log.entries.some(
+        (e) => e.level === "warn" && String(e.msg).includes("Readiness-deadline failure budget")
+      ),
+      "termination should be logged for observability"
+    );
+  } finally {
+    if (savedBudget === undefined) delete process.env.OMNIROUTE_COMBO_MAX_DEADLINE_FAILURES;
+    else process.env.OMNIROUTE_COMBO_MAX_DEADLINE_FAILURES = savedBudget;
+  }
 });
