@@ -22,7 +22,7 @@
  *
  * Logged at warn, tag MAX_TOKENS, same wording as the retired inline branch.
  * Wired from ONE place: base.ts, right after upstream's recovery call (the touchpoint
- * there carries `fork-hook(#61 maxTokens400Forensics)`).
+ * there carries the `maxTokens400Forensics` touchpoint marker).
  * Best-effort by contract: nothing here may fail the request it observes.
  */
 import { HTTP_STATUS } from "../config/constants.ts";

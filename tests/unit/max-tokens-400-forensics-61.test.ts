@@ -4,7 +4,7 @@
  * plus the wiring contract of the #54 retirement (nnd.52): the fork's inline
  * clamp-and-retry block in base.ts is gone, upstream's recovery is the only one,
  * and exactly ONE forensic hook follows it (anchored in
- * tests/unit/wiring-guard.test.ts §15).
+ * the fork-hooks tables of tests/unit/wiring-guard.test.ts).
  *
  * Before this file the two nnd.24 ④ forensic warns had no test at all.
  * Run: node --import tsx/esm --test tests/unit/max-tokens-400-forensics-61.test.ts

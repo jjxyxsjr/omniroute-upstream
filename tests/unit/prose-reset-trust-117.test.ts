@@ -4,7 +4,7 @@
  * wired through ONE term at the model-lockout call site in src/sse/services/auth.ts; the
  * ungated hint check serves the antigravity path in accountFallback.ts and is pinned by
  * the fork-modified upstream test `antigravity-429-quota-cooldown`. (The wiring itself is
- * anchored in tests/unit/wiring-guard.test.ts §14.)
+ * anchored in the fork-hooks tables of tests/unit/wiring-guard.test.ts.)
  *
  * Before this file the auth.ts term had no test at all (155 §五十二 九:
  * "#188 … 无钉测试"; only the antigravity side path was pinned, by editing an

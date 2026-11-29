@@ -19,8 +19,8 @@
  *
  * Two shapes, one per call site (the shapes the inline terms already had). The call
  * sites are in upstream files and carry the touchpoint markers there:
- * `fork-hook(#117 antigravityWall)` in accountFallback.ts, `fork-hook(#117 proseWallGate)`
- * in src/sse/services/auth.ts. This module carries no marker of its own beyond the header.
+ * touchpoint marker `antigravityWall` in accountFallback.ts, `proseWallGate` in
+ * src/sse/services/auth.ts. This module carries no marker of its own beyond the header.
  *   - `proseWallHintBypassesCap(hintMs)` — the hint check alone. The antigravity
  *     core-owned path (accountFallback.ts `recordCoreOwnedAntigravityQuotaState`) records
  *     a wall as quota_exhausted with no reason gate and no daily-quota gate.

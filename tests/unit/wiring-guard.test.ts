@@ -289,142 +289,6 @@ test("wiring: comboScheduleGate import + handleComboChat entry hook in combo", (
   );
 });
 
-// ── 14. proseResetTrust → accountFallback.ts + src/sse/services/auth.ts（nnd.52，#117④）
-// 散文墙信任（nnd.42b ④ 的 fork 裁定，nnd.48 加闸）从两处内联项搬进 fork 模块；上游文件里
-// 只剩"上游谓词在前 + 一行 fork 项"。任一项消失＝对应路径的散文墙回到 30 分钟 cap
-// （2026-11-06 实证：ark 月墙 30 分钟重撞循环）。
-test("wiring: proseResetTrust — one OR term beside upstream's predicate at each of the two call sites", () => {
-  const authSrc = read("../../src/sse/services/auth.ts");
-  assert.match(
-    authSrc,
-    /import \{ forkProseWallIsAuthoritative \} from "@omniroute\/open-sse\/services\/proseResetTrust\.ts";/,
-    "proseResetTrust import 消失——模型锁调用点的散文墙项（#117④）断线"
-  );
-  assert.match(
-    authSrc,
-    /exactCooldownIsUpstreamReset:\s*exactCooldownMs === upstreamCooldownMs &&\s*\(upstreamResetDateIsAuthoritative\([^()]*\) \|\|\s*hasClaudeScopedReset \|\|\s*forkProseWallIsAuthoritative\(fallbackResult, reason\)\),/,
-    "模型锁调用点的 fork 第三项消失，或上游谓词/顺序被改（上游在前）"
-  );
-  const af = read("../../open-sse/services/accountFallback.ts");
-  assert.match(
-    af,
-    /import \{ proseWallHintBypassesCap \} from "\.\/proseResetTrust\.ts";/,
-    "proseResetTrust import 消失——antigravity 路径的散文墙项（#117④）断线"
-  );
-  assert.match(
-    af,
-    /exactCooldownIsUpstreamReset:\s*upstreamResetDateIsAuthoritative\([^()]*\) \|\|\s*proseWallHintBypassesCap\(fallback\.quotaResetHintMs\),/,
-    "antigravity 路径的 fork 项消失，或上游谓词/顺序被改（上游在前）"
-  );
-  // 裁定只住 fork 模块：上游文件里不得回潮内联函数，两种形态也不得接错文件
-  // （antigravity 路径本来就没有闸；带闸形态只属于模型锁调用点）。
-  assert.doesNotMatch(
-    af,
-    /proseResetHintBypassesMaxCooldownMs/,
-    "accountFallback.ts 不得回潮 #117④ 内联函数"
-  );
-  assert.doesNotMatch(
-    af,
-    /forkProseWallIsAuthoritative/,
-    "带闸形态只接 auth.ts——antigravity 路径接上它会改变行为（多出两道闸）"
-  );
-  assert.doesNotMatch(authSrc, /proseWallHintBypassesCap/, "无闸形态只接 accountFallback.ts");
-});
-
-/** `dir` 下的全部 TypeScript 源文件（递归；只读文本扫描用）。 */
-function* tsFilesUnder(dir: URL): Generator<URL> {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const url = new URL(`${entry.name}${entry.isDirectory() ? "/" : ""}`, dir);
-    if (entry.isDirectory()) yield* tsFilesUnder(url);
-    else if (/\.tsx?$/.test(entry.name) && !/\.d\.ts$/.test(entry.name)) yield url;
-  }
-}
-
-test("wiring: proseResetTrust — each export has exactly one production call site", () => {
-  // 一个新的调用点＝一处没有评审过的接线；两个导出都只该在登记的那一处被调用。
-  const expected: Record<string, string> = {
-    forkProseWallIsAuthoritative: "src/sse/services/auth.ts",
-    proseWallHintBypassesCap: "open-sse/services/accountFallback.ts",
-  };
-  const seen: Record<string, string[]> = {
-    forkProseWallIsAuthoritative: [],
-    proseWallHintBypassesCap: [],
-  };
-  for (const [rel, prefix] of [
-    ["../../src/", "src/"],
-    ["../../open-sse/", "open-sse/"],
-  ] as const) {
-    const rootUrl = new URL(rel, import.meta.url);
-    for (const file of tsFilesUnder(rootUrl)) {
-      if (file.href.endsWith("/proseResetTrust.ts")) continue;
-      const src = readFileSync(file, "utf8");
-      for (const name of Object.keys(expected)) {
-        // 调用＝名字后紧跟 "("；import 行与类型引用不计。
-        if (new RegExp(`\\b${name}\\(`).test(src)) {
-          seen[name].push(prefix + file.href.slice(rootUrl.href.length));
-        }
-      }
-    }
-  }
-  for (const [name, hosts] of Object.entries(seen)) {
-    assert.deepEqual(
-      [...hosts].sort(),
-      [expected[name]],
-      `${name} 的生产调用点必须恰好是 ${expected[name]}`
-    );
-  }
-});
-
-// ── 15. maxTokens400Forensics → open-sse/executors/base.ts（nnd.52，#61④；import 与 hook 各一处）
-// #54 内联钳制重试块退役后，唯一上游没有的能力是"提到 max_tokens 但解析不出天花板"的取证
-// warn（9-11 压制的教训）。锚的是上游 applyMaxTokensRecovery 调用之后的那一处 hook；同时锚
-// "内联块不回潮"——base.ts 里只许上游恢复路径解析/记录天花板。
-test("wiring: warnUnparsedMaxTokensRejection import + single hook after upstream max_tokens recovery in executors/base", () => {
-  const src = read("../../open-sse/executors/base.ts");
-  assert.match(
-    src,
-    /import \{ warnUnparsedMaxTokensRejection \} from "\.\/maxTokens400Forensics\.ts";(?: \/\/ fork-hook\(#61 maxTokens400Forensics\))?/,
-    "maxTokens400Forensics import 消失——max_tokens 解析失败重新变哑（9-11 形态）"
-  );
-  assert.match(
-    src,
-    /if \(!maxTokensCeilingRecovered\) \{\s*await warnUnparsedMaxTokensRejection\(\{[^}]*\}\);\s*\}/,
-    "取证 hook 调用行消失，或不再受上游恢复旗标约束"
-  );
-  const recoveryAt = src.search(/applyMaxTokensRecovery\s*\(/); // 不依赖上游的局部变量名
-  const hookAt = src.indexOf("await warnUnparsedMaxTokensRejection(");
-  assert.ok(recoveryAt > 0 && hookAt > recoveryAt, "hook 必须在上游恢复调用之后");
-  assert.doesNotMatch(src, /maxTokensClamped/, "#54 内联块的私有旗标不得回潮");
-  assert.doesNotMatch(
-    src,
-    /\b(?:recordLearnedMaxTokensCap|parseMaxTokensCeiling)\(/,
-    "#54 内联块不得回潮：base.ts 里只许上游恢复路径解析/记录天花板"
-  );
-  assert.equal(
-    (src.match(/\bwarnUnparsedMaxTokensRejection\(/g) ?? []).length,
-    1,
-    "取证 hook 只许一处调用"
-  );
-});
-
-test("wiring: maxTokens400Forensics — its one export has exactly one production call site", () => {
-  const name = "warnUnparsedMaxTokensRejection";
-  const seen: string[] = [];
-  for (const [rel, prefix] of [
-    ["../../src/", "src/"],
-    ["../../open-sse/", "open-sse/"],
-  ] as const) {
-    const rootUrl = new URL(rel, import.meta.url);
-    for (const file of tsFilesUnder(rootUrl)) {
-      if (file.href.endsWith("/maxTokens400Forensics.ts")) continue;
-      if (new RegExp(`\\b${name}\\(`).test(readFileSync(file, "utf8"))) {
-        seen.push(prefix + file.href.slice(rootUrl.href.length));
-      }
-    }
-  }
-  assert.deepEqual(seen.sort(), ["open-sse/executors/base.ts"]);
-});
-
 // ── 新工具自身的消费守卫（R2 评审补盲区）────────────────────────────
 // envFlag / hedgeSentinel 是本战役新增的单源工具——如果有人回退到内联
 // 解析/内联文案，单源化就无声失效。这里锚的是"消费方 import 行"。
@@ -502,6 +366,12 @@ const H = {
   def: "../../open-sse/executors/default.ts",
   bodyStream: "../../open-sse/executors/default/claudeBodyStream.ts",
   claudeDefaults: "../../open-sse/executors/default/zaiGlm53ClaudeDefaults.ts",
+  // #117④ proseResetTrust（nnd.52 第 2 项）与 #61④ maxTokens400Forensics（第 3 项）
+  auth: "../../src/sse/services/auth.ts",
+  accountFallback: "../../open-sse/services/accountFallback.ts",
+  base: "../../open-sse/executors/base.ts",
+  proseTrust: "../../open-sse/services/proseResetTrust.ts",
+  forensics: "../../open-sse/executors/maxTokens400Forensics.ts",
 } as const;
 
 /** 宿主内必须至少出现 min 次 `fork-hook(#id slug)`（min 省略＝1）。 */
@@ -532,6 +402,11 @@ const FORK_HOOKS: ReadonlyArray<{ id: number; slug: string; host: string; min?: 
   { id: 80, slug: "claudeBodyStream", host: H.def, min: 2 },
   { id: 193, slug: "claudeVariantDefaults", host: H.def, min: 2 },
   { id: 194, slug: "glmVariantPrefix", host: H.def },
+  // #117④ 散文墙裁定：accountFallback.ts 的 antigravity 路径与 auth.ts 的模型锁调用点各一项（import＋调用行）
+  { id: 117, slug: "antigravityWall", host: H.accountFallback, min: 2 },
+  { id: 117, slug: "proseWallGate", host: H.auth, min: 2 },
+  // #61④ 取证 warn：base.ts 的 import 与 hook（上游恢复调用之后）
+  { id: 61, slug: "maxTokens400Forensics", host: H.base, min: 2 },
 ];
 
 /** [宿主, 调用行正则, 期望次数] —— 必须恰好：多＝双投（nnd.48 合并病），少＝断线。
@@ -559,7 +434,43 @@ const EXACTLY: ReadonlyArray<[host: string, pattern: RegExp, expected: number]> 
   [H.poolExit, /gate\.parkFor\(/g, 1],
   [H.artifacts, /buildMessagesTailArtifactForSizeLimit\(/g, 1],
   [H.artifacts, /resolveCallLogArtifactMaxBytesOverride\(\)/g, 1],
+  [H.auth, /forkProseWallIsAuthoritative\(/g, 1],
+  [H.accountFallback, /proseWallHintBypassesCap\(/g, 1],
+  [H.base, /warnUnparsedMaxTokensRejection\(/g, 1],
 ];
+
+/** [宿主, 不得出现的正则, 原因] —— 回潮与接错文件。 */
+const MUST_NOT: ReadonlyArray<[host: string, pattern: RegExp, why: string]> = [
+  [H.accountFallback, /proseResetHintBypassesMaxCooldownMs/, "#117④ 内联函数不得回潮"],
+  [
+    H.accountFallback,
+    /forkProseWallIsAuthoritative/,
+    "带闸形态只接 auth.ts——antigravity 路径接上它会多出两道闸",
+  ],
+  [H.auth, /proseWallHintBypassesCap/, "无闸形态只接 accountFallback.ts"],
+  [H.base, /maxTokensClamped/, "#54 内联块的私有旗标不得回潮"],
+  [
+    H.base,
+    /\b(?:recordLearnedMaxTokensCap|parseMaxTokensCeiling)\(/,
+    "#54 内联块不得回潮：只许上游恢复路径解析/记录天花板",
+  ],
+];
+
+/** [导出名, 定义它的模块, 唯一允许的生产调用点] —— 多出第三个调用点＝一处没评审过的接线。 */
+const ONE_CALL_SITES: ReadonlyArray<[name: string, definingFile: string, onlyCaller: string]> = [
+  ["forkProseWallIsAuthoritative", H.proseTrust, "src/sse/services/auth.ts"],
+  ["proseWallHintBypassesCap", H.proseTrust, "open-sse/services/accountFallback.ts"],
+  ["warnUnparsedMaxTokensRejection", H.forensics, "open-sse/executors/base.ts"],
+];
+
+/** `dir` 下的全部 TypeScript 源文件（递归；只读文本扫描用）。 */
+function* tsFilesUnder(dir: URL): Generator<URL> {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const url = new URL(`${entry.name}${entry.isDirectory() ? "/" : ""}`, dir);
+    if (entry.isDirectory()) yield* tsFilesUnder(url);
+    else if (/\.tsx?$/.test(entry.name) && !/\.d\.ts$/.test(entry.name)) yield url;
+  }
+}
 
 /** [宿主, 形状正则, 说明] —— 必须恰好出现 1 次：钩子的实参名写错（X5 开发中真踩过 `extra,`）、
  *  或把关键实参换掉，光数调用名抓不到。 */
@@ -583,6 +494,21 @@ const SHAPES: ReadonlyArray<[host: string, pattern: RegExp, what: string]> = [
     H.def,
     /withDefaults = alignClaudeBodyStreamFlag\(withDefaults, requestFormat, targetFormat, stream\);/,
     "claude 体 stream 印记：四个实参",
+  ],
+  [
+    H.auth,
+    /exactCooldownIsUpstreamReset:\s*exactCooldownMs === upstreamCooldownMs &&\s*\(upstreamResetDateIsAuthoritative\([^()]*\) \|\|\s*hasClaudeScopedReset \|\|\s*forkProseWallIsAuthoritative\(fallbackResult, reason\)\),/,
+    "#117④ 模型锁调用点：上游谓词在前、fork 项在后",
+  ],
+  [
+    H.accountFallback,
+    /exactCooldownIsUpstreamReset:\s*upstreamResetDateIsAuthoritative\([^()]*\) \|\|\s*proseWallHintBypassesCap\(fallback\.quotaResetHintMs\),/,
+    "#117④ antigravity 路径：上游谓词在前、fork 项在后",
+  ],
+  [
+    H.base,
+    /if \(!maxTokensCeilingRecovered\) \{\s*await warnUnparsedMaxTokensRejection\(\{[^}]*\}\);\s*\}/,
+    "#61④ 取证 hook：受上游恢复旗标约束",
   ],
 ];
 
@@ -632,6 +558,25 @@ const FORK_MODULES: ReadonlyArray<{
     importLine:
       /import \{ applyZaiGlm53ClaudeDefaults \} from "\.\/default\/zaiGlm53ClaudeDefaults\.ts";/,
   },
+  {
+    file: H.proseTrust,
+    header: /fork-module\(#117 proseResetTrust\)/,
+    host: H.accountFallback,
+    importLine: /import \{ proseWallHintBypassesCap \} from "\.\/proseResetTrust\.ts";/,
+  },
+  {
+    file: H.proseTrust,
+    header: /fork-module\(#117 proseResetTrust\)/,
+    host: H.auth,
+    importLine:
+      /import \{ forkProseWallIsAuthoritative \} from "@omniroute\/open-sse\/services\/proseResetTrust\.ts";/,
+  },
+  {
+    file: H.forensics,
+    header: /fork-module\(#61 maxTokens400Forensics\)/,
+    host: H.base,
+    importLine: /import \{ warnUnparsedMaxTokensRejection \} from "\.\/maxTokens400Forensics\.ts";/,
+  },
 ];
 
 describe("fork-hooks §14 清单：在册触点仍在宿主、写法合规、无未登记触点", () => {
@@ -639,10 +584,12 @@ describe("fork-hooks §14 清单：在册触点仍在宿主、写法合规、无
     (src.match(new RegExp(`fork-(?:hook|module)\\(#${id} ${slug}\\)`, "g")) ?? []).length;
 
   test("三张表非空（表被清空则下面全部恒绿）", () => {
-    assert.ok(FORK_HOOKS.length >= 20, `FORK_HOOKS 只剩 ${FORK_HOOKS.length} 行`);
-    assert.ok(EXACTLY.length >= 16, `EXACTLY 只剩 ${EXACTLY.length} 行`);
-    assert.ok(FORK_MODULES.length >= 6, `FORK_MODULES 只剩 ${FORK_MODULES.length} 行`);
-    assert.ok(SHAPES.length >= 4, `SHAPES 只剩 ${SHAPES.length} 行`);
+    assert.ok(FORK_HOOKS.length >= 23, `FORK_HOOKS 只剩 ${FORK_HOOKS.length} 行`);
+    assert.ok(EXACTLY.length >= 19, `EXACTLY 只剩 ${EXACTLY.length} 行`);
+    assert.ok(FORK_MODULES.length >= 9, `FORK_MODULES 只剩 ${FORK_MODULES.length} 行`);
+    assert.ok(SHAPES.length >= 7, `SHAPES 只剩 ${SHAPES.length} 行`);
+    assert.ok(MUST_NOT.length >= 5, `MUST_NOT 只剩 ${MUST_NOT.length} 行`);
+    assert.ok(ONE_CALL_SITES.length >= 3, `ONE_CALL_SITES 只剩 ${ONE_CALL_SITES.length} 行`);
   });
 
   test("每个在册触点在其宿主里至少出现声明的次数（0＝被上游合并解掉）", () => {
@@ -709,6 +656,40 @@ describe("fork-hooks §15 恰好一次＋形状：易双投/易断线的调用�
     for (const [host, pattern, what] of SHAPES) {
       const n = (read(host).match(pattern) ?? []).length;
       assert.equal(n, 1, `${host}: ${what} —— 期望 1 次、实际 ${n} 次`);
+    }
+  });
+
+  test("不得回潮、不得接错文件", () => {
+    for (const [host, pattern, why] of MUST_NOT) {
+      assert.doesNotMatch(read(host), pattern, `${host}: ${why}`);
+    }
+    // 取证 hook 必须在上游 max_tokens 恢复调用之后（上游已动作就不再取证）。
+    const base = read(H.base);
+    const recoveryAt = base.search(/applyMaxTokensRecovery\s*\(/);
+    const hookAt = base.indexOf("await warnUnparsedMaxTokensRejection(");
+    assert.ok(
+      recoveryAt > 0 && hookAt > recoveryAt,
+      "executors/base.ts: 取证 hook 必须在上游恢复调用之后"
+    );
+  });
+
+  test("单导出的 fork 模块在全树各恰好一个生产调用点", () => {
+    for (const [name, definingFile, onlyCaller] of ONE_CALL_SITES) {
+      const seen: string[] = [];
+      for (const [rel, prefix] of [
+        ["../../src/", "src/"],
+        ["../../open-sse/", "open-sse/"],
+      ] as const) {
+        const rootUrl = new URL(rel, import.meta.url);
+        for (const file of tsFilesUnder(rootUrl)) {
+          if (file.href.endsWith(`/${definingFile.split("/").pop()}`)) continue;
+          // 调用＝名字后紧跟 "("；import 行与类型引用不计。
+          if (new RegExp(`\\b${name}\\(`).test(readFileSync(file, "utf8"))) {
+            seen.push(prefix + file.href.slice(rootUrl.href.length));
+          }
+        }
+      }
+      assert.deepEqual(seen.sort(), [onlyCaller], `${name} 的生产调用点必须恰好是 ${onlyCaller}`);
     }
   });
 });
