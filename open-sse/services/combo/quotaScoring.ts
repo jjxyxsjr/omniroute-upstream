@@ -382,9 +382,6 @@ export function scoreResetAwareQuota(
   quota: unknown,
   config: ReturnType<typeof resolveResetAwareConfig>
 ) {
-  // nnd.49 D4 融合（18435）：003-arkscore 的 env 地板被上游收编为 per-combo
-  // resetAwareNoQuotaFloor；融合后优先级=config 覆盖 > 全局 env > 上游默认 0.5
-  //（env 回落逻辑见 resolveResetAwareConfig 的 envResetAwareNoQuotaFloor）。
   if (!quota || !isRecord(quota)) return { score: config.noQuotaFloor };
   if (quota.limitReached === true) return { score: -Infinity };
 

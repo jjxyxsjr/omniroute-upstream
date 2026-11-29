@@ -3315,23 +3315,6 @@ export async function markAccountUnavailable(
           // Only a transport header, google.rpc.RetryInfo, or cached Claude reset can bypass
           // maxCooldownMs. Prose and generic JSON hints remain exact but operator-capped, and
           // so does the avalanche burst cooldown when it outlasts the upstream reset.
-          // nnd.42 ④ (fork divergence): prose wall resets carrying a full
-          // calendar timestamp also bypass — same ruling as the combo path
-          // (2026-11-06 22:31: ark monthly wall re-capped to 1800s here,
-          // keeping the 30-min re-hit loop alive after nnd.42's combo fix).
-          // nnd.48 DR: the ④ bypass is for prose-declared quota walls ONLY —
-          // reason must be quota_exhausted and the hint must not be a
-          // synthetic clock estimate. A dailyQuotaExhausted result's
-          // quotaResetHintMs is the until-midnight clock estimate
-          // (googleDailyQuotaCooldownMs), not an upstream-declared instant —
-          // upstream bounds it by the operator cap
-          // (gemini-daily-quota-violation.test.ts: noon → 30min lock, near
-          // midnight → the actual short reset), same estimate nature #188-A
-          // already refuses to stamp. A retired-model 410/404 (reason
-          // not_found) carries a fixed 24h lockout constant, not a parsed wall
-          // instant — upstream caps it too (opencode-410-model-scope.test.ts,
-          // #17472). Ark-style prose walls are quota_exhausted and never set
-          // dailyQuotaExhausted, so the ④ ruling survives for them.
           exactCooldownIsUpstreamReset:
             exactCooldownMs === upstreamCooldownMs &&
             (retryHintBypassesMaxCooldownMs(fallbackResult.retryHintSource) ||
@@ -3525,10 +3508,10 @@ export async function markAccountUnavailable(
     // model-only lockout, connection stays active. A 402 here is a specific
     // model needing credit, not a dead credential — sibling (e.g. free)
     // models on the same connection remain usable and must not be knocked
-    // out (#12875). Deliberately excludes single-credential providers, where
-    // a 402 genuinely does mean the key is out of credit (see #5239 /
-    // #10616) — isPerModelQuotaProvider is false there, so this branch never
-    // fires and the connection-wide credits_exhausted path above still applies.
+    // out. Deliberately excludes single-credential providers, where a 402
+    // genuinely does mean the key is out of credit (see #5239 / #10616) —
+    // isPerModelQuotaProvider is false there, so this branch never fires and
+    // the connection-wide credits_exhausted path above still applies.
     if (
       isPerModelQuotaProvider &&
       (status === 403 || status === 402) &&

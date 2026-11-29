@@ -744,15 +744,6 @@ export function isLocalQueueCapacityErrorBody(errorBody: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const code = String((error as Record<string, unknown>).code || "").toUpperCase();
   const type = String((error as Record<string, unknown>).type || "").toLowerCase();
-  // nnd.48 DR: 二开#13 used to list the account-semaphore codes
-  // (SEMAPHORE_TIMEOUT / SEMAPHORE_QUEUE_FULL / account_semaphore_capacity)
-  // here, making a full gate a TERMINAL combo stop. Upstream .53 #18442 (our
-  // own upstreamed refinement of #13) carries the same "no cooldown / no
-  // backoff / no failure classification" intent via the request-scoped
-  // predicate isAccountSemaphoreCapacityFailure while deliberately keeping
-  // same-target retry + sibling fall-through ("a slot can free up while the
-  // retry waits") — a momentary local gate says nothing about other targets.
-  // Aligned with upstream; #13's 记账豁免 goal survives through #18442.
   return (
     code === "RATE_LIMIT_QUEUE_TIMEOUT" ||
     code === "RATE_LIMIT_QUEUE_FULL" ||

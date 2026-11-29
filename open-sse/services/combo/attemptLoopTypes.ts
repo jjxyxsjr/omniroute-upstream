@@ -30,7 +30,7 @@ export type AttemptLoopState = {
   fallbackCount: number;
   /** Readiness-deadline failures seen this run (sub-budget counter for
    *  OMNIROUTE_COMBO_MAX_DEADLINE_FAILURES; only consulted when the env is
-   *  set — see clampDeadlineFailureBudget). nnd.20 溯源：fork 首创，上游收编。 */
+   *  set — see clampDeadlineFailureBudget). */
   deadlineFailures: number;
   recordedAttempts: number;
   comboErrors: ComboErrorEntry[];

@@ -8,8 +8,8 @@ import {
 import { getModelTargetFormat } from "../../config/providerModels.ts";
 import { NON_ANTHROPIC_THINKING_PLACEHOLDER } from "../../utils/reasoningPlaceholder.ts";
 import { sanitizeToolId } from "./schemaCoercion.ts";
-import { getThinkingReplayOverride } from "./thinkingReplayMode.ts";
 import { isRestoredClaudeThinkingBlock } from "../../services/claudeThinkingStore.ts";
+import { getThinkingReplayOverride } from "./thinkingReplayMode.ts";
 import { isRegisteredFeatureFlagEnabled } from "../../utils/registeredFeatureFlag.ts";
 
 /**
@@ -695,8 +695,8 @@ export function prepareClaudeRequest(
     !noRedactedProviders.has(String(provider || "")) &&
     (supportsPromptCaching || modelTargetsClaude);
 
-  // #76 (nnd.26) — per-node thinking-replay declaration (modelCompatOverrides
-  // entry field `thinkingReplay`) overrides the provider-prefix assumption:
+  // Per-node thinking-replay declaration (modelCompatOverrides entry field
+  // `thinkingReplay`) overrides the provider-prefix assumption:
   //   "none" → synthesize nothing & leave replayed thinking blocks untouched
   //   "text" → force the plain-text branch (upstream needs non-empty thinking text)
   const thinkingReplayOverride = getThinkingReplayOverride(provider, model);
@@ -992,7 +992,8 @@ export function prepareClaudeRequest(
               delete block.data;
               delete block.signature;
             } else if (thinkingReplayOverride === "none") {
-              // #76: declared no-precursor — leave the replayed block exactly as the client sent it
+              // declared no-precursor — leave the replayed block exactly as
+              // the client sent it
             } else if (redactedAllowed) {
               // Keep verbatim: genuine signed blocks (e.g. restored by claudeThinkingStore)
               // must reach Anthropic unchanged; unsigned ones are dropped after this pass.
@@ -1046,7 +1047,7 @@ export function prepareClaudeRequest(
         // tool_use. Use the same provider-aware shape selection as above.
         if (thinkingEnabled && !hasThinking && hasToolUse) {
           if (thinkingReplayOverride === "none") {
-            // #76: declared no-precursor — synthesize nothing (LKEAP-verified bare tool_use passes)
+            // declared no-precursor — synthesize nothing
           } else if (redactedAllowed) {
             // Inject nothing (see dropUnsignedAnthropicThinking below).
           } else if (isKimiCoding) {
@@ -1076,11 +1077,6 @@ export function prepareClaudeRequest(
     }
   }
 
-  // #76/nnd.48 DR: "text" and "none" node declarations skip this drop via
-  // redactedAllowed (an injected plain thinking block is unsigned by nature
-  // and must survive; "none" pins the client's blocks verbatim). An explicit
-  // "redacted" declaration means Anthropic-native handling, where dropping
-  // unsigned blocks IS the declared contract — upstream #18036 semantics.
   if (redactedAllowed) dropUnsignedAnthropicThinking(body);
 
   // 3. Tools: remove all cache_control, add only to the last non-deferred tool

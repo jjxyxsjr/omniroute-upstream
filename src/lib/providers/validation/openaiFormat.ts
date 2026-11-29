@@ -533,7 +533,7 @@ export async function validateOpenAICompatibleProvider({
 
     // Endpoint responded and auth seems valid, but quota is exhausted/rate-limited.
     // A 402 here is a catalog/upstream quota signal, not proof the credential is
-    // dead — openai-compatible gateways multiplex many models behind one key (#12875).
+    // dead — openai-compatible gateways multiplex many models behind one key.
     if (modelsRes.status === 429 || modelsRes.status === 402) {
       return {
         valid: true,
@@ -603,8 +603,7 @@ export async function validateOpenAICompatibleProvider({
     }
 
     // Representative-model 402: this one upstream is out of credit. The key
-    // still authenticated — do not fail the whole openai-compatible
-    // connection (#12875); the caller locks only the probed model.
+    // still authenticated — do not fail the whole openai-compatible connection.
     if (chatRes.status === 402) {
       return {
         valid: true,
