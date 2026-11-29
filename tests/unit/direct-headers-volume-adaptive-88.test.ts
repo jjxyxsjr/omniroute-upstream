@@ -8,14 +8,13 @@
  * (2026-09-18 向海涛 2×504, 1821-message transcripts on ark-code-latest).
  *
  * These tests cover the pure resolution logic: tier scaling, cap, kill
- * switch, and conservative body-size measurement (unknown shapes never widen).
+ * switch.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   resolveVolumeAwareDirectHeadersTimeoutMs,
   isVolumeAdaptiveDirectHeadersEnabled,
-  measureDirectRequestBodyBytes,
 } from "../../open-sse/utils/directResponseStartTimeout.ts";
 
 const NO_ENV: Record<string, string | undefined> = {};
@@ -78,41 +77,4 @@ test("kill switch accepts false/off (case-insensitive), defaults to enabled", ()
     isVolumeAdaptiveDirectHeadersEnabled({ OMNIROUTE_DIRECT_HEADERS_VOLUME_ADAPTIVE: "yes?" }),
     true
   );
-});
-
-test("measureDirectRequestBodyBytes: string / typed array / unknown shapes", () => {
-  assert.equal(measureDirectRequestBodyBytes("https://x", { body: "hello" }), 5);
-  const ascii = "a".repeat(1024);
-  assert.equal(measureDirectRequestBodyBytes("https://x", { body: ascii }), 1024);
-  // multi-byte content counts BYTES, not chars
-  assert.equal(measureDirectRequestBodyBytes("https://x", { body: "é" }), 2);
-  assert.equal(
-    measureDirectRequestBodyBytes("https://x", { body: new Uint8Array(2048) }),
-    2048
-  );
-  assert.equal(
-    measureDirectRequestBodyBytes("https://x", { body: new ArrayBuffer(4096) }),
-    4096
-  );
-  // streams / form data / absent body → 0 (conservative base window)
-  assert.equal(measureDirectRequestBodyBytes("https://x", {}), 0);
-  assert.equal(
-    measureDirectRequestBodyBytes("https://x", { body: new ReadableStream() }),
-    0
-  );
-  assert.equal(measureDirectRequestBodyBytes("https://x"), 0);
-});
-
-test("measureDirectRequestBodyBytes: Request objects use content-length when present", () => {
-  const req = new Request("https://x", {
-    method: "POST",
-    body: "y".repeat(1234),
-    headers: { "content-length": "1234" },
-  });
-  assert.equal(measureDirectRequestBodyBytes(req), 1234);
-  // Request without content-length → 0 (never clone-and-measure: consuming
-  // the body would break the actual dispatch)
-  const req2 = new Request("https://x", { method: "POST", body: "z".repeat(99) });
-  req2.headers.delete("content-length");
-  assert.equal(measureDirectRequestBodyBytes(req2), 0);
 });

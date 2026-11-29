@@ -193,33 +193,6 @@ export function resolveVolumeAwareDirectHeadersTimeoutMs(
   return Math.max(baseMs, Math.min(baseMs * factor, VOLUME_AWARE_WINDOW_CAP_MS));
 }
 
-/**
- * Best-effort body size for the probe-window tier: Request → Content-Length
- * (or cloned body length), string → length, ArrayBuffer/TypedArray →
- * byteLength. Unknown shapes (streams, form data) return 0 = conservative
- * base window (never widens on guesses).
- */
-export function measureDirectRequestBodyBytes(
-  input: RequestInfo | URL,
-  options?: DirectFetchOptions
-): number {
-  try {
-    if (typeof Request !== "undefined" && input instanceof Request) {
-      const len = Number(input.headers.get("content-length"));
-      if (Number.isFinite(len) && len > 0) return len;
-      return 0;
-    }
-    const body = options?.body;
-    if (typeof body === "string") return Buffer.byteLength(body);
-    if (body instanceof ArrayBuffer) return body.byteLength;
-    if (ArrayBuffer.isView(body)) return (body as Uint8Array).byteLength;
-    return 0;
-  } catch {
-    return 0;
-  }
-}
-
-
 function resolveFlatDirectHeadersFloorMs(
   env: Record<string, string | undefined>,
   body?: string | null,
