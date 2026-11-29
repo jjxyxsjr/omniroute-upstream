@@ -1375,6 +1375,7 @@ async function handleComboChatInner({
   const state: AttemptLoopState = {
     orderedTargets,
     fallbackCount: 0,
+    deadlineFailures: 0,
     recordedAttempts: 0,
     comboErrors: [],
     lastError: null,
@@ -1391,7 +1392,6 @@ async function handleComboChatInner({
     skippedForCircuitOpen: false,
     earliestCircuitOpenRetryMs: 0,
     globalAttempts: 0,
-    deadlineFailures: 0,
     observedFailure: false,
     allObservedFailuresQuota: true,
     requestScopedFailureSeen: false,
