@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { useDecollidedMigrationsDir } from "./helpers/decollidedMigrationsDir.ts";
+import { resolveCallLogArtifactMaxBytesOverride } from "../../src/lib/usage/callLogTailMessages.ts";
 
 useDecollidedMigrationsDir();
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-call-log-tail-"));
@@ -213,8 +214,6 @@ test("oversized messages individually shrink instead of breaking the budget", ()
 // OMNIROUTE_CALL_LOG_ARTIFACT_MAX_KB had no test before (env audit: reading point ✓, docs ✓,
 // test ✗). The truth table is asserted against BOTH the resolver and the ladder's real cap
 // (getArtifactMaxBytesForTest), so the two can never drift.
-import { resolveCallLogArtifactMaxBytesOverride } from "../../src/lib/usage/callLogTailMessages.ts";
-
 test("OMNIROUTE_CALL_LOG_ARTIFACT_MAX_KB truth table: override, ceiling, and the lenient parseInt edges", () => {
   const KEY = "OMNIROUTE_CALL_LOG_ARTIFACT_MAX_KB";
   const DEFAULT = 512 * 1024;
@@ -230,7 +229,7 @@ test("OMNIROUTE_CALL_LOG_ARTIFACT_MAX_KB truth table: override, ceiling, and the
     ["4096", 4096 * 1024, 4096 * 1024],
     ["16384", 16384 * 1024, 16384 * 1024], // the ceiling itself is allowed
     ["999999", 16384 * 1024, 16384 * 1024], // a typo cannot turn call_logs into a disk-eater
-    ["4096abc", 4096 * 1024, 4096 * 1024], // lenient parseInt (documented, unchanged from the inline form)
+    ["4096abc", 4096 * 1024, 4096 * 1024], // lenient parseInt (pinned as-is — not a documented contract)
     ["1.9", 1024, 1024],
     [" 2048 ", 2048 * 1024, 2048 * 1024],
   ];
@@ -239,7 +238,7 @@ test("OMNIROUTE_CALL_LOG_ARTIFACT_MAX_KB truth table: override, ceiling, and the
       if (raw === undefined) delete process.env[KEY];
       else process.env[KEY] = raw;
       assert.equal(
-        resolveCallLogArtifactMaxBytesOverride(),
+        resolveCallLogArtifactMaxBytesOverride(raw === undefined ? {} : { [KEY]: raw }),
         resolverExpected,
         `resolver for ${JSON.stringify(raw)}`
       );

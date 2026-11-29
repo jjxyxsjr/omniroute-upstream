@@ -11,13 +11,28 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { applyZaiGlm53ClaudeDefaults } from "../../../open-sse/executors/default/zaiGlm53ClaudeDefaults.ts";
 
 // Same literal as default.ts's module-private ZAI_GLM_53_EFFORT_MODEL_PATTERN. The module takes
 // the pattern as a parameter (executors/default/*.ts never import ../default.ts, and a second
 // copy of the regex would be a second definition of "what is a GLM-5.3 effort variant"); that
-// production passes the upstream const is pinned by tests/unit/wiring-guard.test.ts (fork-hooks).
+// production passes the upstream const is pinned by tests/unit/wiring-guard.test.ts (fork-hooks),
+// and the test below pins that THIS copy is the same literal as default.ts's.
 const EFFORT_MODEL_PATTERN = /^(glm-5\.3(?:-flash)?)-(low|high|max)$/i;
+
+test("the pattern this file passes is byte-identical to default.ts's module-private constant", () => {
+  const defaultSrc = readFileSync(
+    new URL("../../../open-sse/executors/default.ts", import.meta.url),
+    "utf8"
+  );
+  assert.ok(
+    defaultSrc.includes(
+      `const ZAI_GLM_53_EFFORT_MODEL_PATTERN = ${EFFORT_MODEL_PATTERN.toString()};`
+    ),
+    "default.ts's ZAI_GLM_53_EFFORT_MODEL_PATTERN drifted from this file's copy"
+  );
+});
 
 const claudeBody = (over: Record<string, unknown> = {}) => ({
   model: "glm-5.3-flash-high",

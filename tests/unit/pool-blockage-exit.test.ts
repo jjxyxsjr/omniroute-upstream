@@ -1,8 +1,9 @@
 // nnd.52 X5: poolBlockageExit.ts — the loop-side of the blocked-pool park (#89), extracted from
 // comboAttemptLoop.ts. The four decisions the inline block used to make are asserted here with a
-// fake gate, so the "abort" and "redispatch" exits — unreachable through pool-gate-combo-integration-30
-// (its A/D scenarios run with the cap UNSET and are answered by upstream's #16319 model-lock wait) —
-// get their first direct coverage. Real lock state, real response builders; no DB rows, no scheduler.
+// fake gate, so the "abort" and "redispatch" exits get their direct coverage here (until
+// nnd.52, pool-gate-combo-integration-30 ran its A/D scenarios with the cap UNSET — answered by
+// upstream's #16319 model-lock wait — so neither exit had a test that really reached it; that
+// file now sets the cap explicitly). Real lock state, real response builders; no DB rows, no scheduler.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

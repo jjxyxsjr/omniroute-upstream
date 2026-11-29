@@ -23,19 +23,21 @@ type GlmDispatch = (url: string, opts: RequestInit) => Promise<Response>;
  * `dispatch` is the executor's guarded door (this.dispatchRequest — redirect/connect guard),
  * so BOTH arms keep it.
  */
-export async function dispatchGlmRequest(args: {
+export function dispatchGlmRequest(args: {
   url: string;
   fetchOpts: RequestInit;
   stream: boolean;
   dispatch: GlmDispatch;
 }): Promise<Response> {
+  // Not async on purpose: each arm returns the promise it was given, so neither adds a frame
+  // over the inline form this replaced.
   if (args.stream) return args.dispatch(args.url, args.fetchOpts);
   const fetchOpts = args.fetchOpts;
-  // fork-hook(#96 bodyBoundFloor): the floor carries the #88 volume tiers + reasoning-effort awareness
-  // fork-hook(#53 totalBudget): TOTAL outer budget (pooled + fresh-socket ceiling + slack), never a flat copy
+  // #96: the floor carries the #88 volume tiers + reasoning-effort awareness
+  // #53: TOTAL outer budget (pooled + fresh-socket ceiling + slack), never a flat copy
   return directFetchWithBoundedResponseStart(
     args.url,
-    fetchOpts as never,
+    fetchOpts,
     (dispatchUrl, dispatchOpts) =>
       args.dispatch(dispatchUrl as string, dispatchOpts as RequestInit),
     resolveNonStreamTotalBudgetMs(

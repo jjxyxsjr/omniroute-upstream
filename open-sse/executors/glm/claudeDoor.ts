@@ -13,7 +13,6 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-// fork-hook(#38 claudeShape)
 /**
  * True when the request body is already Anthropic/Claude-shaped (safe for the passthrough
  * fast path). OpenAI-shaped bodies — tools wrapped as `{type:"function",function:{...}}`,
@@ -37,14 +36,12 @@ function looksClaudeShaped(
   return true;
 }
 
-// fork-hook(#37 passthroughBody)
 /** Passthrough engages only when BOTH layers agree: the connection opted in (psd
  * targetFormat=claude) AND the body really is claude-shaped. (#37/#38) */
 export function isGlmClaudePassthroughBody(providerSpecificData: unknown, body: unknown): boolean {
   return isGlmClaudePassthrough(providerSpecificData) && looksClaudeShaped(asRecord(body));
 }
 
-// fork-hook(#193 tierDoor)
 /**
  * Effort-tier door choice for execute(). The tier table's transport assumes an OpenAI-shaped
  * body; a claude-pinned connection (anthropic passthrough) hands us a claude-shaped body, and
@@ -54,8 +51,8 @@ export function isGlmClaudePassthroughBody(providerSpecificData: unknown, body: 
  * applyZaiGlm53ClaudeDefaults in default/) carries the effort instead. (#193)
  */
 export function resolveGlmEffortTierTransport(
-  /** Structural twin of glm.ts's module-private GlmEffortTier (only `transport` is read). */
-  effortTier: { baseModel: string; effort: string; transport: GlmTransport },
+  /** Only `transport` is read; glm.ts passes its module-private GlmEffortTier. */
+  effortTier: { transport: GlmTransport },
   providerSpecificData: unknown,
   body: unknown
 ): GlmTransport {
@@ -65,7 +62,6 @@ export function resolveGlmEffortTierTransport(
   return "openai";
 }
 
-// fork-hook(#194 glmFallbackWire)
 /**
  * iid 241 GAP1: the doors are two wires into the SAME account (one quota pool), so a door
  * switch never rescues a quota 429 — and the coding door cannot take a claude-wire body: text
@@ -79,7 +75,6 @@ export function glmFallbackWireMatchesBody(
   return fallbackTransport === "anthropic" || !looksClaudeShaped(asRecord(body));
 }
 
-// fork-hook(#208 glmReadinessVerdict)
 /**
  * Whether the stream-readiness verdict must judge this response. Under #80 forced upstream
  * streaming, an upstream that answers JSON to a stream:true request (ignores the flag) has no
@@ -98,7 +93,6 @@ export function glmNeedsReadinessVerdict(transport: GlmTransport, response: Resp
 // bug class. Known tiers fold in glm.ts's tier table; anything still variant-shaped at the
 // outbound boundary means a NEW variant the tables don't know yet — say it once per id so ops
 // sees it in logs before upstream 400s do. (#194/#38)
-// fork-hook(#194 variantTripwire)
 const VARIANT_LEAK_WARNED = new Set<string>();
 export function warnGlmVariantLeakOnce(model: string): void {
   const bare = model.includes("/") ? (model.split("/").pop() as string) : model;

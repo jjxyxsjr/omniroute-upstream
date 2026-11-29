@@ -1,4 +1,5 @@
 import { fitThinkingToMaxTokens } from "../../translator/request/openai-to-claude/thinkingBudget.ts";
+import { EFFORT_BUDGETS } from "../../services/thinkingBudget.ts";
 
 /**
  * fork-module(#193 claudeVariantDefaults)
@@ -18,13 +19,10 @@ import { fitThinkingToMaxTokens } from "../../translator/request/openai-to-claud
  * OpenAI-door pass in default.ts has already applied its legacy defaults.
  *
  * `effortModelPattern` is the caller's ZAI_GLM_53_EFFORT_MODEL_PATTERN: injected so this
- * leaf never imports default.ts (cycle) and the pattern keeps a single source.
+ * leaf never imports default.ts (cycle) and the pattern keeps a single source. The effort →
+ * budget table is upstream's EFFORT_BUDGETS (low/high/max) — nnd.52 replaced a subset copy
+ * of it with the single source; the values are unchanged.
  */
-const ZAI_GLM_53_CLAUDE_EFFORT_BUDGETS: Record<string, number> = {
-  low: 1024,
-  high: 131072,
-  max: 131072,
-};
 
 function isZaiGlm53ClaudeProvider(provider: string): boolean {
   return provider === "zai" || provider === "glm-coding-apikey" || provider === "glm-cn";
@@ -61,7 +59,7 @@ export function applyZaiGlm53ClaudeDefaults<T>(
     clear_thinking: false,
   };
   if (!(typeof thinking.budget_tokens === "number" && thinking.budget_tokens > 0)) {
-    thinking.budget_tokens = ZAI_GLM_53_CLAUDE_EFFORT_BUDGETS[effortMatch[2]] ?? 1024;
+    thinking.budget_tokens = EFFORT_BUDGETS[effortMatch[2]] ?? EFFORT_BUDGETS.low;
   }
   const fitted = fitThinkingToMaxTokens(
     baseModel,

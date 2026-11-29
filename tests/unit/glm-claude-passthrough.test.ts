@@ -445,12 +445,13 @@ test("nnd.46: variant + claude-pinned body stays on the anthropic door", async (
   // Non-passthrough connections (glm coding plan) keep the tier table intact.
   assert.equal(resolveGlmEffortTierTransport(tier, { apiRegion: "china" }, claudeBody), "openai");
   // GLM-5.2 tiers already target anthropic — unchanged.
+  const anthropicTier = {
+    baseModel: "glm-5.2",
+    effort: "high",
+    transport: "anthropic",
+  } as const;
   assert.equal(
-    resolveGlmEffortTierTransport(
-      { baseModel: "glm-5.2", effort: "high", transport: "anthropic" } as const,
-      PASSTHROUGH_PSD,
-      claudeBody
-    ),
+    resolveGlmEffortTierTransport(anthropicTier, PASSTHROUGH_PSD, claudeBody),
     "anthropic"
   );
 });
@@ -489,7 +490,7 @@ test("nnd.46: variant via anthropic transport → base + thinking.budget_tokens"
 });
 
 // nnd.47 (#241): GAP1 failover wire guard + GAP3 prefix tolerance + door log
-// fork-hook(#194 glmVariantPrefix): the tier table tolerates the routing prefix. The old test
+// #194 (GAP3): the tier table tolerates the routing prefix. The old test
 // imported a `__testParseGlmEffortTier` seam (and returned early when it was missing); the
 // seam left glm.ts with the extraction, so the contract is asserted through the public API.
 test("nnd.47 GAP3: a routing-prefixed variant folds exactly like the bare variant", () => {

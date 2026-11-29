@@ -3,6 +3,16 @@ import type { CallLogArtifact } from "./callLogArtifacts.ts";
 /**
  * fork-module(#91 messagesTail)
  * Size-limit fallback for oversized chat bodies, plus the artifact cap override.
+ *
+ * #91: the cap used to be a hardcoded 512KB with no override. Claude-Code-style clients
+ * resend the whole session every turn, so the heaviest requests sail past it every time and
+ * the size-limit fallback replaced BOTH bodies with a single OMITTED marker — the rows where
+ * triage most needs the exchange (long agentic sessions are also where the exotic failures
+ * live) were left with zero diagnostic material. Default stays 512KB for upstream parity;
+ * OMNIROUTE_CALL_LOG_ARTIFACT_MAX_KB raises it without a rebuild (capped at 16MB so a typo
+ * cannot silently turn call_logs into a disk-eater), and the messages-tail stage keeps the
+ * newest turns even when the cap trips.
+ *
  * callLogArtifacts.ts keeps the ladder (buildSizeLimitStages) and its module-private
  * helpers; this module only computes the "keep the newest turns" stage. The two helpers are
  * injected by the ladder because they are module-private upstream code — duplicating them
@@ -27,19 +37,24 @@ export function resolveCallLogArtifactMaxBytesOverride(
 }
 
 /** The ladder's own module-private helpers (see module doc). */
-export type CallLogSizeLimitHelpers = {
+type CallLogSizeLimitHelpers = {
   omitOversizedPipeline: (artifact: CallLogArtifact) => CallLogArtifact;
   preserveErrorForSizeLimit: (error: unknown) => unknown;
 };
 
-// fork-hook(#91 messagesTail): messages-tail retention for oversized chat bodies. Claude-Code-style clients resend
-// the full session every turn, so a >512KB body means "a long conversation", not "a
-// pathological prompt". Keep the newest N messages (each individually shrunk to a byte
-// budget). Head items are replaced by a marker object on messages[0] — the same convention
-// truncateForLog uses for arrays.
-// #92: the window extends backwards from the tail until the newest non-tool-result user
-// message is included (capped); tool-result turns inside the window get a much smaller byte
-// budget than human-authored text.
+// #91: messages-tail retention for oversized chat bodies. Claude-Code-style clients
+// resend the full session every turn, so a >512KB body means "a long conversation", not
+// "a pathological prompt". The omission stages would drop the entire exchange; instead keep
+// the newest N messages (each individually shrunk to a byte budget) so the last turns of
+// the exchange — the part a triaging engineer needs — survive. Head items are replaced by a
+// marker object on messages[0] — the same convention truncateForLog uses for arrays.
+// #92: a fixed 20-message window misses the newest human turn in real agentic traffic —
+// measured on production, 42% of >400KB sessions carry their last human input >60 messages
+// from the end (agent tool-call trains run long). The window extends backwards from the
+// tail until the newest non-tool-result user message is included (capped), and tool-result
+// turns inside the window get a much smaller byte budget than human-authored text (measured
+// p50 0.7KB / p90 6.8KB vs 1KB/24KB) so the extension stays inside the same 512KB artifact
+// cap.
 const TAIL_MESSAGES_MAX = 20;
 const TAIL_MESSAGES_HUNT_LIMIT = 150;
 const TAIL_MESSAGE_TEXT_BYTES = 8 * 1024;
@@ -55,18 +70,24 @@ function shrinkStringTail(text: string, maxBytes: number): string {
   return `${sliced.slice(cleanStart >= 0 ? cleanStart : 0)}${marker}`;
 }
 
-// A user-role message that only carries machine-generated context — not a human turn. A >2KB
-// user turn is bulk context by the measured distribution — treat it as machine context.
+// A user-role message that only carries machine-generated context — not a human turn. Two
+// shapes: native tool_result parts, and the gateway-translated form where the pipeline has
+// already flattened tool_result parts into plain text parts (what lands in call_logs is the
+// translated intermediate, not the client's original). A >2KB user turn is bulk context by
+// the measured distribution (human inputs: p50 1KB / p90 24KB, and the p90 tail is mostly
+// pasted documents, not typing) — treat it as machine context for budgeting.
 const MACHINE_CONTEXT_TURN_BYTES = 2 * 1024;
 
-// fork-hook(#101 toolMarkers): match markers that actually EXIST in the pipeline
+// nnd.35 #101: match markers that actually EXIST in the pipeline — the #92 spelling
+// (<toolcall_result>/<toolcall_status>) has zero producers in this repo (deep-hunt T1-F4),
+// so sub-2KB translated tool turns fell through to the human-input branch. Real markers:
+// <tool_result> (kimiToolCallNarration / cursor narration), the "Tool result (" line form,
+// and tool_use_id for flattened native shapes.
 function isToolResultOnlyUserMessage(message: unknown): boolean {
   if (!message || typeof message !== "object") return false;
   const content = (message as { content?: unknown }).content;
   if (content === undefined) return false;
   const s = JSON.stringify(content);
-  // nnd.35 #101: match markers that actually EXIST in the pipeline — the #92 spelling
-  // (<toolcall_result>/<toolcall_status>) has zero producers in this repo.
   if (
     s.includes('"tool_result"') ||
     s.includes('"tool_use_id"') ||
@@ -86,7 +107,7 @@ function isToolResultOnlyUserMessage(message: unknown): boolean {
   return false;
 }
 
-// fork-hook(#92 humanInputHunt): the newest human-authored user message index, searched from the tail
+// #92: the newest human-authored user message index, searched from the tail.
 function findLastHumanInputIndex(messages: unknown[]): number {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i] as { role?: string } | null;

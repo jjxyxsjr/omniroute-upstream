@@ -714,8 +714,7 @@ export class GlmExecutor extends DefaultExecutor {
       return this.executeTransport(
         input,
         resolveGlmEffortTierTransport(
-          // fork-hook(#193 tierDoor)
-          effortTier,
+          effortTier, // fork-hook(#193 tierDoor)
           input.credentials?.providerSpecificData,
           input.body
         )

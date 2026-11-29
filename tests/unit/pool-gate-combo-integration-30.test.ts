@@ -50,8 +50,14 @@ test.after(() => {
   } catch {}
 });
 
-function createLog() {
-  return { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
+/** A no-op logger, or one that records `info(tag, message)` lines (for asserting which path answered). */
+function createLog(recording?: string[]) {
+  return {
+    info: (tag: string, message: string) => recording?.push(`${tag} ${message}`),
+    warn: () => {},
+    error: () => {},
+    debug: () => {},
+  };
 }
 
 function setEnv(overrides: Record<string, string>) {
@@ -70,6 +76,7 @@ async function runCombo(opts: {
   lockMs: number;
   signal?: AbortSignal;
   dispatchCount?: { n: number };
+  logLines?: string[];
 }) {
   lockModel("openai", "", "gate-model", "rate_limit", opts.lockMs);
   const dispatchCount = opts.dispatchCount ?? { n: 0 };
@@ -89,7 +96,7 @@ async function runCombo(opts: {
       });
     },
     isModelAvailable: async () => true,
-    log: createLog(),
+    log: createLog(opts.logLines),
     settings: null,
     relayOptions: null,
     allCombos: null,
@@ -107,11 +114,21 @@ test("A: 短冷却(1.2s)在帽内 → 挂起重派 → 200（胡健荣 12:04 缩
     openai: { "gate-model": { limit_context: 128000 } },
   });
   const t0 = Date.now();
-  const { result, dispatchCount } = await runCombo({ lockMs: 1200 });
+  const logLines: string[] = [];
+  const { result, dispatchCount } = await runCombo({ lockMs: 1200, logLines });
   const elapsed = Date.now() - t0;
   assert.equal(result.status, 200, `期望挂起后成功，实际 ${result.status}`);
   assert.equal(dispatchCount.n, 1);
   assert.ok(elapsed >= 1100, `应真实等待锁过期，实际 ${elapsed}ms`);
+  // The fork gate answered (not upstream's #16319 wait): it parked, then woke and redispatched.
+  assert.ok(
+    logLines.some((line) => line.includes("Pool gate parking request")),
+    "应经 fork 闸门挂起"
+  );
+  assert.ok(
+    logLines.some((line) => line.includes("Pool gate woke")),
+    "应经 fork 闸门唤醒重派"
+  );
 });
 
 test("B: 长冷却(60s)超帽 → 429 + 标准 Retry-After + 恢复提示", async () => {
@@ -173,6 +190,9 @@ test("D: 挂起中客户端断开 → 499，槽位归还", async () => {
   const { result, dispatchCount } = await runCombo({ lockMs: 8000, signal: controller.signal });
   assert.equal(result.status, 499);
   assert.equal(dispatchCount.n, 0);
+  // The fork gate's 499, not upstream's "Request aborted".
+  const body = await result.json();
+  assert.match(String(body?.error?.message), /blocked pool/);
 });
 
 test("E: OMNIROUTE_BLOCKED_POOL_STATUS=503 → 状态码热锚生效", async () => {

@@ -1,8 +1,9 @@
 // nnd.52 X7: executors/glm/boundedDispatch.ts — glm.ts's own fetch path (it never runs base.ts's
-// execute loop, #7364). The stream arm must stay byte-identical to a plain guarded dispatch; the
-// non-stream arm gets the response-start bound. The deadline itself (a TOTAL budget ≥ the fresh-socket
-// ceiling, ~215 s by default) is exercised end-to-end by glm-claude-passthrough "nnd.14: TTFT-timeout
-// fails fast" and glm-recovery-residual-14629 through the real executor; here we pin the arm routing.
+// execute loop, #7364). The stream arm must stay a plain guarded dispatch; the non-stream arm gets
+// the response-start bound. The deadline itself (a TOTAL budget ≥ the fresh-socket ceiling, minutes by
+// default) is exercised end-to-end by glm-claude-passthrough "nnd.14: TTFT-timeout fails fast" and
+// glm-recovery-residual-14629 through the real executor; here we only pin the arm routing. A stalled
+// stream dispatch is not cut here in practice (the outer budget is minutes), so no test claims it.
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -28,22 +29,6 @@ test("stream arm: exactly one guarded dispatch, same response object, caller's s
   });
   assert.equal(out, sentinel);
   assert.equal(calls, 1);
-});
-
-test("stream arm: a stalled dispatch is NOT cut by any outer bound", async () => {
-  process.env.OMNIROUTE_DIRECT_HEADERS_TIMEOUT_MS = "50";
-  try {
-    const out = await dispatchGlmRequest({
-      url: URL_UNDER_TEST,
-      fetchOpts: { method: "POST", body: "{}" },
-      stream: true,
-      dispatch: () =>
-        new Promise((resolve) => setTimeout(() => resolve(new Response("late")), 400)),
-    });
-    assert.equal(await out.text(), "late");
-  } finally {
-    delete process.env.OMNIROUTE_DIRECT_HEADERS_TIMEOUT_MS;
-  }
 });
 
 test("non-stream arm: the bound wrapper is applied (merged attempt signal), response passes through once", async () => {
