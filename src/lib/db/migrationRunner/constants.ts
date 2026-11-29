@@ -814,40 +814,17 @@ export const RENAMED_MIGRATION_COMPATIBILITY = [
     toVersion: "20261115231913",
     toName: "agent_session_messages",
   },
-  // nnd fork 2026-11-13 (iid 241): upstream v3.8.53 ships ITS OWN 213-217 in
-  // the slots our fork migrations occupied. Version-only tracking would
-  // silently skip those upstream migrations on the next merge. Renumber the
-  // fork files into a 9xxx range the upstream will never reach; when the
-  // merge brings a foreign file into an old slot,
-  // reconcileRenumberedMigrations rewrites the stale ledger rows (and clears
-  // residuals) so the upstream migrations apply normally.
-  // nnd.49 (v3.8.54 merge): upstream's new renumber entries (above) merged as
-  // a union; the fork 9xxx block intentionally stays the array TAIL — the
-  // shared "213" fromVersion is safe: every entry is name-locked.
-  // nnd.51 (v3.8.55 merge): "216" is now shared the same way (agent_session_messages, above).
+  // nnd fork (iid 241; nnd.52): the fork's one remaining migration, 9213, used to be
+  // recorded in slot 213, which upstream v3.8.53+ now occupies. Entries are name-locked
+  // and order-independent (reconcileRenumberedMigrations), so the shared "213" fromVersion
+  // is safe. 9214-9216 were retired in nnd.52 as duplicates of upstream 163/195/223; their
+  // old rows are released by the fork entries at the end of LEGACY_VERSION_SLOT_MIGRATIONS.
+  // Fork rows carry the `fork_` name prefix; tests filter on it.
   {
     fromVersion: "213",
     fromName: "fork_call_logs_error_raw_head",
     toVersion: "9213",
     toName: "fork_call_logs_error_raw_head",
-  },
-  {
-    fromVersion: "214",
-    fromName: "fork_radar_feed_generated_at",
-    toVersion: "9214",
-    toName: "fork_radar_feed_generated_at",
-  },
-  {
-    fromVersion: "215",
-    fromName: "fork_call_logs_queue_wait_ms",
-    toVersion: "9215",
-    toName: "fork_call_logs_queue_wait_ms",
-  },
-  {
-    fromVersion: "216",
-    fromName: "fork_call_logs_latency_phases",
-    toVersion: "9216",
-    toName: "fork_call_logs_latency_phases",
   },
 ] as const;
 
@@ -889,6 +866,15 @@ export const LEGACY_VERSION_SLOT_MIGRATIONS = [
   { version: "177", name: "xp_action_counts" },
   { version: "178", name: "memory_fts_skip_access_updates" },
   { version: "197", name: "model_capabilities_reasoning_efforts" },
+  // nnd fork: a ledger written before nnd.47 (iid 241 renumber) still holds three
+  // fork migrations at 214-216. Their files were retired in nnd.52 as duplicates
+  // of upstream 163/195/223, so there is no new slot to rename those rows to;
+  // rehoming them frees 214-216 for the upstream files. These three live and die
+  // with the fork entry at the end of RENAMED_MIGRATION_COMPATIBILITY: both can go
+  // once no pre-nnd.47 database snapshot is kept.
+  { version: "214", name: "fork_radar_feed_generated_at" },
+  { version: "215", name: "fork_call_logs_queue_wait_ms" },
+  { version: "216", name: "fork_call_logs_latency_phases" },
 ] as const;
 
 export const SUPERSEDED_DUPLICATE_MIGRATIONS = [

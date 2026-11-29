@@ -18,13 +18,24 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  RENAMED_MIGRATION_COMPATIBILITY,
-  LEGACY_VERSION_SLOT_MIGRATIONS,
+  RENAMED_MIGRATION_COMPATIBILITY as ALL_RENAMED_MIGRATION_COMPATIBILITY,
+  LEGACY_VERSION_SLOT_MIGRATIONS as ALL_LEGACY_VERSION_SLOT_MIGRATIONS,
   SUPERSEDED_DUPLICATE_MIGRATIONS,
   PHYSICAL_SCHEMA_SENTINELS,
   INITIAL_SCHEMA_SENTINELS,
   OPTIONAL_FTS5_MIGRATION_VERSIONS,
 } from "../../src/lib/db/migrationRunner/constants.ts";
+
+// nnd fork: the fork appends its own rows (name prefix `fork_`) to these two tables.
+// Upstream pins its rows exactly (length and tail-relative positions), so it is shown
+// the upstream tables only; the fork rows are pinned in
+// tests/unit/db-migration-fork-9xxx-renumber.test.ts (T4).
+const RENAMED_MIGRATION_COMPATIBILITY = ALL_RENAMED_MIGRATION_COMPATIBILITY.filter(
+  (entry) => !entry.fromName.startsWith("fork_") && !entry.toName.startsWith("fork_")
+);
+const LEGACY_VERSION_SLOT_MIGRATIONS = ALL_LEGACY_VERSION_SLOT_MIGRATIONS.filter(
+  (entry) => !entry.name.startsWith("fork_")
+);
 
 // ── small tables — full snapshot ─────────────────────────────────────────────
 
@@ -81,11 +92,8 @@ describe("migrationRunner/constants — exact small-table snapshots", () => {
 // ── large tables — count + shape + spot-checks (corruption guard) ─────────────
 
 describe("migrationRunner/constants — large-table integrity", () => {
-  // nnd.51 (v3.8.55 merge): upstream's 124 entries + the fork's four 9xxx entries at the
-  // tail = 128 (verified by loading the real array).
-  // The fork block stays the array tail (slice(-4) below).
-  it("RENAMED_MIGRATION_COMPATIBILITY has 128 well-formed entries", () => {
-    assert.equal(RENAMED_MIGRATION_COMPATIBILITY.length, 128);
+  it("RENAMED_MIGRATION_COMPATIBILITY has 124 well-formed entries", () => {
+    assert.equal(RENAMED_MIGRATION_COMPATIBILITY.length, 124);
     assert.deepEqual(
       RENAMED_MIGRATION_COMPATIBILITY.filter(
         (entry) => entry.fromName === "agent_session_messages"
@@ -232,110 +240,98 @@ describe("migrationRunner/constants — large-table integrity", () => {
         toName: "inspector_custom_hosts",
       }
     );
-    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-39), {
+    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-35), {
       fromVersion: "134",
       fromName: "ccr_blocks",
       toVersion: "139",
       toName: "ccr_blocks",
     });
-    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-38), {
+    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-34), {
       fromVersion: "139",
       fromName: "job_registry",
       toVersion: "146",
       toName: "job_registry",
     });
-    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-37), {
+    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-33), {
       fromVersion: "143",
       fromName: "radar_local_model_state",
       toVersion: "153",
       toName: "radar_local_model_state",
     });
     // npm 3.8.50 shipped model_capabilities as 163; it now lives at 169
-    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-36), {
+    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-32), {
       fromVersion: "163",
       fromName: "model_capabilities",
       toVersion: "169",
       toName: "model_capabilities",
     });
     // #12036: renamed migrations 056/073/077/101 appended as compatibility renames
-    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-35), {
+    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-31), {
       fromVersion: "056",
       fromName: "provider_default",
       toVersion: "056",
       toName: "mcp_accessibility_compression",
     });
-    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-34), {
+    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-30), {
       fromVersion: "073",
       fromName: "discovery_results",
       toVersion: "073",
       toName: "per_model_token_limits",
     });
-    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-33), {
+    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-29), {
       fromVersion: "077",
       fromName: "plugin_metrics",
       toVersion: "077",
       toName: "api_key_stream_default_mode",
     });
-    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-32), {
+    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-28), {
       fromVersion: "101",
       fromName: "proxy_pool_rotation",
       toVersion: "101",
       toName: "api_key_usage_limits",
     });
-    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-31), {
+    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-27), {
       fromVersion: "194",
       fromName: "api_key_self_service_settings",
       toVersion: "233",
       toName: "api_key_self_service_settings",
     });
-    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-30), {
+    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-26), {
       fromVersion: "197",
       fromName: "api_key_self_service_settings",
       toVersion: "233",
       toName: "api_key_self_service_settings",
     });
-    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-29), {
+    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-25), {
       fromVersion: "207",
       fromName: "api_key_self_service_settings",
       toVersion: "233",
       toName: "api_key_self_service_settings",
     });
-    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-28), {
+    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-24), {
       fromVersion: "206",
       fromName: "recreate_turn_nodes_content_hash_index",
       toVersion: "211",
       toName: "recreate_turn_nodes_content_hash_index",
     });
-    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-27), {
+    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-23), {
       fromVersion: "213",
       fromName: "api_key_self_service_settings",
       toVersion: "233",
       toName: "api_key_self_service_settings",
     });
-    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-26), {
+    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-22), {
       fromVersion: "228",
       fromName: "api_key_self_service_settings",
       toVersion: "233",
       toName: "api_key_self_service_settings",
     });
-    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-25), {
+    assert.deepEqual(RENAMED_MIGRATION_COMPATIBILITY.at(-21), {
       fromVersion: "229",
       fromName: "api_key_self_service_settings",
       toVersion: "233",
       toName: "api_key_self_service_settings",
     });
-    // iid 241 (nnd): fork 213-216 renumbered into the 9xxx range so upstream can
-    // occupy the old slots on the next merge. nnd.49 (v3.8.54): upstream's 21 new
-    // entries sit BEFORE the fork block — the fork tail stays last by contract.
-    assert.deepEqual(
-      RENAMED_MIGRATION_COMPATIBILITY.slice(-4).map((e) => [e.fromVersion, e.toVersion]),
-      [
-        ["213", "9213"],
-        ["214", "9214"],
-        ["215", "9215"],
-        ["216", "9216"],
-      ]
-    );
   });
 
   it("name-locks every published Team draft slot to canonical migration 215", () => {
