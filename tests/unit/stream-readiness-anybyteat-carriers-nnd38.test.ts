@@ -16,6 +16,9 @@
  * nnd20.test.ts（成功路径保 firstContentEventAt）与 stream-readiness-anybyte-
  * header-nnd21.test.ts（候C 头解析边界 / early-EOF 带头 / 成功且无头）的独有
  * 断言迁入本文件，旧文件删除，断言一条不丢。
+ *
+ * 2026-11-29 nnd.51 B1：firstContentEventAt 字段（ensureStreamReadiness 只写不读，
+ * #29 2g-a 残留）摘除，上面迁入的那条断言随之删除；其余断言不变。
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -113,7 +116,7 @@ test("候C: early-EOF failure also carries the header (uniform signal)", async (
 
 // ── Success path: readiness success stays untouched (nnd.20/nnd.21 并入) ────
 
-test("nnd.20 successful readiness keeps firstContentEventAt and stays unaffected", async () => {
+test("nnd.20 successful readiness stays unaffected", async () => {
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       controller.enqueue(
@@ -128,7 +131,6 @@ test("nnd.20 successful readiness keeps firstContentEventAt and stays unaffected
     model: "glm-5.3-flash",
   });
   assert.equal(result.ok, true);
-  assert.ok(typeof (result as { firstContentEventAt?: number }).firstContentEventAt === "number");
 });
 
 test("候C: successful readiness responses stay header-free", async () => {

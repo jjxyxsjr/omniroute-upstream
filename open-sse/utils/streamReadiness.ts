@@ -36,16 +36,7 @@ export function isParkedResponse(response: Response): boolean {
 }
 
 export type StreamReadinessResult =
-  | {
-      ok: true;
-      response: Response;
-      /**
-       * Wall-clock moment the first non-ping content event arrived at the
-       * gateway (2g-a). chatCore pairs it with the dispatch timestamp to get
-       * real TTFT; absent when readiness was established without new reads.
-       */
-      firstContentEventAt?: number;
-    }
+  | { ok: true; response: Response }
   | {
       ok: false;
       response: Response;
@@ -1164,19 +1155,11 @@ export async function ensureStreamReadiness(
         const tail = decoder.decode(undefined, { stream: false });
         if (tail && appendStreamReadinessSignal(readinessState, tail)) {
           handedOffReader = true;
-          return {
-            ok: true,
-            response: buildReadyResponse(),
-            firstContentEventAt: lastChunkAt ?? undefined,
-          };
+          return { ok: true, response: buildReadyResponse() };
         }
         if (finishStreamReadinessSignal(readinessState)) {
           handedOffReader = true;
-          return {
-            ok: true,
-            response: buildReadyResponse(),
-            firstContentEventAt: lastChunkAt ?? undefined,
-          };
+          return { ok: true, response: buildReadyResponse() };
         }
 
         const classificationReason = "Stream ended before producing a non-ping SSE event";
@@ -1327,7 +1310,6 @@ export async function ensureStreamReadiness(
         return {
           ok: true,
           response: buildReadyResponse(),
-          firstContentEventAt: lastChunkAt ?? undefined,
         };
       }
     }
