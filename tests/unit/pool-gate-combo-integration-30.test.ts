@@ -16,19 +16,15 @@ const ORIGINAL_DATA_DIR = process.env.DATA_DIR;
 process.env.DATA_DIR = TEST_DATA_DIR;
 
 const { handleComboChat } = await import("../../open-sse/services/combo.ts");
-const { lockModel, clearAllModelLockouts } = await import(
-  "../../open-sse/services/accountFallback.ts"
-);
-const { saveModelsDevCapabilities, clearModelsDevCapabilities } = await import(
-  "../../src/lib/modelsDevSync.ts"
-);
+const { lockModel, clearAllModelLockouts } =
+  await import("../../open-sse/services/accountFallback.ts");
+const { saveModelsDevCapabilities, clearModelsDevCapabilities } =
+  await import("../../src/lib/modelsDevSync.ts");
 const { resetAllComboMetrics } = await import("../../open-sse/services/comboMetrics.ts");
-const { resetAll: resetAllSemaphores } = await import(
-  "../../open-sse/services/rateLimitSemaphore.ts"
-);
-const { resetPoolGateStateForTests } = await import(
-  "../../open-sse/services/combo/poolBlockageGate.ts"
-);
+const { resetAll: resetAllSemaphores } =
+  await import("../../open-sse/services/rateLimitSemaphore.ts");
+const { resetPoolGateStateForTests } =
+  await import("../../open-sse/services/combo/poolBlockageGate.ts");
 
 const SAVED_ENV: Record<string, string | undefined> = {};
 const GATE_ENV_KEYS = [
@@ -104,7 +100,9 @@ async function runCombo(opts: {
 
 test("A: 短冷却(1.2s)在帽内 → 挂起重派 → 200（胡健荣 12:04 缩影）", async () => {
   await freshState();
-  setEnv({});
+  // nnd.52 X5: the cap must be SET — with it unset the gate is off and this scenario is answered
+  // by upstream's #16319 model-lock wait (then it no longer exercises the fork's park + redispatch).
+  setEnv({ OMNIROUTE_POOL_WAIT_CAP_MS: "5000" });
   saveModelsDevCapabilities({
     openai: { "gate-model": { limit_context: 128000 } },
   });
@@ -166,7 +164,9 @@ test("C2: CAP=0 + STATUS=503 → 状态码回到旧版（单一热回退锚组�
 
 test("D: 挂起中客户端断开 → 499，槽位归还", async () => {
   await freshState();
-  setEnv({});
+  // nnd.52 X5: cap SET so the request really parks in the fork gate (abort → the fork's 499).
+  // (a lock that outlives the cap never parks: it gets the honest 429 at once — scenario B)
+  setEnv({ OMNIROUTE_POOL_WAIT_CAP_MS: "10000" });
   saveModelsDevCapabilities({ openai: { "gate-model": { limit_context: 128000 } } });
   const controller = new AbortController();
   setTimeout(() => controller.abort(), 120);

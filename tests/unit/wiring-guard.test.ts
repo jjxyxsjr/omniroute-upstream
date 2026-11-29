@@ -56,18 +56,25 @@ test("wiring: quotaWallLockRestore replay wired in instrumentation-node", () => 
   );
 });
 
-// ── 3. lastResortDispatch → comboAttemptLoop.ts（#213，:61 import；exit A :702 / exit B :848）
-test("wiring: lastResortDispatch import + both exits in comboAttemptLoop", () => {
+// ── 3. lastResortDispatch → comboAttemptLoop.ts（exit B）＋ poolBlockageExit.ts（exit A）
+//      nnd.52 X5：exit A 随受阻池出口块迁入 poolBlockageExit.ts（随迁前例，非删断言）。
+test("wiring: lastResortDispatch import + both exits (B in the loop, A in poolBlockageExit)", () => {
   const src = read("../../open-sse/services/combo/comboAttemptLoop.ts");
   assert.match(
     src,
     /import \{ tryLastResortDispatch \} from "\.\/lastResortDispatch\.ts";/,
     "lastResortDispatch import 消失——A/B 两出口全哑"
   );
+  const exit = read("../../open-sse/services/combo/poolBlockageExit.ts");
   assert.match(
-    src,
+    exit,
     /await tryLastResortDispatch\(\{\s*state,\s*deps,\s*exit: "A",/,
-    "last-resort 出口 A（终态错误前）接线行消失"
+    "last-resort 出口 A（终态错误前）接线行消失（nnd.52 起在 poolBlockageExit.ts）"
+  );
+  assert.match(
+    exit,
+    /import \{ tryLastResortDispatch \} from "\.\/lastResortDispatch\.ts";/,
+    "poolBlockageExit.ts 的 lastResortDispatch import 消失——出口 A 全哑"
   );
   assert.match(
     src,
@@ -91,20 +98,38 @@ test("wiring: poolBlockageGate import + gate/parkFor + two exits in comboAttempt
     /const poolGate = createPoolBlockageGate\(\{\s*comboName: deps\.combo\.name,\s*log: deps\.log,\s*signal: deps\.signal,\s*\}\);/,
     "per-request gate 创建行消失——等待预算不再随请求存活（260⑱ 并桩拆桩回归）"
   );
+  const exit = read("../../open-sse/services/combo/poolBlockageExit.ts");
   assert.match(
-    src,
-    /const gateDecision = await poolGate\.parkFor\(earliestLockReadyAtMs\);/,
-    "parkFor 薄调用行消失——有界挂起机制与调用方断线（260⑱ 并桩拆桩回归）"
+    exit,
+    /const gateDecision = await gate\.parkFor\(earliestLockReadyAtMs\);/,
+    "parkFor 薄调用行消失——有界挂起机制与调用方断线（nnd.52 起在 poolBlockageExit.ts）"
   );
   assert.match(
-    src,
-    /errorResponseWithComboDiagnostics\(\s*resolveBlockedPoolStatus\(\),/,
+    exit,
+    /errorResponseWithComboDiagnostics\(resolveBlockedPoolStatus\(\), blockedMessage, diag, \{/,
     "受阻池诚实 429/503 出口（ALL_TARGETS_SKIPPED）未走 resolveBlockedPoolStatus"
   );
   assert.match(
     src,
     /const blockedPoolStatus = resolveBlockedPoolStatus\(\s*process\.env,\s*skippedRateLimitedUntil\s*\);/,
     "终局 #161 融合参（瞬态429/硬墙503＋显式 env 覆盖）未走 resolveBlockedPoolStatus 单源——env 双读回流"
+  );
+});
+
+// ── 4b. poolBlockageExit → comboAttemptLoop.ts（nnd.52 X5：93 行内联块 → 一处薄调用）
+//      attempt: extra 是形参名（模块侧读 attempt.evaluateGates）——写成简写 extra 会让四个
+//      "闸门启用"场景全红（pool-gate-combo-integration-30 B/C/C2/E），锚里一并钉死。
+test("wiring: parkForBlockedPool import + zero-attempt hook in comboAttemptLoop", () => {
+  const src = read("../../open-sse/services/combo/comboAttemptLoop.ts");
+  assert.match(
+    src,
+    /import \{ parkForBlockedPool \} from "\.\/poolBlockageExit\.ts";/,
+    "poolBlockageExit import 消失——受阻池闸门机制还在但循环再不调用（有界挂起全哑）"
+  );
+  assert.match(
+    src,
+    /if \(!state\.lastStatus && state\.recordedAttempts === 0\) \{\s*const parked = await parkForBlockedPool\(\{\s*state,\s*deps,\s*attempt: extra,\s*gate: poolGate,\s*redispatch: \(\) => dispatchWithCooldownRetry\(\{ state, deps, extra \}\),\s*\}\);\s*if \(parked\) return parked;/,
+    "受阻池零尝试钩子的调用形状变了（守卫/实参名/重派回调三者缺一即回归）"
   );
 });
 

@@ -52,14 +52,11 @@ import {
 } from "../../../src/sse/services/cooldownAwareRetry.ts";
 import { toRetryAfterDisplayValue } from "./validateQuality.ts";
 import { finalizeComboTrace, finishComboTrace } from "./decisionTrace.ts";
-// nnd fork (#89/#213): blocked-pool park gate + last-resort dispatch exits.
-// Upstream .53 evolved its own zero-attempt paths (#16319 model-lock wait,
-// #6238 compat-rejected fallback) — both kept above; the fork blocks below
-// carry the production-validated contract (bounded park, honest 429 with
-// Retry-After + Beijing recovery time, last-resort single-shot before the
-// terminal error; the last-resort feature stays env-gated OFF).
+// fork-hook(#191 lastResortExit): single last-resort dispatch at the two terminal exits (env-gated OFF)
 import { tryLastResortDispatch } from "./lastResortDispatch.ts";
+// fork-hook(#89 poolParkExit): blocked-pool park gate + loop-side exit (poolBlockageGate.ts / poolBlockageExit.ts)
 import { createPoolBlockageGate, resolveBlockedPoolStatus } from "./poolBlockageGate.ts";
+import { parkForBlockedPool } from "./poolBlockageExit.ts";
 import { isRetryAfterEligibleStatus } from "./unavailableRetryGate.ts";
 import { withQuotaExhaustionClassification } from "./quotaExhaustion.ts";
 import {
@@ -255,12 +252,7 @@ export async function dispatchWithCooldownRetry(opts: {
   // scope so the `finally` at the end of this function always reaches it.
   let activeLoopSafetyTimer: ReturnType<typeof setTimeout> | null = null;
 
-  // nnd.30 (#89) blocked-pool gate, 260⑱ 并桩: one gate per dispatch invocation,
-  // shared across setTry re-entries — the wait budget must survive re-entry so
-  // total park time stays under the operator cap. Opt-in: with
-  // OMNIROUTE_POOL_WAIT_CAP_MS unset/invalid the gate reports `engaged: false`
-  // and parkFor is an immediate no-side-effect timeout (mechanism + env parsing
-  // live in poolBlockageGate.ts; this file keeps only the request-state parts).
+  // fork-hook(#89 poolParkExit): one gate per dispatch invocation (opt-in; mechanism in poolBlockageGate.ts)
   const poolGate = createPoolBlockageGate({
     comboName: deps.combo.name,
     log: deps.log,
@@ -673,97 +665,16 @@ export async function dispatchWithCooldownRetry(opts: {
         continue;
       }
 
-      // nnd.30 (#89, .53 融合版 → 260⑱ 并桩): opt-in bounded park for in-memory
-      // model locks. The mechanism (wait budget, per-combo park registry,
-      // abortable sleep, timeout decision) lives in poolBlockageGate; this site
-      // keeps only the request-state parts — the zero-attempt gate, the earliest
-      // lock sweep, and the decision mapping. Opt-in contract (production
-      // default): env unset/invalid → parkFor returns "timeout" without parking
-      // and `poolGate.engaged` is false, so we fall through to the .53-fused
-      // cooldown-wait/terminal paths below — byte-identical to the pre-⑱ inline
-      // form. quota/auth walls stay excluded — upstream #16319's budgeted waiter
-      // owns those. On an ENGAGED timeout, lastResort exit A (feature-gated,
-      // default off) fires before the honest blocked-pool response; its failure
-      // body never surfaces.
+      // fork-hook(#89 poolParkExit): opt-in bounded park for in-memory locks (poolBlockageExit.ts; unset cap = falls through)
       if (!state.lastStatus && state.recordedAttempts === 0) {
-        let earliestLockReadyAtMs: number | null = null;
-        for (const t of state.orderedTargets) {
-          const parsed = parseModel(t.modelStr);
-          if (!t.provider || !parsed.model) continue;
-          const info = getModelLockoutInfo(t.provider, t.connectionId || "", parsed.model);
-          if (
-            info &&
-            info.remainingMs > 0 &&
-            info.reason !== "quota_exhausted" &&
-            info.reason !== "auth_error"
-          ) {
-            const readyAt = Date.now() + info.remainingMs;
-            earliestLockReadyAtMs =
-              earliestLockReadyAtMs == null ? readyAt : Math.min(earliestLockReadyAtMs, readyAt);
-          }
-        }
-        if (earliestLockReadyAtMs != null) {
-          const gateDecision = await poolGate.parkFor(earliestLockReadyAtMs);
-          if (gateDecision === "redispatch") {
-            return dispatchWithCooldownRetry({ state, deps, extra });
-          }
-          if (gateDecision === "abort") {
-            return errorResponse(499, "Client disconnected while waiting for a blocked pool");
-          }
-          if (poolGate.engaged) {
-            // "timeout" on an engaged gate: recovery sits outside the operator
-            // cap (or the budget/queue refused) — fail fast with the honest
-            // blocked-pool response.
-            const lastResortA = await tryLastResortDispatch({
-              state,
-              deps,
-              exit: "A",
-              evaluateGates: extra.evaluateGates,
-              executeAttempt: extra.executeAttempt,
-            });
-            if (lastResortA) {
-              finalizeComboTrace(deps.traceInvocationId, state.orderedTargets);
-              finishComboTrace(deps.traceInvocationId, { status: lastResortA.status });
-              return lastResortA;
-            }
-            finalizeComboTrace(deps.traceInvocationId, state.orderedTargets);
-            finishComboTrace(deps.traceInvocationId, { status: 429 });
-            // readyAt sits in the future in every engaged-timeout shape reachable
-            // here (past-cap rejection, budget exhaustion with the lock pending,
-            // queue-full); the guard keeps a clock skew from minting a negative
-            // Retry-After.
-            const readyAtMs = earliestLockReadyAtMs > Date.now() ? earliestLockReadyAtMs : null;
-            const retryAfterSeconds = readyAtMs
-              ? Math.ceil((readyAtMs - Date.now()) / 1000) + 1
-              : undefined;
-            const readyAtText = readyAtMs
-              ? new Date(readyAtMs).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })
-              : null;
-            const blockedMessage = readyAtText
-              ? `All targets are briefly unavailable (cooldown/capacity); earliest recovery at ${readyAtText} (Beijing) — retry after ${retryAfterSeconds}s`
-              : "Service temporarily unavailable: all targets were skipped by pre-dispatch filters";
-            const diag = buildComboDiag(state, deps.traceInvocationId, "all_targets_skipped");
-            if (readyAtMs && retryAfterSeconds) {
-              diag.recovery = {
-                action: "wait",
-                next_step: `席位冷却/并发帽短暂受阻，约 ${retryAfterSeconds}s 后重试`,
-                retry_after_seconds: retryAfterSeconds,
-              };
-            }
-            return errorResponseWithComboDiagnostics(
-              resolveBlockedPoolStatus(),
-              blockedMessage,
-              diag,
-              {
-                code: "ALL_TARGETS_SKIPPED",
-                type: "rate_limit_error",
-                retryAfterSeconds,
-              }
-            );
-          }
-          // Gate disabled (opt-in off): fall through — the .53 fusion below owns
-          // the response for the production default.
-        }
+        const parked = await parkForBlockedPool({
+          state,
+          deps,
+          attempt: extra,
+          gate: poolGate,
+          redispatch: () => dispatchWithCooldownRetry({ state, deps, extra }),
+        });
+        if (parked) return parked;
       }
 
       if (!state.lastStatus && state.recordedAttempts === 0 && extra.comboCooldownWaitEnabled) {
@@ -869,12 +780,7 @@ export async function dispatchWithCooldownRetry(opts: {
               return compatFallbackResult;
             }
           }
-          // nnd.44 ③ (#213) exit B: all targets skipped by pre-dispatch filters —
-          // after upstream's #6238 compat tier, before serving the honest
-          // ALL_TARGETS_SKIPPED, fire the request's single last-resort dispatch
-          // (same gates/flags/cost bounds as exit A; the shared latch makes
-          // double-firing impossible). Failure keeps the honest error below;
-          // the last-resort failure body never surfaces.
+          // fork-hook(#191 lastResortExit): exit B — one last-resort dispatch after upstream's #6238 compat tier
           const lastResortB = await tryLastResortDispatch({
             state,
             deps,
@@ -886,9 +792,7 @@ export async function dispatchWithCooldownRetry(opts: {
             finishComboTrace(deps.traceInvocationId, { status: lastResortB.status });
             return lastResortB;
           }
-          // 007-a2 (replay): this 503 used to be silent — no log line existed,
-          // so lockout/cooldown cascades were invisible until the connection DB
-          // was inspected by hand. Greppable warn + session for triage.
+          // fork-hook(#4 noCandidateWarn): greppable warn on the silent-503 exits (007-a2)
           deps.log.warn("COMBO_NO_CANDIDATE", "All combo targets skipped by pre-dispatch filters", {
             combo: deps.combo.name,
             sessionId: deps.effectiveSessionId ?? null,
@@ -928,17 +832,8 @@ export async function dispatchWithCooldownRetry(opts: {
           const retryHuman = skippedRateLimitedUntil
             ? formatRetryAfter(toRetryAfterDisplayValue(skippedRateLimitedUntil))
             : "";
-          // nnd.30 (#161) × upstream #16319 fusion: upstream refined the fork's
-          // blanket 429 — transient locks → 429 + expiry hint, quota walls →
-          // 503 with no stitched retry (never waited out). The fork's hot
-          // anchor OMNIROUTE_BLOCKED_POOL_STATUS still wins when explicitly
-          // set (operator override). 260⑱: the override-presence check moved
-          // into resolveBlockedPoolStatus — the loop no longer reads the env
-          // var itself (it used to be read twice: here and inside the resolver).
-          const blockedPoolStatus = resolveBlockedPoolStatus(
-            process.env,
-            skippedRateLimitedUntil
-          );
+          // fork-hook(#89 blockedPoolStatus): transient wall → 429, hard wall → 503; env override wins (× upstream #16319)
+          const blockedPoolStatus = resolveBlockedPoolStatus(process.env, skippedRateLimitedUntil);
           return withQuotaExhaustionClassification(
             errorResponseWithComboDiagnostics(
               blockedPoolStatus,
@@ -953,7 +848,7 @@ export async function dispatchWithCooldownRetry(opts: {
               buildComboDiag(state, deps.traceInvocationId, "all_targets_skipped"),
               {
                 code: "ALL_TARGETS_SKIPPED",
-                type: blockedPoolStatus === 429 ? "rate_limit_error" : "service_unavailable",
+                type: blockedPoolStatus === 429 ? "rate_limit_error" : "service_unavailable", // fork-hook(#89 blockedPoolStatus)
                 retryAfter: skippedRateLimitedUntil,
               }
             ),
@@ -966,11 +861,15 @@ export async function dispatchWithCooldownRetry(opts: {
           latencyMs,
           fallbackCount: state.fallbackCount,
         });
-        // 007-a2 (replay): same silent-503 gap for the no-connection variant.
-        deps.log.warn("COMBO_NO_CANDIDATE", "All combo candidates inactive — no connection survived filtering", {
-          combo: deps.combo.name,
-          sessionId: deps.effectiveSessionId ?? null,
-        });
+        // fork-hook(#4 noCandidateWarn): same silent-503 gap for the no-connection variant.
+        deps.log.warn(
+          "COMBO_NO_CANDIDATE",
+          "All combo candidates inactive — no connection survived filtering",
+          {
+            combo: deps.combo.name,
+            sessionId: deps.effectiveSessionId ?? null,
+          }
+        );
         recordComboFailure(deps.effectiveSessionId, deps.combo.name);
         const inactiveRateLimitedUntil = await computeEarliestSkippedRateLimitedUntil(
           state.orderedTargets
