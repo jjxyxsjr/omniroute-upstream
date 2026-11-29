@@ -231,7 +231,8 @@ test("core-owned Antigravity quota state applies the same provenance-aware cap",
   assert.equal(bodyResult.failureCount, 1);
   // nnd.42 ④ (fork divergence): a prose reset hint with a parseable wall
   // reset ("Resets in 131h") now BYPASSES maxCooldownMs — same ruling as the
-  // combo path (see proseResetHintBypassesMaxCooldownMs). Upstream #6863
+  // model-lockout path (see proseResetTrust.ts; the combo path no longer carries
+  // it). Upstream #6863
   // capped it; our production evidence (ark walls re-hit every 30min for a
   // day) ruled prose resets trustworthy. Assert the honored value (~131h,
   // 30-day sane ceiling bounds it), NOT the old cap.

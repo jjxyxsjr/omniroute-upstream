@@ -13,7 +13,10 @@ import {
   resolveNonStreamTotalBudgetMs,
   serializeBodyForDeadlineTier,
 } from "../utils/directResponseStartTimeout.ts";
-import { STREAM_READINESS_MAX_TIMEOUT_MS, STREAM_READINESS_TIMEOUT_MS } from "../config/constants.ts";
+import {
+  STREAM_READINESS_MAX_TIMEOUT_MS,
+  STREAM_READINESS_TIMEOUT_MS,
+} from "../config/constants.ts";
 import { ensureStreamReadiness } from "../utils/streamReadiness.ts";
 import { resolveBaseStreamReadiness } from "./baseStreamReadiness.ts";
 import {
@@ -40,12 +43,6 @@ import {
   parseThinkingBudgetMax,
 } from "../services/learnedThinkingCaps.ts";
 import { applyFingerprint, isCliCompatEnabled, stripInternalBodyFields } from "../config/cliFingerprints.ts"; // prettier-ignore
-import {
-  clampTopLevelMaxTokens,
-  getLearnedMaxTokensCap,
-  parseMaxTokensCeiling,
-  recordLearnedMaxTokensCap,
-} from "../services/learnedMaxTokensCaps.ts";
 import { getThinkingBudgetConfig, ThinkingMode } from "../services/thinkingBudget.ts";
 import {
   recordFreeWindowAttempt,
@@ -170,8 +167,11 @@ import type { ProviderCredentials, StrictValidationDispatch } from "./base/valid
 export type { ProviderCredentials, StrictValidationDispatch } from "./base/validationDispatch.ts";
 import { applyReasoningEffortRecovery } from "./base/reasoningEffortRecovery.ts";
 import { applyMaxTokensRecovery } from "./base/maxTokensRecovery.ts";
-// nnd.49 融合：learnedMaxTokensCaps 上方已有四名 import（clampTopLevelMaxTokens 等），
-// 此处只并 reapplyStrippedFields 进 fieldDowngradeRecovery 名单。
+import {
+  clampTopLevelMaxTokens,
+  getLearnedMaxTokensCap,
+} from "../services/learnedMaxTokensCaps.ts";
+import { warnUnparsedMaxTokensRejection } from "./maxTokens400Forensics.ts"; // fork-hook(#61 maxTokens400Forensics)
 import {
   applyFieldDowngradeRecovery,
   reapplyStrippedFields,
@@ -909,7 +909,6 @@ export class BaseExecutor {
     // Context Editing 400-fallback below: suppresses `context_management` re-injection
     // on later retry/fallback URLs once an upstream rejects it.
     let contextEditingDisabled = false;
-    let maxTokensClamped = false;
     // Fields already stripped by the generic 400 field-downgrade below (once each,
     // across all fallback URLs — bounded retry loop).
     const strippedFields = new Set<string>();
@@ -1750,58 +1749,6 @@ export class BaseExecutor {
           return retryBody;
         };
 
-        // max_tokens 400 clamp-and-retry (nnd.22 ②, any provider). Some upstreams
-        // advertise a max_tokens ceiling lower than what clients legitimately ask
-        // (Ark anthropic endpoint: "expected a value <= 131072, but got 178586"
-        // while GLM's OpenAI endpoint accepts the same body). Parse the advertised
-        // ceiling, record it process-wide (future requests pre-clamp via
-        // getLearnedMaxTokensCap above), clamp the live body, retry the same URL
-        // once. Subsequent requests never pay this 400→retry round-trip.
-        if (
-          response.status === HTTP_STATUS.BAD_REQUEST &&
-          !maxTokensClamped &&
-          transformedBody &&
-          typeof transformedBody === "object"
-        ) {
-          const errText = await response
-            .clone()
-            .text()
-            .catch(() => "");
-          const ceiling = parseMaxTokensCeiling(errText);
-          if (ceiling !== null && clampTopLevelMaxTokens(transformedBody, ceiling)) {
-            maxTokensClamped = true;
-            recordLearnedMaxTokensCap(this.provider, model, ceiling);
-            let retryBody = JSON.stringify(transformedBody);
-            if (usesClaudeCodeProtocol || this.provider === "claude") {
-              retryBody = await signRequestBody(retryBody);
-            }
-            log?.info?.(
-              "MAX_TOKENS",
-              `Upstream 400 rejected max_tokens on ${url} — clamped to ${ceiling} and retrying (learned for ${this.provider}/${model})`
-            );
-            response = await fetchWithStartTimeout(url, { ...fetchOptions, body: retryBody });
-          } else if (ceiling !== null && !clampTopLevelMaxTokens(transformedBody, ceiling)) {
-            // nnd.24 ④ forensics: the upstream DID advertise a max_tokens ceiling
-            // and the body is already at/below it, yet still rejected — surface
-            // the pair so a repeated rejection (e.g. a second oversized field)
-            // is diagnosable instead of silently looping the same 400.
-            log?.warn?.(
-              "MAX_TOKENS",
-              `Upstream 400 rejected max_tokens on ${url} with ceiling ${ceiling}, but body max_tokens already ≤ ceiling — not retrying (outbound body may carry a different oversized field)`
-            );
-          } else if (/max_tokens/i.test(errText)) {
-            // nnd.24 ④ forensics (2026-09-11 谭婧琳复发): the error is about
-            // max_tokens but the ceiling text is unparseable (or errText came
-            // back empty — body read failure). Leave a trail: the 9-11
-            // production suppression left zero evidence because this branch
-            // was silent.
-            log?.warn?.(
-              "MAX_TOKENS",
-              `Upstream 400 mentioned max_tokens but no ceiling parsed on ${url} — errText head: ${errText.slice(0, 200) || "(empty)"}. Body: max_tokens=${JSON.stringify((transformedBody as Record<string, unknown>).max_tokens)}`
-            );
-          }
-        }
-
         // Reasoning-effort enum 4xx clamp-and-retry (any provider/model without a
         // declared reasoning_effort capability — custom OpenAI-compatible
         // connections, or a registered provider the registry hasn't caught up
@@ -1859,6 +1806,10 @@ export class BaseExecutor {
           if (recovery.attempted) maxTokensCeilingRecovered = true;
           response = recovery.response;
           transformedBody = recovery.body;
+        }
+        // fork-hook(#61 maxTokens400Forensics) ④: forensic trail for a max_tokens 4xx that upstream's recovery returns silently.
+        if (!maxTokensCeilingRecovered) {
+          await warnUnparsedMaxTokensRejection({ response, url, body: transformedBody, log });
         }
 
         // Generic reactive 400 field-downgrade; each field is stripped at most once.
@@ -1988,8 +1939,9 @@ export class BaseExecutor {
         // nnd.48 (.53 重放修正): the gate exists for SILENT SSE upstreams — a
         // non-SSE response (drain-and-convert JSON on a forced-stream request,
         // .53 CC-bridge shape) has no `data:` frames to judge and must pass.
-        const isSseResponse =
-          (response.headers?.get?.("content-type") || "").toLowerCase().includes("event-stream");
+        const isSseResponse = (response.headers?.get?.("content-type") || "")
+          .toLowerCase()
+          .includes("event-stream");
         if (stream && response.ok && isSseResponse) {
           const gate = resolveBaseStreamReadiness({
             provider: this.provider,

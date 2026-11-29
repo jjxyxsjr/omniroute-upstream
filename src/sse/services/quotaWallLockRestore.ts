@@ -107,7 +107,7 @@ export function restoreQuotaWallLockoutsFromHistory(lookbackMs = 3 * 24 * 3_600_
         exactCooldownMs,
         maxCooldownMs: MAX_RESTORE_LOCK_MS,
         // The reset came from persisted upstream prose — same trust ruling as
-        // the live 429 paths (nnd.42b ④, see proseResetHintBypassesMaxCooldownMs).
+        // the live 429 paths (nnd.42b ④; the term lives in proseResetTrust.ts).
         exactCooldownIsUpstreamReset: true,
         scope: "exact",
       }

@@ -130,25 +130,6 @@ function providerTrustsUpstreamResetDate(provider: string | null | undefined): b
   return Boolean(provider && getRegistryEntry(provider)?.trustUpstreamResetDate);
 }
 
-/**
- * nnd.42 ④ (fork divergence, same ruling as the combo-loop path in
- * executeTargetAttempt): a wall 429 whose PROSE carried a full calendar
- * reset ("…will reset at 2026-11-20 23:59:59 +0800 CST") is authoritative
- * enough in this fork to bypass maxCooldownMs. Upstream #6863 deliberately
- * caps prose hints; production 2026-11-06 22:31 showed the cost on this
- * second lockout path — the ark monthly wall got capped back to 1800s and
- * the 30-minute re-hit loop survived nnd.42's combo-path fix. Bounded by
- * the same 30-day sanity ceiling used everywhere else; non-positive or
- * non-finite hints never bypass.
- */
-export function proseResetHintBypassesMaxCooldownMs(hintMs: number | null | undefined): boolean {
-  return (
-    typeof hintMs === "number" &&
-    Number.isFinite(hintMs) &&
-    hintMs > 0 &&
-    hintMs <= 30 * 24 * 3_600_000
-  );
-}
 // nnd.49 (v3.8.54 merge fusion): upstream #CO-402 is the SHORTENING half of
 // the reset semantics — structured body hints (the provider's own clock) may
 // shorten an existing longer lock. Orthogonal to the fork's nnd.42/nnd.43
@@ -197,6 +178,7 @@ import { isMistralAmbiguous401 } from "./accountFallback/mistralAmbiguousAuth.ts
 import { parseClineTryAgainInMs } from "./accountFallback/clineTryAgainIn.ts";
 import { isRegisteredFeatureFlagEnabled } from "../utils/registeredFeatureFlag.ts";
 import { boundedMap } from "@/lib/quota/boundedMap";
+import { proseWallHintBypassesCap } from "./proseResetTrust.ts"; // fork-hook(#117 antigravityWall)
 // #16797: providerErrorRules.ts stays free of src/ imports; its opt-in flags
 // (OpenCode Zen egress-IP lock, full-text rule bodies) read the flag store through
 // this injected reader. Not registered = flags off (release default).
@@ -785,16 +767,12 @@ export async function recordCoreOwnedAntigravityQuotaState({
           : (fallback.quotaResetHintMs ?? null),
       maxCooldownMs: profile.maxCooldownMs,
       scope: "exact",
-      // nnd.42 ④: prose wall resets bypass the cap here too (see
-      // proseResetHintBypassesMaxCooldownMs docblock — 2026-11-06 22:31
-      // production evidence: ark monthly wall re-capped to 1800s on this path).
-      // nnd.51 (v3.8.55 merge): superset — upstream's registry-trust predicate
-      // (ce3d86939c, `trustUpstreamResetDate`) is kept and OR'd with the fork
-      // term. That flag is set on one registry entry (codebuddy-intl) and never
-      // on the ark/GLM custom connections, so the fork term cannot be dropped.
+      // fork-hook(#117 antigravityWall) ④: prose wall resets bypass the cap here too — same
+      // ruling as the model-lockout call site, minus its nnd.48 gates (proseResetTrust.ts).
+      // (The 2026-11-06 ark-wall evidence was on that path; this one is antigravity/agy only.)
       exactCooldownIsUpstreamReset:
         upstreamResetDateIsAuthoritative(fallback.retryHintSource, provider) ||
-        proseResetHintBypassesMaxCooldownMs(fallback.quotaResetHintMs),
+        proseWallHintBypassesCap(fallback.quotaResetHintMs),
     }
   );
   if (lockout.cooldownMs > 0 && isProviderExhaustedReason(fallback)) {

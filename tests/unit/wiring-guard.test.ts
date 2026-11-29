@@ -25,7 +25,7 @@
  */
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 const read = (rel: string): string => readFileSync(new URL(rel, import.meta.url), "utf8");
 
@@ -287,6 +287,142 @@ test("wiring: comboScheduleGate import + handleComboChat entry hook in combo", (
     /const scheduleGateResponse =\s*await comboScheduleGateResponse\(options\.combo\);\s*if \(scheduleGateResponse\) return scheduleGateResponse;/,
     "时间窗闸 import 在而调用不在＝断线形态，封禁窗不生效"
   );
+});
+
+// ── 14. proseResetTrust → accountFallback.ts + src/sse/services/auth.ts（nnd.52，#117④）
+// 散文墙信任（nnd.42b ④ 的 fork 裁定，nnd.48 加闸）从两处内联项搬进 fork 模块；上游文件里
+// 只剩"上游谓词在前 + 一行 fork 项"。任一项消失＝对应路径的散文墙回到 30 分钟 cap
+// （2026-11-06 实证：ark 月墙 30 分钟重撞循环）。
+test("wiring: proseResetTrust — one OR term beside upstream's predicate at each of the two call sites", () => {
+  const authSrc = read("../../src/sse/services/auth.ts");
+  assert.match(
+    authSrc,
+    /import \{ forkProseWallIsAuthoritative \} from "@omniroute\/open-sse\/services\/proseResetTrust\.ts";/,
+    "proseResetTrust import 消失——模型锁调用点的散文墙项（#117④）断线"
+  );
+  assert.match(
+    authSrc,
+    /exactCooldownIsUpstreamReset:\s*exactCooldownMs === upstreamCooldownMs &&\s*\(upstreamResetDateIsAuthoritative\([^()]*\) \|\|\s*hasClaudeScopedReset \|\|\s*forkProseWallIsAuthoritative\(fallbackResult, reason\)\),/,
+    "模型锁调用点的 fork 第三项消失，或上游谓词/顺序被改（上游在前）"
+  );
+  const af = read("../../open-sse/services/accountFallback.ts");
+  assert.match(
+    af,
+    /import \{ proseWallHintBypassesCap \} from "\.\/proseResetTrust\.ts";/,
+    "proseResetTrust import 消失——antigravity 路径的散文墙项（#117④）断线"
+  );
+  assert.match(
+    af,
+    /exactCooldownIsUpstreamReset:\s*upstreamResetDateIsAuthoritative\([^()]*\) \|\|\s*proseWallHintBypassesCap\(fallback\.quotaResetHintMs\),/,
+    "antigravity 路径的 fork 项消失，或上游谓词/顺序被改（上游在前）"
+  );
+  // 裁定只住 fork 模块：上游文件里不得回潮内联函数，两种形态也不得接错文件
+  // （antigravity 路径本来就没有闸；带闸形态只属于模型锁调用点）。
+  assert.doesNotMatch(
+    af,
+    /proseResetHintBypassesMaxCooldownMs/,
+    "accountFallback.ts 不得回潮 #117④ 内联函数"
+  );
+  assert.doesNotMatch(
+    af,
+    /forkProseWallIsAuthoritative/,
+    "带闸形态只接 auth.ts——antigravity 路径接上它会改变行为（多出两道闸）"
+  );
+  assert.doesNotMatch(authSrc, /proseWallHintBypassesCap/, "无闸形态只接 accountFallback.ts");
+});
+
+/** `dir` 下的全部 TypeScript 源文件（递归；只读文本扫描用）。 */
+function* tsFilesUnder(dir: URL): Generator<URL> {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const url = new URL(`${entry.name}${entry.isDirectory() ? "/" : ""}`, dir);
+    if (entry.isDirectory()) yield* tsFilesUnder(url);
+    else if (/\.tsx?$/.test(entry.name) && !/\.d\.ts$/.test(entry.name)) yield url;
+  }
+}
+
+test("wiring: proseResetTrust — each export has exactly one production call site", () => {
+  // 一个新的调用点＝一处没有评审过的接线；两个导出都只该在登记的那一处被调用。
+  const expected: Record<string, string> = {
+    forkProseWallIsAuthoritative: "src/sse/services/auth.ts",
+    proseWallHintBypassesCap: "open-sse/services/accountFallback.ts",
+  };
+  const seen: Record<string, string[]> = {
+    forkProseWallIsAuthoritative: [],
+    proseWallHintBypassesCap: [],
+  };
+  for (const [rel, prefix] of [
+    ["../../src/", "src/"],
+    ["../../open-sse/", "open-sse/"],
+  ] as const) {
+    const rootUrl = new URL(rel, import.meta.url);
+    for (const file of tsFilesUnder(rootUrl)) {
+      if (file.href.endsWith("/proseResetTrust.ts")) continue;
+      const src = readFileSync(file, "utf8");
+      for (const name of Object.keys(expected)) {
+        // 调用＝名字后紧跟 "("；import 行与类型引用不计。
+        if (new RegExp(`\\b${name}\\(`).test(src)) {
+          seen[name].push(prefix + file.href.slice(rootUrl.href.length));
+        }
+      }
+    }
+  }
+  for (const [name, hosts] of Object.entries(seen)) {
+    assert.deepEqual(
+      [...hosts].sort(),
+      [expected[name]],
+      `${name} 的生产调用点必须恰好是 ${expected[name]}`
+    );
+  }
+});
+
+// ── 15. maxTokens400Forensics → open-sse/executors/base.ts（nnd.52，#61④；import 与 hook 各一处）
+// #54 内联钳制重试块退役后，唯一上游没有的能力是"提到 max_tokens 但解析不出天花板"的取证
+// warn（9-11 压制的教训）。锚的是上游 applyMaxTokensRecovery 调用之后的那一处 hook；同时锚
+// "内联块不回潮"——base.ts 里只许上游恢复路径解析/记录天花板。
+test("wiring: warnUnparsedMaxTokensRejection import + single hook after upstream max_tokens recovery in executors/base", () => {
+  const src = read("../../open-sse/executors/base.ts");
+  assert.match(
+    src,
+    /import \{ warnUnparsedMaxTokensRejection \} from "\.\/maxTokens400Forensics\.ts";(?: \/\/ fork-hook\(#61 maxTokens400Forensics\))?/,
+    "maxTokens400Forensics import 消失——max_tokens 解析失败重新变哑（9-11 形态）"
+  );
+  assert.match(
+    src,
+    /if \(!maxTokensCeilingRecovered\) \{\s*await warnUnparsedMaxTokensRejection\(\{[^}]*\}\);\s*\}/,
+    "取证 hook 调用行消失，或不再受上游恢复旗标约束"
+  );
+  const recoveryAt = src.search(/applyMaxTokensRecovery\s*\(/); // 不依赖上游的局部变量名
+  const hookAt = src.indexOf("await warnUnparsedMaxTokensRejection(");
+  assert.ok(recoveryAt > 0 && hookAt > recoveryAt, "hook 必须在上游恢复调用之后");
+  assert.doesNotMatch(src, /maxTokensClamped/, "#54 内联块的私有旗标不得回潮");
+  assert.doesNotMatch(
+    src,
+    /\b(?:recordLearnedMaxTokensCap|parseMaxTokensCeiling)\(/,
+    "#54 内联块不得回潮：base.ts 里只许上游恢复路径解析/记录天花板"
+  );
+  assert.equal(
+    (src.match(/\bwarnUnparsedMaxTokensRejection\(/g) ?? []).length,
+    1,
+    "取证 hook 只许一处调用"
+  );
+});
+
+test("wiring: maxTokens400Forensics — its one export has exactly one production call site", () => {
+  const name = "warnUnparsedMaxTokensRejection";
+  const seen: string[] = [];
+  for (const [rel, prefix] of [
+    ["../../src/", "src/"],
+    ["../../open-sse/", "open-sse/"],
+  ] as const) {
+    const rootUrl = new URL(rel, import.meta.url);
+    for (const file of tsFilesUnder(rootUrl)) {
+      if (file.href.endsWith("/maxTokens400Forensics.ts")) continue;
+      if (new RegExp(`\\b${name}\\(`).test(readFileSync(file, "utf8"))) {
+        seen.push(prefix + file.href.slice(rootUrl.href.length));
+      }
+    }
+  }
+  assert.deepEqual(seen.sort(), ["open-sse/executors/base.ts"]);
 });
 
 // ── 新工具自身的消费守卫（R2 评审补盲区）────────────────────────────
