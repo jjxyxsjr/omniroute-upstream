@@ -342,3 +342,215 @@ describe("iid 260 新工具消费守卫（单源防回退）", () => {
     }
   });
 });
+
+// ── fork-hooks 清单与"恰好一次"（nnd.52 第 6 项：防同步层）──────────────────────────
+// 上游文件里每个留驻的 fork 触点带一行 `// fork-hook(#NNN slug)`：NNN＝155 台账补丁号
+// （GitLab iid 只许出现在冒号后的句子里），slug＝触点级、宿主内唯一。fork 自有模块文件头带
+// `// fork-module(#NNN slug)`。下面三张表是"声明在册"，断言是"仍在宿主里"：
+//   §14 在册触点仍在宿主（≥1 次）、写法合规、无未登记触点 ← 上游合并把触点解掉 ⇒ 0 次 ⇒ 红
+//   §15 易双投/易断线的调用行恰好出现声明次数           ← nnd.48 default.ts 双投块那一类回归
+//   §16 新 fork 模块：文件在、文件头在、宿主 import 在   ← 只测叶子不测接线的补盲
+// 新增触点先登记再提交。能力边界同文件头：守卫只认源文本，抓不了语义漂移。
+const FORK_HOOK_RE = /fork-hook\(#(\d{1,3}) ([a-z][A-Za-z0-9]{0,23})\)/g;
+const FORK_MODULE_RE = /fork-module\(#(\d{1,3}) ([a-z][A-Za-z0-9]{0,23})\)/g;
+
+const H = {
+  artifacts: "../../src/lib/usage/callLogArtifacts.ts",
+  tail: "../../src/lib/usage/callLogTailMessages.ts",
+  loop: "../../open-sse/services/combo/comboAttemptLoop.ts",
+  poolExit: "../../open-sse/services/combo/poolBlockageExit.ts",
+  glm: "../../open-sse/executors/glm.ts",
+  claudeDoor: "../../open-sse/executors/glm/claudeDoor.ts",
+  boundedDispatch: "../../open-sse/executors/glm/boundedDispatch.ts",
+  def: "../../open-sse/executors/default.ts",
+  bodyStream: "../../open-sse/executors/default/claudeBodyStream.ts",
+  claudeDefaults: "../../open-sse/executors/default/zaiGlm53ClaudeDefaults.ts",
+} as const;
+
+/** 宿主内必须至少出现 min 次 `fork-hook(#id slug)`（min 省略＝1）。 */
+const FORK_HOOKS: ReadonlyArray<{ id: number; slug: string; host: string; min?: number }> = [
+  // X6 callLogArtifacts.ts：#91 尾部保留 + 旋钮；模块内 #92 回扫 / #101 标记修正
+  { id: 91, slug: "messagesTail", host: H.artifacts, min: 2 },
+  { id: 91, slug: "artifactMaxKb", host: H.artifacts },
+  // callLogArtifacts.ts 属于 Node 原生加载闭包（artifact worker／CLI 诊断）：它的每个运行时 import 目标
+  // 都必须在 scripts/ci/native-worker-v8-layout.mjs 的 nativeSources 里，且只能用可擦除语法。
+  { id: 91, slug: "messagesTail", host: "../../scripts/ci/native-worker-v8-layout.mjs" },
+  { id: 91, slug: "messagesTail", host: H.tail },
+  { id: 92, slug: "humanInputHunt", host: H.tail },
+  { id: 101, slug: "toolMarkers", host: H.tail },
+  // X5 comboAttemptLoop.ts：#89 受阻池闸门（import＋钩子两处）/ #191 兜底出口 / #4 留痕日志 ×2
+  { id: 89, slug: "poolParkExit", host: H.loop, min: 2 },
+  { id: 89, slug: "blockedPoolStatus", host: H.loop },
+  { id: 191, slug: "lastResortExit", host: H.loop, min: 2 },
+  { id: 4, slug: "noCandidateWarn", host: H.loop, min: 2 },
+  { id: 89, slug: "poolParkExit", host: H.poolExit }, // fork-module header
+  { id: 191, slug: "lastResortExit", host: H.poolExit },
+  // X7 glm.ts：Claude 门 / 有界派发 / 就绪判定
+  { id: 39, slug: "glmBoundedDispatch", host: H.glm, min: 2 },
+  { id: 39, slug: "glmFastFail", host: H.glm },
+  { id: 194, slug: "glmVariantPrefix", host: H.glm },
+  { id: 37, slug: "glmPassthroughBody", host: H.glm },
+  { id: 194, slug: "glmDoorLog", host: H.glm },
+  { id: 208, slug: "glmReadinessVerdict", host: H.glm },
+  { id: 37, slug: "glmPassthroughResponse", host: H.glm },
+  { id: 194, slug: "glmFallbackWire", host: H.glm, min: 2 },
+  { id: 194, slug: "variantTripwire", host: H.glm },
+  { id: 193, slug: "tierDoor", host: H.glm },
+  { id: 37, slug: "claudeDoor", host: H.claudeDoor }, // fork-module header
+  { id: 38, slug: "claudeShape", host: H.claudeDoor },
+  { id: 37, slug: "passthroughBody", host: H.claudeDoor },
+  { id: 193, slug: "tierDoor", host: H.claudeDoor },
+  { id: 194, slug: "glmFallbackWire", host: H.claudeDoor },
+  { id: 208, slug: "glmReadinessVerdict", host: H.claudeDoor },
+  { id: 194, slug: "variantTripwire", host: H.claudeDoor },
+  { id: 39, slug: "glmBoundedDispatch", host: H.boundedDispatch }, // fork-module header
+  { id: 96, slug: "bodyBoundFloor", host: H.boundedDispatch },
+  { id: 53, slug: "totalBudget", host: H.boundedDispatch },
+  // X8 default.ts
+  { id: 80, slug: "claudeBodyStream", host: H.def, min: 2 },
+  { id: 193, slug: "claudeVariantDefaults", host: H.def, min: 2 },
+  { id: 194, slug: "glmVariantPrefix", host: H.def },
+  { id: 80, slug: "claudeBodyStream", host: H.bodyStream }, // fork-module header
+  { id: 193, slug: "claudeVariantDefaults", host: H.claudeDefaults }, // fork-module header
+];
+
+/** [宿主, 调用行正则, 期望次数] —— 必须恰好：多＝双投（nnd.48 合并病），少＝断线。 */
+const EXACTLY: ReadonlyArray<[host: string, pattern: RegExp, expected: number]> = [
+  [H.def, /applyZaiGlm53ClaudeDefaults\(/g, 1],
+  [H.def, /alignClaudeBodyStreamFlag\(/g, 1],
+  [H.def, /ZAI_GLM_53_EFFORT_MODEL_PATTERN\)/g, 1], // 第 4 实参必须是上游那个 const（单一事实源）
+  [H.glm, /dispatchGlmRequest\(/g, 1],
+  [H.glm, /isGlmClaudePassthroughBody\(/g, 1],
+  [H.glm, /resolveGlmEffortTierTransport\(/g, 1],
+  [H.glm, /glmNeedsReadinessVerdict\(/g, 1],
+  [H.glm, /glmFallbackWireMatchesBody\(/g, 1],
+  [H.glm, /warnGlmVariantLeakOnce\(/g, 1],
+  [H.glm, /(?<!function )parseGlmEffortTier\(/g, 2], // transformForTransport + execute (定义行不计)
+  [H.loop, /parkForBlockedPool\(/g, 1],
+  [H.loop, /createPoolBlockageGate\(/g, 1],
+  [H.poolExit, /tryLastResortDispatch\(\{/g, 1],
+  [H.poolExit, /gate\.parkFor\(/g, 1],
+  [H.artifacts, /buildMessagesTailArtifactForSizeLimit\(/g, 1],
+  [H.artifacts, /resolveCallLogArtifactMaxBytesOverride\(\)/g, 1],
+];
+
+/** 新 fork 模块：文件、文件头、宿主 import 三件套。 */
+const FORK_MODULES: ReadonlyArray<{
+  file: string;
+  header: RegExp;
+  host: string;
+  importLine: RegExp;
+}> = [
+  {
+    file: H.tail,
+    header: /fork-module\(#91 messagesTail\)/,
+    host: H.artifacts,
+    importLine:
+      /import \{\s*buildMessagesTailArtifactForSizeLimit,\s*resolveCallLogArtifactMaxBytesOverride,\s*\} from "\.\/callLogTailMessages\.ts";/,
+  },
+  {
+    file: H.poolExit,
+    header: /fork-module\(#89 poolParkExit\)/,
+    host: H.loop,
+    importLine: /import \{ parkForBlockedPool \} from "\.\/poolBlockageExit\.ts";/,
+  },
+  {
+    file: H.claudeDoor,
+    header: /fork-module\(#37 claudeDoor\)/,
+    host: H.glm,
+    importLine: /\} from "\.\/glm\/claudeDoor\.ts";/,
+  },
+  {
+    file: H.boundedDispatch,
+    header: /fork-module\(#39 glmBoundedDispatch\)/,
+    host: H.glm,
+    importLine: /import \{ dispatchGlmRequest \} from "\.\/glm\/boundedDispatch\.ts";/,
+  },
+  {
+    file: H.bodyStream,
+    header: /fork-module\(#80 claudeBodyStream\)/,
+    host: H.def,
+    importLine: /import \{ alignClaudeBodyStreamFlag \} from "\.\/default\/claudeBodyStream\.ts";/,
+  },
+  {
+    file: H.claudeDefaults,
+    header: /fork-module\(#193 claudeVariantDefaults\)/,
+    host: H.def,
+    importLine:
+      /import \{ applyZaiGlm53ClaudeDefaults \} from "\.\/default\/zaiGlm53ClaudeDefaults\.ts";/,
+  },
+];
+
+describe("fork-hooks §14 清单：在册触点仍在宿主、写法合规、无未登记触点", () => {
+  // 宿主行数的是 fork-hook(...)，模块文件头那几行数的是 fork-module(...)
+  const count = (src: string, id: number, slug: string): number =>
+    (src.match(new RegExp(`fork-(?:hook|module)\\(#${id} ${slug}\\)`, "g")) ?? []).length;
+
+  test("每个在册触点在其宿主里至少出现声明的次数（0＝被上游合并解掉）", () => {
+    for (const { id, slug, host, min = 1 } of FORK_HOOKS) {
+      const n = count(read(host), id, slug);
+      assert.ok(n >= min, `${host}: fork-hook(#${id} ${slug}) 期望 ≥${min} 次、实际 ${n} 次`);
+    }
+  });
+
+  test("宿主里的标记写法全部合规，且都已登记", () => {
+    const hosts = new Set<string>([
+      ...FORK_HOOKS.map((h) => h.host),
+      ...FORK_MODULES.map((m) => m.file),
+    ]);
+    for (const host of hosts) {
+      const src = read(host);
+      // 旧写法 fork-hook(123) / fork-hook(#260) / fork-hook(#1 a · #2 b) 一律红：id 必须是 155 补丁号且带 slug
+      for (const m of src.matchAll(/fork-(?:hook|module)\(([^)]*)\)/g)) {
+        assert.match(
+          `fork-hook(${m[1]})`,
+          /^fork-hook\(#\d{1,3} [a-z][A-Za-z0-9]{0,23}\)$/,
+          `${host}: 不合规标记 fork-…(${m[1]})`
+        );
+      }
+      for (const m of src.matchAll(FORK_HOOK_RE)) {
+        const listed = FORK_HOOKS.some(
+          (h) => h.id === Number(m[1]) && h.slug === m[2] && h.host === host
+        );
+        assert.ok(listed, `${host}: fork-hook(#${m[1]} ${m[2]}) 未登记（新触点先进 FORK_HOOKS）`);
+      }
+      for (const m of src.matchAll(FORK_MODULE_RE)) {
+        const listed = FORK_HOOKS.some(
+          (h) => h.id === Number(m[1]) && h.slug === m[2] && h.host === host
+        );
+        assert.ok(listed, `${host}: fork-module(#${m[1]} ${m[2]}) 未登记`);
+      }
+    }
+  });
+
+  test("同一宿主内一个 slug 只属于一个补丁号", () => {
+    const bySlug = new Map<string, string>();
+    for (const { id, slug, host } of FORK_HOOKS) {
+      const key = `${host}::${slug}`;
+      assert.equal(
+        bySlug.get(key),
+        undefined,
+        `${key} 已属于 #${bySlug.get(key)}，又被 #${id} 复用`
+      );
+      bySlug.set(key, String(id));
+    }
+  });
+});
+
+describe("fork-hooks §15 恰好一次：易双投/易断线的调用行", () => {
+  test("调用行出现次数＝声明次数", () => {
+    for (const [host, pattern, expected] of EXACTLY) {
+      const n = (read(host).match(pattern) ?? []).length;
+      assert.equal(n, expected, `${host}: /${pattern.source}/ 期望 ${expected} 次、实际 ${n} 次`);
+    }
+  });
+});
+
+describe("fork-hooks §16 新 fork 模块：文件在、文件头在、宿主 import 在", () => {
+  test("模块三件套", () => {
+    for (const { file, header, host, importLine } of FORK_MODULES) {
+      assert.match(read(file), header, `${file}: fork-module 文件头缺失`);
+      assert.match(read(host), importLine, `${host}: 缺 ${file} 的 import 行`);
+    }
+  });
+});
