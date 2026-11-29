@@ -121,13 +121,6 @@ import {
   hasPerModelFailureScope,
   getRuntimeProviderProfile,
   recordModelLockoutFailure as recordModelLockoutFailureBase,
-  // nnd.51 fusion (v3.8.55 merge): union import — ours
-  // (proseResetHintBypassesMaxCooldownMs, isPlannedBlackoutRateLimitedUntil) + upstream's
-  // (isAuthoritativeRetryHintSource, upstreamResetDateIsAuthoritative, isAccountSemaphoreFull);
-  // the merged body below uses all of them. retryHintBypassesMaxCooldownMs is not
-  // re-imported: upstream ce3d86939c dropped it and the fork's prose-wall term now OR's
-  // upstreamResetDateIsAuthoritative, which subsumes it.
-  proseResetHintBypassesMaxCooldownMs,
   isAuthoritativeRetryHintSource,
   upstreamResetDateIsAuthoritative,
   isProviderModelUnsupported400,
@@ -136,6 +129,7 @@ import {
 } from "@omniroute/open-sse/services/accountFallback.ts";
 import { copilotRejectionFlag, lockCopilotModelNotSupported } from "./copilotModelNotSupportedLock";
 import { isSharedWalletCredits402 } from "@omniroute/open-sse/services/accountFallback/sharedWalletCredits.ts";
+import { forkProseWallIsAuthoritative } from "@omniroute/open-sse/services/proseResetTrust.ts"; // fork-hook(#117 proseWallGate)
 import { resolveAvalancheCooldownMs } from "@omniroute/open-sse/services/accountFallback/antiAvalanche.ts";
 import { isModelScopedAccessDenial } from "@omniroute/open-sse/services/accountFallback/modelScopedAccessDenial.ts";
 import { isModelUnsupported401 } from "@omniroute/open-sse/services/accountFallback/perModelFailureScope.ts";
@@ -3340,20 +3334,13 @@ export async function markAccountUnavailable(
           // provider that opted in with trustUpstreamResetDate can bypass maxCooldownMs.
           // Prose and generic JSON hints remain exact but operator-capped, and so does the
           // avalanche burst cooldown when it outlasts the upstream reset.
-          // nnd.51 (v3.8.55 merge): SUPERSET, a fork divergence from the sentence
-          // above — the third term is nnd.42 ④'s prose-wall bypass, narrowed by
-          // the nnd.48 decision record to quota_exhausted without a daily-quota
-          // signal. Upstream's trust flag is set on one registry entry
-          // (codebuddy-intl) and never on the ark/GLM custom connections, so
-          // dropping the term would bring back the ark monthly-wall re-hit loop
-          // (#117). See proseResetHintBypassesMaxCooldownMs's docblock.
+          // fork-hook(#117 proseWallGate) ④: the third term is the fork's prose-wall ruling
+          // (nnd.42b, narrowed by nnd.48's gates) — see proseResetTrust.ts.
           exactCooldownIsUpstreamReset:
             exactCooldownMs === upstreamCooldownMs &&
             (upstreamResetDateIsAuthoritative(fallbackResult.retryHintSource, provider) ||
               hasClaudeScopedReset ||
-              (reason === "quota_exhausted" &&
-                fallbackResult.dailyQuotaExhausted !== true &&
-                proseResetHintBypassesMaxCooldownMs(fallbackResult.quotaResetHintMs))),
+              forkProseWallIsAuthoritative(fallbackResult, reason)),
         }
       );
       // Update last error for observability (without changing terminal status)
