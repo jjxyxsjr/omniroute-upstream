@@ -888,6 +888,7 @@ export function createSSEStream(options: StreamOptions = {}) {
   // #16927 opt-in: keep probing for late visible output past the first 64 chunks (fail
   // closed: any flag-resolution error keeps the release 64-chunk window).
   const timing: StreamTiming = createStreamTiming({ probeLateOutput: isLateOutputProbeEnabled() });
+
   // Drop internal commentary-phase Responses output before forwarding (#6199).
   // Explicit option wins; otherwise read the feature flag (default on) — resolved once per stream.
   const shouldDropResponsesCommentary =
@@ -1164,8 +1165,6 @@ export function createSSEStream(options: StreamOptions = {}) {
   let streamTimedOut = false;
   const claudeEmptyResponseLifecycle = createClaudeEmptyResponseLifecycle();
   // #12398: `timing.firstByteAt` doubles as "any upstream chunk ever arrived".
-  // nnd.49 R3 成对回退：#227 建流刻标记已零消费者（first_forward_at 走 chatCore
-  // getUpstreamDispatchedAt 闭包），firstByteAt 恢复上游「真实首块」语义。
   const shouldAbortClaudeStream = () =>
     clientExpectsClaudeStream &&
     shouldAbortEmptyClaudeStream(claudeEmptyResponseLifecycle, timing.firstByteAt !== null);
