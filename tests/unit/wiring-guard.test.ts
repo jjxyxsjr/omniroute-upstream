@@ -350,6 +350,56 @@ test("wiring: proseResetTrust — each export has exactly one production call si
   }
 });
 
+// ── 15. maxTokens400Forensics → open-sse/executors/base.ts（nnd.52，#61④；import 与 hook 各一处）
+// #54 内联钳制重试块退役后，唯一上游没有的能力是"提到 max_tokens 但解析不出天花板"的取证
+// warn（9-11 压制的教训）。锚的是上游 applyMaxTokensRecovery 调用之后的那一处 hook；同时锚
+// "内联块不回潮"——base.ts 里只许上游恢复路径解析/记录天花板。
+test("wiring: warnUnparsedMaxTokensRejection import + single hook after upstream max_tokens recovery in executors/base", () => {
+  const src = read("../../open-sse/executors/base.ts");
+  assert.match(
+    src,
+    /import \{ warnUnparsedMaxTokensRejection \} from "\.\/maxTokens400Forensics\.ts";(?: \/\/ fork-hook\(#61 maxTokens400Forensics\))?/,
+    "maxTokens400Forensics import 消失——max_tokens 解析失败重新变哑（9-11 形态）"
+  );
+  assert.match(
+    src,
+    /if \(!maxTokensCeilingRecovered\) \{\s*await warnUnparsedMaxTokensRejection\(\{[^}]*\}\);\s*\}/,
+    "取证 hook 调用行消失，或不再受上游恢复旗标约束"
+  );
+  const recoveryAt = src.search(/applyMaxTokensRecovery\s*\(/); // 不依赖上游的局部变量名
+  const hookAt = src.indexOf("await warnUnparsedMaxTokensRejection(");
+  assert.ok(recoveryAt > 0 && hookAt > recoveryAt, "hook 必须在上游恢复调用之后");
+  assert.doesNotMatch(src, /maxTokensClamped/, "#54 内联块的私有旗标不得回潮");
+  assert.doesNotMatch(
+    src,
+    /\b(?:recordLearnedMaxTokensCap|parseMaxTokensCeiling)\(/,
+    "#54 内联块不得回潮：base.ts 里只许上游恢复路径解析/记录天花板"
+  );
+  assert.equal(
+    (src.match(/\bwarnUnparsedMaxTokensRejection\(/g) ?? []).length,
+    1,
+    "取证 hook 只许一处调用"
+  );
+});
+
+test("wiring: maxTokens400Forensics — its one export has exactly one production call site", () => {
+  const name = "warnUnparsedMaxTokensRejection";
+  const seen: string[] = [];
+  for (const [rel, prefix] of [
+    ["../../src/", "src/"],
+    ["../../open-sse/", "open-sse/"],
+  ] as const) {
+    const rootUrl = new URL(rel, import.meta.url);
+    for (const file of tsFilesUnder(rootUrl)) {
+      if (file.href.endsWith("/maxTokens400Forensics.ts")) continue;
+      if (new RegExp(`\\b${name}\\(`).test(readFileSync(file, "utf8"))) {
+        seen.push(prefix + file.href.slice(rootUrl.href.length));
+      }
+    }
+  }
+  assert.deepEqual(seen.sort(), ["open-sse/executors/base.ts"]);
+});
+
 // ── 新工具自身的消费守卫（R2 评审补盲区）────────────────────────────
 // envFlag / hedgeSentinel 是本战役新增的单源工具——如果有人回退到内联
 // 解析/内联文案，单源化就无声失效。这里锚的是"消费方 import 行"。

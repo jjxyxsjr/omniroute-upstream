@@ -5,7 +5,8 @@
  * 170394），Ark anthropic 口回 400 "expected a value <= 131072"。nnd.22 #54 的
  * clamp-and-retry 反应块零开火（无 MAX_TOKENS 日志、0.2-0.3s 即终、无重试）。
  *
- * 旧测试（maxtokens-clamp-nnd22.test.ts）只覆盖叶子函数（parser/clamp/learned），
+ * 旧测试（maxtokens-clamp-nnd22.test.ts；nnd.52 已删——叶子函数归上游的
+ * learned-max-tokens-caps.test.ts）只覆盖叶子函数（parser/clamp/learned），
  * 从未驱动 executor 级接线——本文件补上这一层：
  *   - 接线层：claude 形态 body（chatCore 翻译后、executor 收到的形态）× 真实
  *     provider UUID × 真实 400 文案 → 必须重试且第二笔出站钳到 131072。
@@ -115,9 +116,21 @@ test("nnd.24 ④ wiring: claude-shaped 178586 hit by ark 400 must clamp to 13107
     mock.restore();
   }
 
-  assert.equal(mock.calls.length, 2, `expect clamp-and-retry to fire (2 dispatches), got ${mock.calls.length}`);
-  assert.equal(mock.calls[0].body.max_tokens, 178586, "first outbound should carry the composed 178586");
-  assert.equal(mock.calls[1].body.max_tokens, 131072, "retry outbound must be clamped to the advertised ceiling");
+  assert.equal(
+    mock.calls.length,
+    2,
+    `expect clamp-and-retry to fire (2 dispatches), got ${mock.calls.length}`
+  );
+  assert.equal(
+    mock.calls[0].body.max_tokens,
+    178586,
+    "first outbound should carry the composed 178586"
+  );
+  assert.equal(
+    mock.calls[1].body.max_tokens,
+    131072,
+    "retry outbound must be clamped to the advertised ceiling"
+  );
 });
 
 test("nnd.24 ④ suppression root cause: raw ark body escapes `<=` as \\u003c= — parser must still find the ceiling", () => {
@@ -130,9 +143,7 @@ test("nnd.24 ④ suppression root cause: raw ark body escapes `<=` as \\u003c= �
   );
   // 大写转义变体同样要吃。
   assert.equal(
-    parseMaxTokensCeiling(
-      "max_tokens not valid, expected a value \\u003C 8192"
-    ),
+    parseMaxTokensCeiling("max_tokens not valid, expected a value \\u003C 8192"),
     8191,
     "escaped exclusive form must parse as N-1"
   );
@@ -174,12 +185,26 @@ test("nnd.24 ④ root-fix: learned cap bounds the room+budget composition for ca
   __test_resetLearnedMaxTokensCaps();
   // 生产 2026-09-11 10:00 形态：ark 自定义节点无 registry cap，adaptive(high)×1.3
   // 合成 room(8192)+budget(170394)=178586 > ark 131072 → 400。
-  const before = fitThinkingToMaxTokens(MODEL, 8192, { type: "enabled", budget_tokens: 170394 }, PROVIDER);
-  assert.equal(before.maxTokens, 178586, "without any cap the composition is unbounded (production shape)");
+  const before = fitThinkingToMaxTokens(
+    MODEL,
+    8192,
+    { type: "enabled", budget_tokens: 170394 },
+    PROVIDER
+  );
+  assert.equal(
+    before.maxTokens,
+    178586,
+    "without any cap the composition is unbounded (production shape)"
+  );
 
   // 首笔 400 学习到天花板后（#54 recordLearnedMaxTokensCap），合成层必须自己钳住。
   recordLearnedMaxTokensCap(PROVIDER, MODEL, 131072);
-  const after = fitThinkingToMaxTokens(MODEL, 8192, { type: "enabled", budget_tokens: 170394 }, PROVIDER);
+  const after = fitThinkingToMaxTokens(
+    MODEL,
+    8192,
+    { type: "enabled", budget_tokens: 170394 },
+    PROVIDER
+  );
   assert.ok(
     after.maxTokens <= 131072,
     `composed max_tokens must respect the learned ceiling (got ${after.maxTokens})`
