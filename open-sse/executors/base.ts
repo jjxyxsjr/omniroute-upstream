@@ -1007,13 +1007,6 @@ export class BaseExecutor {
 
       // Re-synchronize skills beta with the finalized transformed body (#14200):
       syncSkillsBeta(headers, this.provider, transformedBody, usesClaudeCodeProtocol);
-      // nnd.22 ②: process-wide learned max_tokens ceiling (recorded by a previous
-      // 400 clamp-and-retry on this provider+model) — pre-clamp so repeated
-      // oversized client budgets stop paying the 400 round-trip at all.
-      const learnedMaxTokensCap = getLearnedMaxTokensCap(this.provider, model);
-      if (learnedMaxTokensCap !== null) {
-        clampTopLevelMaxTokens(transformedBody, learnedMaxTokensCap);
-      }
 
       // Timeout only covers response start; stream stalls are handled downstream.
       // #11526: streaming requests cap the headers-wait phase to a client-realistic

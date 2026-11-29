@@ -4,12 +4,6 @@
  * One reusable seam for measuring the streaming path. It is created once per
  * stream and marked from the SSE transform:
  *
- *   markByte()     — upstream ACCEPT moment: createSSEStream marks it at
- *                    construction, which every caller reaches only after the
- *                    upstream Response headers arrived (nnd.44 ②a, #227 — the
- *                    old first-body-chunk mark sat in the same tick as the
- *                    first forward, so the two audit columns never diverged);
- *                    the transform keeps a lower-bound fallback mark
  *   markForward()  — first chunk forwarded to the client (first SSE chunk enqueued)
  *
  * `ttft()` is therefore **first-forwarded-SSE-chunk latency**, NOT token-level

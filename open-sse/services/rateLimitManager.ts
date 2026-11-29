@@ -536,14 +536,6 @@ export function refreshConnectionRateLimits(connectionId, overrides) {
     }
   }
   if (strippedCap) schedulePersist();
-  /**
-   * 2a (nnd.11): scale the execution deadline for large NON-STREAMING
-   * generations. A max_tokens=32768 non-stream vision request was killed at
-   * the legacy 120s while the upstream was legitimately generating (ten 504s
-   * in a row, 2026-09-01). ~20ms/token is a conservative decode floor; the
-   * result is clamped to [baseMs, 15min]. OMNIROUTE_EXECUTION_EXPIRATION_MS
-   * overrides everything (0 = deadline off).
-   */
   // Evict limiters referencing this connection so they get recreated on next use
   for (const [key, limiter] of Array.from(limiters)) {
     if (key.includes(connectionId)) {
