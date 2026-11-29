@@ -508,14 +508,6 @@ function isSchemaAlreadyApplied(
   migration: { version: string; name: string }
 ): boolean {
   switch (migration.version) {
-    case "195":
-      // nnd fork: our pre-upstream 163_call_logs_latency_phases already added
-      // ttft_ms (plus queue_wait_ms). Skip the upstream 195 ALTER so it does
-      // not fail on the duplicate column; the ledger still records 195.
-      return hasColumn(db, "call_logs", "ttft_ms");
-    case "9213":
-      // nnd fork: error_raw_head (our pre-52 200) — column exists on production.
-      return hasColumn(db, "call_logs", "error_raw_head");
     case "003":
       return hasColumn(db, "provider_nodes", "chat_path");
     case "095":

@@ -1,8 +1,10 @@
--- 213_fork_call_logs_error_raw_head.sql (renumbered from our 200 — upstream 52
--- re-uses 200 for provider_health_matrix_covering_index, and the version-
--- uniqueness guard requires every numeric prefix to be unique. Production
--- already applied the old 200; migrationRunner's isSchemaAlreadyApplied guard
--- skips this file there.)
+-- 9213_fork_call_logs_error_raw_head.sql (our 200, later 213, now 9213: upstream 52
+-- re-uses 200 for provider_health_matrix_covering_index, upstream v3.8.53+ re-uses
+-- 213, and the version-uniqueness guard requires every numeric prefix to be unique.
+-- Production already applied the old numbers; its ledger row follows the renames
+-- through RENAMED_MIGRATION_COMPATIBILITY. There is no fork-specific runner guard: a
+-- database that lost the row but kept the column is re-recorded by the runner's
+-- duplicate-column recovery, which skips this ADD COLUMN.)
 --
 -- nnd fork (#93, deploy/docs/157 §六-1 / 155 §二十二): call_logs.error_raw_head —
 -- wire-form head (first 512 chars, escape forms preserved, captured at

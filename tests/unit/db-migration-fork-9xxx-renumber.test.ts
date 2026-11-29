@@ -5,7 +5,9 @@
 //      the stale rows are renamed/rehomed and upstream 213-216 apply — version-only
 //      tracking would have silently skipped them;
 //   T2 the production ledger (9213 applied, orphan rows 9214-9216) boots as a no-op;
-//   T3 a ledger that lost the 9213 row but kept the column: re-recorded, SQL not re-run;
+//   T3 a ledger that lost the 9213 row but kept the column: the file is re-run (a canary
+//      column in it must appear), upstream's duplicate-column recovery skips only the
+//      duplicate and records it;
 //   T4 the compatibility tables and the directory carry exactly the fork rows.
 // T1 and T2 drive the real runMigrations(); T3 drives it against a mocked directory.
 import assert from "node:assert/strict";
@@ -25,13 +27,24 @@ import { getMigrationFiles, runMigrations } from "../../src/lib/db/migrationRunn
 const serial = { concurrency: false };
 
 const REAL_MIGRATIONS_DIR = path.resolve("src/lib/db/migrations");
-// The real file. T1 never executes it (its row is reconciled into the ledger, so the
-// file is never pending); if the runner ever did run it, the duplicate-column ALTER
-// fails the test.
+// The real file. T1 never executes it (its row is reconciled into the ledger, so the file
+// is never pending); if the runner ever did run it, T1's applied-count assertion fails.
 const REAL_9213 = fs.readFileSync(
   path.join(REAL_MIGRATIONS_DIR, "9213_fork_call_logs_error_raw_head.sql"),
   "utf8"
 );
+// The real file with one extra statement: proof that the file was executed, i.e. that no
+// fork guard skipped it (the guards for 195/9213 were retired in nnd.52 as duplicates of
+// upstream's duplicate-column recovery).
+const REAL_9213_PLUS_CANARY =
+  REAL_9213.trimEnd() + "\nALTER TABLE call_logs ADD COLUMN fork_canary_must_exist TEXT;\n";
+const CANARY_ROW = {
+  name: "fork_canary_must_exist",
+  type: "TEXT",
+  notnull: 0,
+  dflt_value: null,
+  pk: 0,
+};
 
 function withMockedMigrationFs(files: Record<string, string>, fn: () => void) {
   const originalExistsSync = fs.existsSync;
@@ -128,6 +141,12 @@ function schemaOf(db: Database.Database): string {
       )
       .all()
   );
+}
+
+function tableInfo(db: Database.Database, table: string) {
+  return db
+    .prepare(`SELECT name, type, "notnull", dflt_value, pk FROM pragma_table_info('${table}')`)
+    .all();
 }
 
 function hasColumn(db: Database.Database, table: string, column: string): boolean {
@@ -260,7 +279,7 @@ test(
 );
 
 test(
-  "T3 a ledger that lost the 9213 row but kept the column re-records it without re-running the SQL",
+  "T3 a ledger that lost the 9213 row but kept the column: the file is re-run, only the duplicate column is skipped, and it is recorded",
   serial,
   () => {
     const db = new Database(":memory:");
@@ -270,19 +289,20 @@ test(
         ${LEDGER_DDL}
         CREATE TABLE call_logs (id TEXT PRIMARY KEY, error_raw_head TEXT);
       `);
+      const callLogsBefore = tableInfo(db, "call_logs");
 
-      // A canary column proves the file did not execute.
       withMockedMigrationFs(
-        {
-          "9213_fork_call_logs_error_raw_head.sql":
-            "ALTER TABLE call_logs ADD COLUMN fork_canary_must_not_exist TEXT;",
-        },
-        () => runMigrations(db)
+        { "9213_fork_call_logs_error_raw_head.sql": REAL_9213_PLUS_CANARY },
+        () => assert.equal(runMigrations(db), 1)
       );
 
       const byVersion = new Map(ledger(db).map((row) => [row.version, row.name]));
       assert.equal(byVersion.get(KEPT.version), KEPT.name);
-      assert.equal(hasColumn(db, "call_logs", "fork_canary_must_not_exist"), false);
+      assert.deepEqual(
+        tableInfo(db, "call_logs"),
+        [...callLogsBefore, CANARY_ROW],
+        "the file ran (the canary landed — no fork guard skipped it); the pre-existing column was skipped; nothing else changed"
+      );
     } finally {
       db.close();
     }
