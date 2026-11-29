@@ -77,7 +77,6 @@ const BEDROCK_CLAUDE_ALIASES = (...modelIds: string[]) => [
       `us.anthropic.${modelId}`,
       `global.anthropic.${modelId}`,
       `bedrock/anthropic.${modelId}`,
-      "glm-5.3-flash",
       `bedrock/eu.anthropic.${modelId}`,
       `bedrock/us.anthropic.${modelId}`,
       `bedrock/global.anthropic.${modelId}`,
