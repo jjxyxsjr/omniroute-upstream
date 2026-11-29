@@ -372,11 +372,6 @@ export type PersistAttemptLogsContext = {
    */
   videoContentRemoved?: boolean;
   /**
-   * 2g-a: admission→dispatch gap in ms, read lazily at persist time so every
-   * call site (streaming completion AND the many non-stream error exits)
-   * reports queueing without threading the value through each one.
-   */
-  /**
    * nnd.34 #93 (deploy/docs/157 §六-1): lazily-read wire-form head of the
    * error response (first 512 chars, escape forms preserved — captured in
    * providerFailure before any JSON.parse restoration). undefined for
@@ -751,8 +746,6 @@ export function persistAttemptLogs(args: PersistAttemptLogsArgs, ctx: PersistAtt
                 : null,
           }
         : null,
-    // nnd.49 R2: queue_wait 统一上游 ALS 通道（upstreamDispatchedAt 上方已读）。
-    queueWaitMs: queueWaitMsFromDispatch(upstreamDispatchedAt, startTime),
     // nnd.34 #93 (157 §六-1): wire-form error head, pre-JSON.parse — lazily
     // read so every error exit persists it without threading values through.
     errorRawHead: (() => {
