@@ -65,10 +65,6 @@ import {
   LEGACY_MIGRATION_MIN,
   NEW_MIGRATION_HINT,
 } from "./lib/migrationNaming.mjs";
-// nnd.49: the fork's stacked 9xxx series (9213-9216) is exempted inside
-// classifyMigrationFilename (FORK_MIGRATION_RE in lib/migrationNaming.mjs):
-// the classifier returns them as legacy-kind so they flow into the fork-series
-// sweep in findMigrationAnomalies below.
 
 export { LEGACY_MIGRATION_MAX };
 
@@ -207,8 +203,6 @@ export function findMigrationAnomalies(filenames, knownDuplicates, knownGaps, op
   let timestampCount = 0;
 
   for (const filename of filenames) {
-    // nnd.49: fork 9xxx exemption lives in classifyMigrationFilename
-    // (FORK_MIGRATION_RE) — those names arrive here as legacy-kind entries.
     const parsed = classifyMigrationFilename(filename, classifyOptions);
     if (parsed.kind === "invalid") {
       badNames.push(filename);
