@@ -794,6 +794,12 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
     addedWaitCause: toStringOrNull(entry.addedWaitCause),
     // Ms this execution waited from start to the first upstream dispatch
     // (migration 224). Null when nothing was dispatched (rejected before egress).
+    queueWaitMs:
+      typeof entry.queueWaitMs === "number" &&
+      Number.isFinite(entry.queueWaitMs) &&
+      entry.queueWaitMs >= 0
+        ? Math.round(entry.queueWaitMs)
+        : null,
     modelPinned: entry.modelPinned ? 1 : 0,
     sessionTag: entry.sessionTag || null,
     // The client's own session id (call_logs.client_session_id, migration 214); NULL for
@@ -859,12 +865,6 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
     chunkItlP99Ms: inlineChunkStats ? inlineChunkStats.itlP99Ms : null,
     chunkPause2sCount: inlineChunkStats ? inlineChunkStats.pause2sCount : null,
     chunkFirstContentAt: inlineChunkStats ? inlineChunkStats.firstContentAt : null,
-    queueWaitMs:
-      typeof entry.queueWaitMs === "number" &&
-      Number.isFinite(entry.queueWaitMs) &&
-      entry.queueWaitMs >= 0
-        ? Math.round(entry.queueWaitMs)
-        : null,
     errorRawHead:
       typeof entry.errorRawHead === "string" && entry.errorRawHead.length > 0
         ? entry.errorRawHead.slice(0, 512)
