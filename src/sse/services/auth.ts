@@ -17,6 +17,7 @@ import { describeUpstreamFailure } from "@/shared/utils/upstreamError";
 import { isRequestScopedMisalignmentRefusal } from "@omniroute/open-sse/utils/providerSafety.ts";
 import { isMusePolicyRefusal } from "@omniroute/open-sse/services/musePolicyRefusal.ts";
 import { buildAllExpiredCredentials } from "./authExpiredCredentials.ts";
+import { echoableModelLockStatus } from "./modelLockUpstreamStatus.ts";
 import {
   isExpiryFirstDeadlineOrder,
   pickExpiryFirstConnection,
@@ -120,13 +121,15 @@ import {
   hasPerModelFailureScope,
   getRuntimeProviderProfile,
   recordModelLockoutFailure as recordModelLockoutFailureBase,
-  retryHintBypassesMaxCooldownMs,
-  // nnd.49 fusion: union import — ours (proseResetHintBypassesMaxCooldownMs,
-  // isPlannedBlackoutRateLimitedUntil) + upstream .54's
-  // (isAuthoritativeRetryHintSource, isAccountSemaphoreFull); the merged body
-  // below uses all of them.
+  // nnd.51 fusion (v3.8.55 merge): union import — ours
+  // (proseResetHintBypassesMaxCooldownMs, isPlannedBlackoutRateLimitedUntil) + upstream's
+  // (isAuthoritativeRetryHintSource, upstreamResetDateIsAuthoritative, isAccountSemaphoreFull);
+  // the merged body below uses all of them. retryHintBypassesMaxCooldownMs is not
+  // re-imported: upstream ce3d86939c dropped it and the fork's prose-wall term now OR's
+  // upstreamResetDateIsAuthoritative, which subsumes it.
   proseResetHintBypassesMaxCooldownMs,
   isAuthoritativeRetryHintSource,
+  upstreamResetDateIsAuthoritative,
   isProviderModelUnsupported400,
   isPlannedBlackoutRateLimitedUntil,
   isAccountSemaphoreFull,
@@ -1650,6 +1653,16 @@ export async function getProviderCredentials(
 
       if (earliest) {
         const earliestConn = earliestCandidate?.connection;
+        // #20969: a model-only lock leaves the connection active, so connection.lastError is
+        // unset; the upstream message and status live on the lock entry. Only a billing-class
+        // upstream (400 "credit balance is too low", 402) keeps its status so the client can
+        // tell "add credit" from "wait". Any other lock (429, 401/403, 5xx, or one without
+        // metadata) stays the local 429 — a 401/403 would read as a rejected OmniRoute key.
+        const earliestModelLock =
+          allBlockedByModelCooldown && earliestConn && requestedModel
+            ? getModelLockoutInfo(provider, earliestConn.id, requestedModel)
+            : null;
+        const echoedLockStatus = echoableModelLockStatus(earliestModelLock?.errorCode);
         log.warn(
           "AUTH",
           allBlockedByModelCooldown
@@ -1680,8 +1693,13 @@ export async function getProviderCredentials(
           allRateLimited: true,
           retryAfter: earliest,
           retryAfterHuman: formatRetryAfter(earliest),
-          lastError: earliestConn?.lastError || null,
-          lastErrorCode: allBlockedByModelCooldown ? 429 : earliestConn?.errorCode || null,
+          lastError:
+            (echoedLockStatus ? earliestModelLock?.lastError : null) ||
+            earliestConn?.lastError ||
+            null,
+          lastErrorCode: allBlockedByModelCooldown
+            ? (echoedLockStatus ?? 429)
+            : earliestConn?.errorCode || null,
           cooldownScope: allBlockedByModelCooldown ? "model" : "connection",
           cooldownModel: allBlockedByModelCooldown ? requestedModel : null,
           ...copilotRejectionFlag(provider, requestedModel, connections, connectionFilterStatus),
@@ -3013,7 +3031,13 @@ export async function markAccountUnavailable(
     if (
       provider &&
       model &&
-      isModelScopedAccessDenial(provider, status, errorText, options.structuredError)
+      isModelScopedAccessDenial(
+        provider,
+        status,
+        errorText,
+        options.structuredError,
+        options.upstreamErrorBody
+      )
     ) {
       lockModel(provider, connectionId, model, "model_not_found", COOLDOWN_MS.notFound);
       return { shouldFallback: true, cooldownMs: 0 };
@@ -3312,12 +3336,20 @@ export async function markAccountUnavailable(
           exactCooldownMs,
           maxCooldownMs: mlSettings.maxCooldownMs,
           scope: usesExactAntigravityLock ? "exact" : undefined,
-          // Only a transport header, google.rpc.RetryInfo, or cached Claude reset can bypass
-          // maxCooldownMs. Prose and generic JSON hints remain exact but operator-capped, and
-          // so does the avalanche burst cooldown when it outlasts the upstream reset.
+          // Only a transport header, google.rpc.RetryInfo, a cached Claude reset, or a
+          // provider that opted in with trustUpstreamResetDate can bypass maxCooldownMs.
+          // Prose and generic JSON hints remain exact but operator-capped, and so does the
+          // avalanche burst cooldown when it outlasts the upstream reset.
+          // nnd.51 (v3.8.55 merge): SUPERSET, a fork divergence from the sentence
+          // above — the third term is nnd.42 ④'s prose-wall bypass, narrowed by
+          // the nnd.48 decision record to quota_exhausted without a daily-quota
+          // signal. Upstream's trust flag is set on one registry entry
+          // (codebuddy-intl) and never on the ark/GLM custom connections, so
+          // dropping the term would bring back the ark monthly-wall re-hit loop
+          // (#117). See proseResetHintBypassesMaxCooldownMs's docblock.
           exactCooldownIsUpstreamReset:
             exactCooldownMs === upstreamCooldownMs &&
-            (retryHintBypassesMaxCooldownMs(fallbackResult.retryHintSource) ||
+            (upstreamResetDateIsAuthoritative(fallbackResult.retryHintSource, provider) ||
               hasClaudeScopedReset ||
               (reason === "quota_exhausted" &&
                 fallbackResult.dailyQuotaExhausted !== true &&

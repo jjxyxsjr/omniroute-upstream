@@ -1,3 +1,4 @@
+import { validateBuyerCostMicro } from "@omniroute/open-sse/utils/buyerCostMicro.ts";
 import * as usageEvidence from "./storedUsageEvidence";
 import {
   parseUpstreamHttp,
@@ -151,6 +152,7 @@ type CallLogSummaryRow = {
   has_content?: number | null;
   usage_provenance?: string | null;
   usage_evidence?: string | null;
+  buyer_cost_micro?: number | null;
 };
 
 export const RESOLVED_ACCOUNT_SQL =
@@ -792,6 +794,10 @@ async function buildCallLogRow(entry: any, metadataOnly = false): Promise<Prepar
         ? entry.addedWaitMs
         : null,
     addedWaitCause: toStringOrNull(entry.addedWaitCause),
+    // nnd.51 (v3.8.55 merge): upstream's buyer_cost_micro line (43e9da37bd) kept
+    // where upstream put it; the queue-wait comment below moved with its key so
+    // it is not left orphaned above the unrelated buyerCostMicro entry.
+    buyerCostMicro: validateBuyerCostMicro(entry.buyerCostMicro),
     // Ms this execution waited from start to the first upstream dispatch
     // (migration 224). Null when nothing was dispatched (rejected before egress).
     queueWaitMs:
@@ -944,7 +950,7 @@ function insertCallLogRow(prepared: PreparedCallLogRow): void {
         has_request_body, has_response_body, has_pipeline_details, request_summary,
         correlation_id, model_pinned, session_tag, client_session_id, response_id, error_type, error_raw_head,
         video_content_removed, has_content, usage_provenance, usage_evidence,
-        added_wait_ms, added_wait_cause, queue_wait_ms${resilienceCol}${epochCol}${chunkCol}
+        added_wait_ms, added_wait_cause, queue_wait_ms, buyer_cost_micro${resilienceCol}${epochCol}${chunkCol}
       )
       VALUES (
         @id, @timestamp, @method, @path, @status, @model, @requestedModel, @provider,
@@ -961,7 +967,7 @@ function insertCallLogRow(prepared: PreparedCallLogRow): void {
         @hasRequestBody, @hasResponseBody, @hasPipelineDetails, @requestSummary,
         @correlationId, @modelPinned, @sessionTag, @clientSessionId, @responseId, @errorType, @errorRawHead,
         @videoContentRemoved, @hasContent, @usageProvenance, @usageEvidence,
-        @addedWaitMs, @addedWaitCause, @queueWaitMs${resilienceParam}${epochParam}${chunkParam}
+        @addedWaitMs, @addedWaitCause, @queueWaitMs, @buyerCostMicro${resilienceParam}${epochParam}${chunkParam}
       )
     `
   );
