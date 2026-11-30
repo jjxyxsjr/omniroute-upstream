@@ -22,6 +22,7 @@ import {
   LEGACY_VERSION_SLOT_MIGRATIONS,
   RENAMED_MIGRATION_COMPATIBILITY,
 } from "../../src/lib/db/migrationRunner/constants.ts";
+import { createBetterSqliteAdapter } from "../../src/lib/db/adapters/betterSqliteAdapter.ts";
 import { getMigrationFiles, runMigrations } from "../../src/lib/db/migrationRunner.ts";
 
 const serial = { concurrency: false };
@@ -160,6 +161,8 @@ test(
   serial,
   () => {
     const db = new Database(":memory:");
+    // The runner takes the production adapter, not a raw driver handle.
+    const adapter = createBetterSqliteAdapter(db);
 
     try {
       db.exec(`
@@ -173,8 +176,12 @@ test(
       withMockedMigrationFs(
         { ...UPSTREAM_213_216, "9213_fork_call_logs_error_raw_head.sql": REAL_9213 },
         () => {
-          assert.equal(runMigrations(db), 4, "upstream 213-216 are the only migrations applied");
-          assert.equal(runMigrations(db), 0, "a second run has nothing left to do");
+          assert.equal(
+            runMigrations(adapter),
+            4,
+            "upstream 213-216 are the only migrations applied"
+          );
+          assert.equal(runMigrations(adapter), 0, "a second run has nothing left to do");
         }
       );
 
@@ -242,7 +249,7 @@ test(
       const schemaBefore = schemaOf(db);
       assert.equal(ledgerBefore.length, files.length + RETIRED.length);
 
-      const count = runMigrations(db, {
+      const count = runMigrations(createBetterSqliteAdapter(db), {
         isNewDb: false,
         databaseExistedBeforeInitialization: true,
       });
@@ -293,7 +300,7 @@ test(
 
       withMockedMigrationFs(
         { "9213_fork_call_logs_error_raw_head.sql": REAL_9213_PLUS_CANARY },
-        () => assert.equal(runMigrations(db), 1)
+        () => assert.equal(runMigrations(createBetterSqliteAdapter(db)), 1)
       );
 
       const byVersion = new Map(ledger(db).map((row) => [row.version, row.name]));
