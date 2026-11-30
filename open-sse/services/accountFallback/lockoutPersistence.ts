@@ -87,6 +87,9 @@ function coerceLockoutEntry(raw: unknown): ModelLockoutEntry | null {
     coerced.lastError = entry.lastError;
   }
   if (isFiniteNumber(entry.errorCode)) coerced.errorCode = entry.errorCode;
+  // A verified upstream-reset stamp must survive the restart too, otherwise the
+  // restored wall lock would clear on the first success after boot.
+  if (entry.upstreamReset === true) coerced.upstreamReset = true;
   return coerced;
 }
 
