@@ -3,16 +3,15 @@
  * caller actually used.
  *
  * OpenAI's chat-completions API renamed `max_tokens` to `max_completion_tokens`
- * (the old name is deprecated but still accepted). Clients on the current SDK
- * (openai-node ≥ 5, the Vercel AI SDK, ZCode) send `max_completion_tokens`.
- * Before this file the buffer read `body.max_tokens` only, so for those callers
- * `OMNIROUTE_REASONING_MIN_BUDGET` was silently inert: a 4096 budget on a
- * thinking model stayed 4096, reasoning consumed all of it, and the combo
- * rejected the zero-content `finish_reason: "length"` response — then walked
- * every account in the pool repeating the same failure (production evidence
- * 2026-11-30: nine requests, seven accounts each, 36–67 s per request, all 502;
- * the same request with only the field renamed succeeded with 13,710
- * completion tokens).
+ * (the old name is deprecated but still accepted), and current client SDKs
+ * send the new one. Before the fix the buffer read `body.max_tokens` only, so
+ * for those callers `OMNIROUTE_REASONING_MIN_BUDGET` was silently inert: a
+ * small budget on a thinking model stayed small, reasoning consumed all of it,
+ * and validateQuality rejected the zero-content `finish_reason: "length"`
+ * response — which the combo then repeated on every remaining account.
+ *
+ * Unit level. The behavioural check through the real combo dispatcher lives in
+ * reasoning-token-buffer-wiring.test.ts.
  *
  * Run: node --import tsx/esm --test tests/unit/reasoning-token-buffer-field.test.ts
  */
@@ -28,12 +27,8 @@ process.env.DATA_DIR = TEST_DATA_DIR;
 const core = await import("../../src/lib/db/core.ts");
 const { saveModelsDevCapabilities, clearModelsDevCapabilities } =
   await import("../../src/lib/modelsDevSync.ts");
-const {
-  readOutputBudget,
-  applyReasoningBufferToBody,
-  OUTPUT_BUDGET_FIELDS,
-  REASONING_MIN_BUDGET_ENV,
-} = await import("../../open-sse/services/reasoningTokenBuffer.ts");
+const { readOutputBudget, applyReasoningBufferToBody, REASONING_MIN_BUDGET_ENV } =
+  await import("../../open-sse/services/reasoningTokenBuffer.ts");
 
 function capabilityEntry(overrides: Record<string, unknown> = {}) {
   return {
@@ -118,10 +113,6 @@ test("a newer field with an invalid value falls back to a valid legacy field", (
     field: "max_tokens",
     value: 512,
   });
-});
-
-test("field order is the OpenAI deprecation order", () => {
-  assert.deepEqual(OUTPUT_BUDGET_FIELDS, ["max_completion_tokens", "max_tokens"]);
 });
 
 // ── applyReasoningBufferToBody ─────────────────────────────────────────────
@@ -212,22 +203,4 @@ test("floor is clamped by the model output cap", () => {
   const body = { max_completion_tokens: 4096 };
   const result = applyReasoningBufferToBody(body, THINKING);
   assert.equal(result?.buffered, 65536);
-});
-
-// ── the two call sites use the helper (source anchors) ────────────────────
-
-test("both combo call sites apply the buffer through applyReasoningBufferToBody", () => {
-  for (const file of [
-    "../../open-sse/services/combo/roundRobinCombo.ts",
-    "../../open-sse/services/combo/executeTargetAttempt.ts",
-  ]) {
-    const src = fs.readFileSync(new URL(file, import.meta.url), "utf8");
-    assert.ok(src.includes("applyReasoningBufferToBody("), `${file} must use the helper`);
-    assert.ok(
-      src.includes('from "../reasoningTokenBuffer.ts"'),
-      `${file} must import it from the upstream module`
-    );
-    // the old field-specific read must be gone from the buffer block
-    assert.ok(!/bodyRecord\.max_tokens\b/.test(src), `${file} still reads bodyRecord.max_tokens`);
-  }
 });

@@ -89,9 +89,9 @@ export function resolveReasoningBufferedMaxTokens(
  * the buffer path used to read `max_tokens` only, which made
  * `OMNIROUTE_REASONING_MIN_BUDGET` inert for every caller on the new field.
  */
-export const OUTPUT_BUDGET_FIELDS = ["max_completion_tokens", "max_tokens"] as const;
+const OUTPUT_BUDGET_FIELDS = ["max_completion_tokens", "max_tokens"] as const;
 
-export type OutputBudgetField = (typeof OUTPUT_BUDGET_FIELDS)[number];
+type OutputBudgetField = (typeof OUTPUT_BUDGET_FIELDS)[number];
 
 /** The caller's output budget and the field it came from; null when none is usable. */
 export interface OutputBudget {
@@ -121,10 +121,12 @@ export interface ReasoningBufferResult {
  * `resolveReasoningBufferedMaxTokens` applied to the caller's own budget field.
  *
  * Reads whichever of `max_completion_tokens` / `max_tokens` the body carries
- * and writes the result back to that SAME field — it never introduces the
- * other one, because a body carrying both is rejected by strict OpenAI
- * endpoints and read inconsistently by compatible ones. Mutates `body`; the
- * combo call sites pass their per-attempt copy.
+ * and writes the result back to that SAME field. It never introduces the other
+ * one: the request-body merge in chatCore (`upstreamRequestParams.ts`) keeps
+ * `max_tokens` over `max_completion_tokens` for targets that accept the legacy
+ * field, so raising the legacy name on a body that only had the new one would
+ * be dropped there. When a caller sends BOTH fields only the newer one is
+ * raised. Mutates `body`; the combo call sites pass their per-attempt copy.
  */
 export function applyReasoningBufferToBody(
   body: Record<string, unknown>,
