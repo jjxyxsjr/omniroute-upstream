@@ -21,7 +21,7 @@
 - **二开车间**＝`rooms/<房间>`（根目录可见，一任务一 worktree 一分支）：所有 nnd 补丁改码只在这里；推 `fork`（GitHub）备份；PR 脚本（`pr-scaffold.py`/`pr-screen.py`，契约 CLI；老 `.sh` wrapper 按 iid 266 逐个退役，`pr-screen.sh` 2026-12-01 已删）必须在 worktree 内跑。
 - **运维后院**＝`deploy/`（独立 git 仓）：台账/skills/脚本全在这里。
 
-**地图同步规矩**：AGENTS.md 规矩变更＝主仓成文提交后，须覆盖同步到活跃 nnd 车间分支——车间会话只看见自己房间的 AGENTS.md 快照（ZCode 实测：工作区 AGENTS.md 按请求热生效，改完下一请求即达）。建车间用 `deploy/omniroute/skills/omniroute-dev/scripts/fork-worktree.py new <名>`（契约 CLI：new/ls/rm/plan，`--help`/`--schema` 自描述；老 .sh wrapper 保名兼容至 2026-12-25；自动带入主仓权威版、默认基线取最新 nnd 批次分支），`ls`/`rm` 管查与拆。
+**地图同步规矩**：AGENTS.md 规矩变更＝主仓成文提交后，须覆盖同步到活跃 nnd 车间分支——车间会话只看见自己房间的 AGENTS.md 快照（ZCode 实测：工作区 AGENTS.md 按请求热生效，改完下一请求即达）。建车间用 `deploy/omniroute/skills/omniroute-dev/scripts/fork-worktree.py new <名>`（契约 CLI：new/ls/rm/plan，`--help`/`--schema` 自描述；老 `.sh` wrapper 已按 iid 266 于 2026-12-01 全部退役（五个：pr-screen/pr-scaffold/fork-worktree/fork-manifest/upstream-impact）；自动带入主仓权威版、默认基线取最新 nnd 批次分支），`ls`/`rm` 管查与拆。
 
 **cwd 铁律**：跨仓 git 一律显式 `git -C /home/nnd/OmniRoute`（或先 cd 进目标 worktree）——裸 `git` 在 deploy 子仓里会误当主仓操作、在主仓跑会拿错分支，实战已踩坑多次。各 worktree 内的 AGENTS.md 是分支快照，以主仓这份为权威。
 
@@ -72,9 +72,9 @@ git fetch origin            # ⚠️ 远端名是 origin（无 upstream 远端�
 
 ## 二开审计工具
 
-- **全量清单**：`bash deploy/skills/omniroute-dev/scripts/fork-manifest.sh` — 所有改动文件 × 哪些补丁碰的（⚠️ 51 大合并后全量模式基线口径失真——会把上游合并计入改动面且逐文件模式在大规模下不可用，以 155 台账为准）
-- **单文件审计**：`bash deploy/skills/omniroute-dev/scripts/fork-manifest.sh <file>` — 该文件被哪些补丁改过 + 与上游的完整 diff
-- **上游影响检查**：`bash deploy/skills/omniroute-dev/scripts/upstream-impact.sh` — 拉上游前跑，看会不会打到我们改过的文件（冲突预警；⚠️ 须显式传参指定新上游区间——NEW 默认值 origin/release/v3.8.51 是已并入基线，裸跑输出纯噪音）
+- **全量清单**：`python3 deploy/skills/omniroute-dev/scripts/fork-manifest.py summary` — 所有改动文件 × 哪些补丁碰的（⚠️ 51 大合并后全量模式基线口径失真——会把上游合并计入改动面且逐文件模式在大规模下不可用，以 155 台账为准）
+- **单文件审计**：`python3 deploy/skills/omniroute-dev/scripts/fork-manifest.py file <file>` — 该文件被哪些补丁改过 + 与上游的完整 diff
+- **上游影响检查**：`python3 deploy/skills/omniroute-dev/scripts/upstream-impact.py` — 拉上游前跑，看会不会打到我们改过的文件（冲突预警；⚠️ 须显式传参指定新上游区间——NEW 默认值 origin/release/v3.8.51 是已并入基线，裸跑输出纯噪音）
 
 ## 上游 docs-sync 门禁锚点（fork 侧同步义务）
 
