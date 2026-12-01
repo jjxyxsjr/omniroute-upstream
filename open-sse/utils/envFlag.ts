@@ -7,7 +7,7 @@
  * Unset or unrecognized resolves to "unset" — the caller decides its own
  * default (opt-in gates default off, kill-switch gates default on).
  *
- * // fork-hook(#260): consolidates the drifted implementations
+ * fork-module(#205 envFlag) — consolidates the drifted implementations
  */
 export type EnvFlagResolution = "on" | "off" | "unset";
 
