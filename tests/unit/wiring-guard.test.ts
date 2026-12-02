@@ -372,6 +372,12 @@ const H = {
   base: "../../open-sse/executors/base.ts",
   proseTrust: "../../open-sse/services/proseResetTrust.ts",
   forensics: "../../open-sse/executors/maxTokens400Forensics.ts",
+  // #118 修订（#212）：artifact worker 的 PII 开关随 job 从父线程传来，worker 不再为它启动库
+  piiSnapshot: "../../src/lib/pii/piiRuntimeSnapshot.ts",
+  piiSanitizer: "../../src/lib/piiSanitizer.ts",
+  piiSettings: "../../src/lib/db/piiSettings.ts",
+  artifactWorker: "../../src/lib/usage/callLogArtifactWorker.ts",
+  artifactWriter: "../../src/lib/usage/callLogArtifactWriter.ts",
 } as const;
 
 /** 宿主内必须至少出现 min 次 `fork-hook(#id slug)`（min 省略＝1）。 */
@@ -407,6 +413,12 @@ const FORK_HOOKS: ReadonlyArray<{ id: number; slug: string; host: string; min?: 
   { id: 117, slug: "proseWallGate", host: H.auth, min: 2 },
   // #61④ 取证 warn：base.ts 的 import 与 hook（上游恢复调用之后）
   { id: 61, slug: "maxTokens400Forensics", host: H.base, min: 2 },
+  // #118 修订（#212）：protect 链的三处 DB 读（开关／模式／规则设置）在快照下改答快照——
+  // piiSanitizer.ts（import＋开关＋模式）／piiSettings.ts（import＋守卫）；快照随 job 传：worker／writer 各 import＋调用
+  { id: 118, slug: "piiSnapshot", host: H.piiSanitizer, min: 3 },
+  { id: 118, slug: "piiSnapshot", host: H.piiSettings, min: 2 },
+  { id: 118, slug: "piiSnapshotJob", host: H.artifactWorker, min: 2 },
+  { id: 118, slug: "piiSnapshotJob", host: H.artifactWriter, min: 2 },
 ];
 
 /** [宿主, 调用行正则, 期望次数] —— 必须恰好：多＝双投（nnd.48 合并病），少＝断线。
@@ -437,6 +449,12 @@ const EXACTLY: ReadonlyArray<[host: string, pattern: RegExp, expected: number]> 
   [H.auth, /forkProseWallIsAuthoritative\(/g, 1],
   [H.accountFallback, /proseWallHintBypassesCap\(/g, 1],
   [H.base, /warnUnparsedMaxTokensRejection\(/g, 1],
+  // #118 修订：worker 只在 job 带快照时进快照上下文；writer 定义处＋pump 里 1 处解析
+  [H.artifactWorker, /runWithPiiRuntimeSnapshot\(request\.pii,/g, 1],
+  [H.artifactWorker, /protectArtifactBodiesInPlace\(request\.artifact\)/g, 2],
+  [H.artifactWriter, /resolvePiiRuntimeSnapshot\(\)/g, 2],
+  // 父线程没开库就不发快照（解析不得成为父线程的首次 DB 访问）
+  [H.artifactWriter, /getExistingDbInstance\(\)/g, 1],
 ];
 
 /** [宿主, 不得出现的正则, 原因] —— 回潮与接错文件。 */
@@ -461,6 +479,8 @@ const ONE_CALL_SITES: ReadonlyArray<[name: string, definingFile: string, onlyCal
   ["forkProseWallIsAuthoritative", H.proseTrust, "src/sse/services/auth.ts"],
   ["proseWallHintBypassesCap", H.proseTrust, "open-sse/services/accountFallback.ts"],
   ["warnUnparsedMaxTokensRejection", H.forensics, "open-sse/executors/base.ts"],
+  // #118 修订：快照上下文只许 artifact worker 进；piiSanitizer.ts／piiSettings.ts 只读取
+  ["runWithPiiRuntimeSnapshot", H.piiSnapshot, "src/lib/usage/callLogArtifactWorker.ts"],
 ];
 
 /** `dir` 下的全部 TypeScript 源文件（递归；只读文本扫描用）。 */
@@ -576,6 +596,32 @@ const FORK_MODULES: ReadonlyArray<{
     header: /fork-module\(#61 maxTokens400Forensics\)/,
     host: H.base,
     importLine: /import \{ warnUnparsedMaxTokensRejection \} from "\.\/maxTokens400Forensics\.ts";/,
+  },
+  // #118 修订（#212）：快照模块由 worker（宿主入口）与两处上游读点、writer（类型）导入
+  {
+    file: H.piiSnapshot,
+    header: /fork-module\(#118 piiRuntimeSnapshot\)/,
+    host: H.artifactWorker,
+    importLine:
+      /import \{ runWithPiiRuntimeSnapshot, type PiiRuntimeSnapshot \} from "\.\.\/pii\/piiRuntimeSnapshot\.ts";/,
+  },
+  {
+    file: H.piiSnapshot,
+    header: /fork-module\(#118 piiRuntimeSnapshot\)/,
+    host: H.piiSanitizer,
+    importLine: /import \{ getPiiRuntimeSnapshot \} from "@\/lib\/pii\/piiRuntimeSnapshot";/,
+  },
+  {
+    file: H.piiSnapshot,
+    header: /fork-module\(#118 piiRuntimeSnapshot\)/,
+    host: H.piiSettings,
+    importLine: /import \{ getPiiRuntimeSnapshot \} from "@\/lib\/pii\/piiRuntimeSnapshot";/,
+  },
+  {
+    file: H.piiSnapshot,
+    header: /fork-module\(#118 piiRuntimeSnapshot\)/,
+    host: H.artifactWriter,
+    importLine: /import type \{ PiiRuntimeSnapshot \} from "\.\.\/pii\/piiRuntimeSnapshot";/,
   },
 ];
 
