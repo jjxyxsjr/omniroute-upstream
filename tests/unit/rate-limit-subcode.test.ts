@@ -9,7 +9,7 @@
  *    checkFallbackError returns exactly what it returned before (zero regression);
  *  - concurrency-hold fails over on the first refusal with a short fixed cooldown and never
  *    climbs the backoff ladder (no retry storm);
- *  - spend-cap parks the connection for a day, marks it credits-exhausted, flags haltRetry;
+ *  - quota-park parks the connection for a day, marks it credits-exhausted, flags haltRetry;
  *  - an upstream Retry-After hint stays authoritative (the slower ladder never overrides it);
  *  - the class lands on the call log through the resilience-action accumulator.
  */
@@ -32,8 +32,9 @@ import * as ctx from "../../src/lib/usage/resilienceActionsContext.ts";
 
 const ARK_429_TEXT = "RateLimitExceeded";
 
-test("iid 271: every Ark code in the operator table maps to its documented class", () => {
+test("iid 271: every Ark code maps to its documented class (operator table verified against docs.volcengine.com/docs/ark/error-codes)", () => {
   const expected: Record<string, string> = {
+    // operator's eight — verbatim per the official reference
     ModelAccountRpmRateLimitExceeded: "account-rpm",
     ModelAccountTpmRateLimitExceeded: "account-tpm",
     ModelAccountConcurrentRequestsLimitExceeded: "account-concurrency",
@@ -41,7 +42,17 @@ test("iid 271: every Ark code in the operator table maps to its documented class
     "RateLimitExceeded.EndpointTPMExceeded": "endpoint-limit",
     ServerOverloaded: "platform-overload",
     RequestBurstTooFast: "platform-overload",
-    SetLimitExceeded: "spend-cap",
+    SetLimitExceeded: "quota-park",
+    // rest of the documented 429 family, same class semantics
+    ModelAccountFlexTpmRateLimitExceeded: "account-tpm",
+    ModelAccountIpmRateLimitExceeded: "account-rpm",
+    APIAccountRpmRateLimitExceeded: "account-rpm",
+    AccountRateLimitExceeded: "account-rpm",
+    "RateLimitExceeded.EndpointFlexTPMExceeded": "endpoint-limit",
+    QuotaExceeded: "quota-park",
+    "QuotaExceeded.AgentPlanQuotaExceeded": "quota-park",
+    ModelAccountTpdRateLimitExceeded: "quota-park",
+    AccountQuotaExceeded: "quota-park",
   };
   for (const [code, cls] of Object.entries(expected)) {
     assert.equal(classifyRateLimitCode("ark", code), cls, code);
@@ -55,7 +66,7 @@ test("iid 271: code matching tolerates vendor spelling variants but never substr
   assert.equal(classifyRateLimitCode("ark", " modelaccountrpmratelimitexceeded "), "account-rpm");
   assert.equal(classifyRateLimitCode("ark", "RateLimitExceededEndpointRPMExceeded"), "endpoint-limit");
   assert.equal(classifyRateLimitCode("ark", "rate_limit_exceeded.endpoint_rpm_exceeded"), "endpoint-limit");
-  assert.equal(classifyRateLimitCode("ARK", "SetLimitExceeded"), "spend-cap"); // provider case-folded
+  assert.equal(classifyRateLimitCode("ARK", "SetLimitExceeded"), "quota-park"); // provider case-folded
   assert.equal(normalizeRateLimitCode("  A.b_c-D E "), "abcde");
   // not a substring match: a code that merely CONTAINS a known code is unknown
   assert.equal(classifyRateLimitCode("ark", "SetLimitExceededWarning"), null);
@@ -81,7 +92,7 @@ test("iid 271: class → policy → params (one knob per policy, operator semant
   assert.equal(rateLimitPolicyFor("endpoint-limit"), "backoff-slow");
   assert.equal(rateLimitPolicyFor("account-concurrency"), "concurrency-hold");
   assert.equal(rateLimitPolicyFor("platform-overload"), "backoff-long");
-  assert.equal(rateLimitPolicyFor("spend-cap"), "halt-alert");
+  assert.equal(rateLimitPolicyFor("quota-park"), "halt-alert");
   for (const cls of RATE_LIMIT_SUBCODE_CLASSES) {
     assert.ok(RATE_LIMIT_POLICY_BY_CLASS[cls], cls);
   }
@@ -125,12 +136,16 @@ test("iid 271: spend cap (SetLimitExceeded) parks the connection for a day and h
   const r = checkFallbackError(429, ARK_429_TEXT, 0, null, "ark", null, null, {
     code: "SetLimitExceeded",
   });
+  // plan-quota walls park the same way (Ark Coding/Agent Plan quotas carry reset times we do not parse yet)
+  const q = generic("ark", "QuotaExceeded");
+  assert.equal(q.rateLimitClass, "quota-park");
+  assert.equal(q.rateLimitPolicy, "halt-alert");
   assert.equal(r.shouldFallback, true);
   assert.equal(r.cooldownMs, SPEND_CAP_COOLDOWN_MS);
   assert.equal(r.reason, "quota_exhausted");
   assert.equal(r.creditsExhausted, true);
   assert.equal(r.haltRetry, true);
-  assert.equal(r.rateLimitClass, "spend-cap");
+  assert.equal(r.rateLimitClass, "quota-park");
   assert.equal(r.rateLimitPolicy, "halt-alert");
   assert.equal(r.skipProviderBreaker, true);
   assert.equal(r.permanent, undefined); // a day, not forever: the cap resets monthly
@@ -244,11 +259,11 @@ test("iid 271: the subcode class lands on the call log via the resilience-action
   // last note wins; empty/invalid notes are ignored
   const last = ctx.runWithResilienceActionsContext(() => {
     ctx.noteResilienceAction({ rateLimitClass: "account-rpm" });
-    ctx.noteResilienceAction({ rateLimitClass: "spend-cap" });
+    ctx.noteResilienceAction({ rateLimitClass: "quota-park" });
     ctx.noteResilienceAction({ rateLimitClass: "" });
     return ctx.serializeResilienceActions();
   });
-  assert.equal(last, '{"rate_limit_class":"spend-cap"}');
+  assert.equal(last, '{"rate_limit_class":"quota-park"}');
   // untouched store still serializes without the new key
   const untouched = ctx.runWithResilienceActionsContext(() => {
     ctx.noteResilienceAction({ buffered: "pass" });

@@ -32,7 +32,7 @@ export const RATE_LIMIT_SUBCODE_CLASSES = [
   "account-concurrency",
   "endpoint-limit",
   "platform-overload",
-  "spend-cap",
+  "quota-park",
 ] as const;
 
 export type RateLimitSubcodeClass = (typeof RATE_LIMIT_SUBCODE_CLASSES)[number];
@@ -71,10 +71,10 @@ export const RATE_LIMIT_POLICY_BY_CLASS: Readonly<
   "endpoint-limit": "backoff-slow",
   "account-concurrency": "concurrency-hold",
   "platform-overload": "backoff-long",
-  "spend-cap": "halt-alert",
+  "quota-park": "halt-alert",
 };
 
-/** Parking time for a spend-capped connection: re-probe once a day, not once a minute. */
+/** Parking time for a quota-parked connection: re-probe once a day, not once a minute. */
 export const SPEND_CAP_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 /** Concurrency-full: same fixed short cooldown as the text-based concurrency-limit verdict. */
 export const CONCURRENCY_HOLD_COOLDOWN_MS = 1_000;
@@ -122,20 +122,41 @@ export const RATE_LIMIT_POLICY_PARAMS: Readonly<Record<RateLimitRetryPolicy, Rat
 /**
  * provider → upstream `error.code` → class. Keys are matched after
  * normalizeRateLimitCode(); keep the vendor's documented spelling here.
- * Volcano Engine Ark (方舟) codes per the operator's table (iid 271).
+ *
+ * Volcano Engine Ark (方舟) codes — verified against the official error-code
+ * reference (docs.volcengine.com/docs/ark/error-codes, 2026-12-02): the eight
+ * codes from the operator's table match verbatim; the rest of the documented
+ * 429 family is registered with the same class semantics. SessionQuotaExceeded
+ * (Managed Agent sessions) is deliberately omitted — it limits concurrent
+ * agent sessions, not model-call rate.
  */
 export const RATE_LIMIT_SUBCODE_TABLE: Readonly<
   Record<string, Readonly<Record<string, RateLimitSubcodeClass>>>
 > = {
   ark: {
+    // account × model per-minute rates (RPM/TPM/Flex TPM/IPM) — slow backoff
     ModelAccountRpmRateLimitExceeded: "account-rpm",
     ModelAccountTpmRateLimitExceeded: "account-tpm",
+    ModelAccountFlexTpmRateLimitExceeded: "account-tpm",
+    ModelAccountIpmRateLimitExceeded: "account-rpm",
+    APIAccountRpmRateLimitExceeded: "account-rpm",
+    AccountRateLimitExceeded: "account-rpm",
+    // account concurrent cap — hold concurrency, fail over, no retry storm
     ModelAccountConcurrentRequestsLimitExceeded: "account-concurrency",
+    // endpoint-level limits (incl. Flex TPM) — slow backoff
     "RateLimitExceeded.EndpointRPMExceeded": "endpoint-limit",
     "RateLimitExceeded.EndpointTPMExceeded": "endpoint-limit",
+    "RateLimitExceeded.EndpointFlexTPMExceeded": "endpoint-limit",
+    // platform overload / burst protection — long backoff
     ServerOverloaded: "platform-overload",
     RequestBurstTooFast: "platform-overload",
-    SetLimitExceeded: "spend-cap",
+    // hard quota walls — stop retrying and park (SetLimitExceeded = the
+    // operator-configured usage cap; QuotaExceeded = plan/TPD quota with reset)
+    SetLimitExceeded: "quota-park",
+    QuotaExceeded: "quota-park",
+    "QuotaExceeded.AgentPlanQuotaExceeded": "quota-park",
+    ModelAccountTpdRateLimitExceeded: "quota-park",
+    AccountQuotaExceeded: "quota-park",
   },
 };
 
