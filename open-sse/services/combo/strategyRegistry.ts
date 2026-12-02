@@ -152,15 +152,21 @@ const STRATEGY_TRAIT_OVERRIDES: Record<AnyRoutingStrategyValue, StrategyTraitOve
   random: { ordering: "random", runtimeUnitOrder: "shuffle", unitExecutionOrder: "shuffle" },
   "least-used": { ordering: "least-used" },
   "cost-optimized": { ordering: "cost-optimized" },
-  "reset-aware": { ordering: "reset-aware" },
-  "reset-window": { ordering: "reset-window" },
+  // Quota-scored orderings are the operator's fallback ladder: prompt-cache affinity
+  // may only reorder accounts inside a model, never lift a fallback model ahead of a
+  // quota-backed one.
+  // fork-hook(#209 quotaScoredAffinityScope): scope prompt-cache affinity to a model for the quota-scored family
+  "reset-aware": { ordering: "reset-aware", promptCacheAffinityScope: "model" },
+  "reset-window": { ordering: "reset-window", promptCacheAffinityScope: "model" },
   "expiry-first": {
     ordering: "expiry-first",
+    promptCacheAffinityScope: "model",
     protectsFirstTargetFromAffinity: true,
   },
-  headroom: { ordering: "headroom" },
+  headroom: { ordering: "headroom", promptCacheAffinityScope: "model" },
   "quota-weighted": {
     ordering: "quota-weighted",
+    promptCacheAffinityScope: "model",
     protectsFirstTargetFromAffinity: true,
     inflightReservation: "quota-weighted",
   },
