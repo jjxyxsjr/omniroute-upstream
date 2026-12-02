@@ -1,6 +1,6 @@
 # OmniRoute 生产运维指南（nnd fork）
 
-> 本仓是 cheaper-inference/OmniRoute（原 diegosouzapw/OmniRoute，2026-10-28 实测易主、旧地址重定向）的生产 fork（编号至 nnd.52=降侵入度手术批（迁移 9214–9216 退役、#117④ 搬迁、#54 恢复路径退役、四件抽离为 fork 自有模块、fork-hook 标记约定＋仓内守卫；零功能，155 §五十三），2026-11-30 21:17 上线；上一版 nnd.51=上游同步批（+1826 提交/3121 文件）＋补丁 011a 退役（DR-002，配置行 `outputLimitAdvisory=true` 承担）＋Dockerfile 整取上游（Wolfi 基底），2026-11-29 19:34 上线；补丁 #1-#208 在册，批次分节见 155 §四十六～§五十三；nnd.2 镜像曾构建但从未上线——生产 nnd.1→nnd.3；#95-#101=51 合并重放丢失族+观测保真，见 155 §二十三；51 合并批收编/重放清单见 155 §十九；#90 错峰生产禁用——GLM 七账号窗同步是操作员故意设计）。
+> 本仓是 cheaper-inference/OmniRoute（原 diegosouzapw/OmniRoute，2026-10-28 实测易主、旧地址重定向）的生产 fork（编号至 nnd.54=#209 配额系策略 prompt-cache affinity 限定模型内（兜底席不再被前缀哈希提到第一；iid 262/274；上游 PR #21914 在飞；155 §五十四），2026-12-02 22:25 上线；上一版 nnd.53=usage 记账修复（流式 Claude 客户端保留全量 prompt；iid 265；上游 PR #21862 在飞）＋ floorfix，2026-12-01 20:10 上线；nnd.52=降侵入度手术批（迁移 9214–9216 退役、#117④ 搬迁、#54 恢复路径退役、四件抽离为 fork 自有模块、fork-hook 标记约定＋仓内守卫；零功能，155 §五十三），2026-11-30 21:17 上线；上一版 nnd.51=上游同步批（+1826 提交/3121 文件）＋补丁 011a 退役（DR-002，配置行 `outputLimitAdvisory=true` 承担）＋Dockerfile 整取上游（Wolfi 基底），2026-11-29 19:34 上线；补丁 #1-#209 在册，批次分节见 155 §四十六～§五十四；nnd.2 镜像曾构建但从未上线——生产 nnd.1→nnd.3；#95-#101=51 合并重放丢失族+观测保真，见 155 §二十三；51 合并批收编/重放清单见 155 §十九；#90 错峰生产禁用——GLM 七账号窗同步是操作员故意设计）。
 > 上游的代码贡献规范见 `UPSTREAM-GUIDE.md`（拉上游更新时参考）。
 
 ## 仓库拓扑（本仓实际结构）
@@ -18,16 +18,16 @@
 主仓一个目录承载两个身份，别在错的区干活：
 
 - **上游展厅**＝主仓工作区（`/home/nnd/OmniRoute`，永远停最新上游基线，当前 `release/v3.8.55`）：只读参照——看上游源码、当 diff 基线；**绝不在主仓工作区做二开提交**。上游出新 release 后 `git checkout --no-track -b release/vX.Y.Z origin/release/vX.Y.Z` 刷新展厅并随身带 AGENTS.md（勿设 origin 跟踪，防误推上游）。
-- **二开车间**＝`rooms/<房间>`（根目录可见，一任务一 worktree 一分支）：所有 nnd 补丁改码只在这里；推 `fork`（GitHub）备份；PR 脚本（`pr-scaffold.sh`/`pr-screen.sh`）必须在 worktree 内跑。
+- **二开车间**＝`rooms/<房间>`（根目录可见，一任务一 worktree 一分支）：所有 nnd 补丁改码只在这里；推 `fork`（GitHub）备份；PR 脚本（`pr-scaffold.py`/`pr-screen.py`，契约 CLI；老 `.sh` wrapper 按 iid 266 逐个退役，`pr-screen.sh` 2026-12-01 已删）必须在 worktree 内跑。
 - **运维后院**＝`deploy/`（独立 git 仓）：台账/skills/脚本全在这里。
 
-**地图同步规矩**：AGENTS.md 规矩变更＝主仓成文提交后，须覆盖同步到活跃 nnd 车间分支——车间会话只看见自己房间的 AGENTS.md 快照（ZCode 实测：工作区 AGENTS.md 按请求热生效，改完下一请求即达）。建车间用 `deploy/omniroute/skills/omniroute-dev/scripts/fork-worktree.py new <名>`（契约 CLI：new/ls/rm/plan，`--help`/`--schema` 自描述；老 .sh wrapper 保名兼容至 2026-12-25；自动带入主仓权威版、默认基线取最新 nnd 批次分支），`ls`/`rm` 管查与拆。
+**地图同步规矩**：AGENTS.md 规矩变更＝主仓成文提交后，须覆盖同步到活跃 nnd 车间分支——车间会话只看见自己房间的 AGENTS.md 快照（ZCode 实测：工作区 AGENTS.md 按请求热生效，改完下一请求即达）。建车间用 `deploy/omniroute/skills/omniroute-dev/scripts/fork-worktree.py new <名>`（契约 CLI：new/ls/rm/plan，`--help`/`--schema` 自描述；老 `.sh` wrapper 已按 iid 266 于 2026-12-01 全部退役（五个：pr-screen/pr-scaffold/fork-worktree/fork-manifest/upstream-impact）；自动带入主仓权威版、默认基线取最新 nnd 批次分支），`ls`/`rm` 管查与拆。
 
 **cwd 铁律**：跨仓 git 一律显式 `git -C /home/nnd/OmniRoute`（或先 cd 进目标 worktree）——裸 `git` 在 deploy 子仓里会误当主仓操作、在主仓跑会拿错分支，实战已踩坑多次。各 worktree 内的 AGENTS.md 是分支快照，以主仓这份为权威。
 
 ## 生产线
 
-- 生产 VPS：172.16.90.229（容器 `omniroute`，端口 20128；**当前版本以 `docker ps` 实测为准**——2026-11-30 21:17 起 **nnd.52**（降侵入度手术批，155 §五十三；上游 v3.8.55 基线 @ddb7708d73），回滚锚 nnd.51；切换锚库 db_backups/anchors/storage-20261130-nnd52-switch-hot.sqlite；**容器参数正典＝`--memory=16g --memory-swap=16g`，切换一律走带门禁的、按版派生的切换脚本（现行 `deploy/omniroute/scripts/nnd52-switch.sh`——由上一版脚本派生，只改新旧 tag 与日志名，门禁逻辑不动）**（nnd.49 切换时曾照抄旧容器的 32g，见 060 2026-11-24 00:45 勘正条））
+- 生产 VPS：172.16.90.229（容器 `omniroute`，端口 20128；**当前版本以 `docker ps` 实测为准**——2026-12-02 22:25 起 **nnd.54**（#209 affinity 限定模型内，155 §五十四；上游 v3.8.55 基线 @ddb7708d73），回滚锚 nnd.53；切换锚库 db_backups/anchors/storage-20261202-nnd54-switch-hot.sqlite；**全局 `promptCacheAffinityEnabled=true`（12-02 22:26 回开；A 止血期 08:23–22:26 为 false）**；**容器参数正典＝`--memory=16g --memory-swap=16g`，切换一律走带门禁的、按版派生的切换脚本（现行 `deploy/omniroute/scripts/nnd54-switch.sh`——由上一版脚本派生，只改新旧 tag 与日志名，门禁逻辑不动）**（nnd.49 切换时曾照抄旧容器的 32g，见 060 2026-11-24 00:45 勘正条））
 - 发版镜像：`omniroute:v3.8.55-nnd.N`（229 本地构建；⚠️ tag 前缀随上游基线版本走——nnd.31/32 曾沿用旧模板打成 v3.8.50-nnd.N 后重打，大合并后构建命令的 tag 前缀必须同步改；上游大版本合并后需 `--build-arg OMNIROUTE_BUILD_MEMORY_MB=14336`，默认 6G 堆会 OOM）
 - 补丁台账：`deploy/docs/155-source-fork-patches.md`（内容账；**上游化状态正源=GitLab `ai/code-gateways` issues**（`gw:omniroute` 标签），标题 `[二开#N]`，见 omniroute-contrib skill）
 - 生产台账：`deploy/docs/060-production.md`（每笔操作必记）
@@ -72,9 +72,9 @@ git fetch origin            # ⚠️ 远端名是 origin（无 upstream 远端�
 
 ## 二开审计工具
 
-- **全量清单**：`bash deploy/skills/omniroute-dev/scripts/fork-manifest.sh` — 所有改动文件 × 哪些补丁碰的（⚠️ 51 大合并后全量模式基线口径失真——会把上游合并计入改动面且逐文件模式在大规模下不可用，以 155 台账为准）
-- **单文件审计**：`bash deploy/skills/omniroute-dev/scripts/fork-manifest.sh <file>` — 该文件被哪些补丁改过 + 与上游的完整 diff
-- **上游影响检查**：`bash deploy/skills/omniroute-dev/scripts/upstream-impact.sh` — 拉上游前跑，看会不会打到我们改过的文件（冲突预警；⚠️ 须显式传参指定新上游区间——NEW 默认值 origin/release/v3.8.51 是已并入基线，裸跑输出纯噪音）
+- **全量清单**：`python3 deploy/skills/omniroute-dev/scripts/fork-manifest.py summary` — 所有改动文件 × 哪些补丁碰的（⚠️ 51 大合并后全量模式基线口径失真——会把上游合并计入改动面且逐文件模式在大规模下不可用，以 155 台账为准）
+- **单文件审计**：`python3 deploy/skills/omniroute-dev/scripts/fork-manifest.py file <file>` — 该文件被哪些补丁改过 + 与上游的完整 diff
+- **上游影响检查**：`python3 deploy/skills/omniroute-dev/scripts/upstream-impact.py` — 拉上游前跑，看会不会打到我们改过的文件（冲突预警；⚠️ 须显式传参指定新上游区间——NEW 默认值 origin/release/v3.8.51 是已并入基线，裸跑输出纯噪音）
 
 ## 上游 docs-sync 门禁锚点（fork 侧同步义务）
 
