@@ -43,7 +43,7 @@
 | `omniroute-contrib` | 提PR/提issue/上游贡献/PR候选/上游反馈 |
 | `zcode-tools`       | ZCode/cron/插件                       |
 
-正源在 `deploy/skills/`，post-commit hook 自动同步到 `~/.agents/skills/`。
+正源在 `deploy/omniroute/skills/`（四件套→房间级 `~/dev/omniroute/.zcode/skills/`）与 `deploy/shared/skills/`（跨网关通用→用户级 `~/.zcode/skills/`），post-commit hook 自动同步；`.agents/` 不再放技能（2026-12-03 起单轨 `.zcode`）。
 
 ## 硬纪律
 
