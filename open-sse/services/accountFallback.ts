@@ -1379,6 +1379,13 @@ export type ModelLockoutInfo = {
    * callable model id — a probe has to resolve a concrete model first.
    */
   scope: exactModelLock.LockoutScope;
+  /**
+   * fork #210 (iid 277 reopen): same stamp getModelLockoutInfo exposes — true when
+   * `until` was set by an authoritative upstream reset declaration (#117④ wall).
+   * getAllModelLockouts is the bulk reader the GLM early-refill release walks, so it
+   * needs the stamp to release only walls and leave backoff locks to their lifecycle.
+   */
+  upstreamReset: boolean;
 };
 
 /**
@@ -1402,6 +1409,7 @@ export function getAllModelLockouts(): ModelLockoutInfo[] {
       lockedAt: new Date(entry.lockedAt).toISOString(),
       until: entry.until,
       scope,
+      upstreamReset: entry.upstreamReset === true,
     });
   }
   return active;

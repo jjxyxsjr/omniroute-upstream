@@ -61,6 +61,34 @@ const WALL_429_LIKE =
  * live 429 path caps at). */
 const MAX_RESTORE_LOCK_MS = 30 * 24 * 3_600_000;
 
+/**
+ * fork #210 (iid 277 reopen): session-window remaining % that proves an out-of-band
+ * refill (GLM reset card). Kept in sync with GLM_REFILL_PROOF_PERCENT in
+ * src/lib/usage/glmWallLockRelease.ts — both encode "a 5h window at 0% cannot be
+ * half full before the declared reset unless it was refilled out of band".
+ */
+export const REFILL_PROOF_PERCENT = 50;
+
+/**
+ * fork #210: true when any session snapshot taken AFTER the wall row already shows
+ * the window at ≥ REFILL_PROOF_PERCENT — the reset card's refill was observed, so
+ * the wall is gone and the restart replay must skip it.
+ */
+export function refillAlreadyObserved(
+  snapshots: Array<{ created_at: string | null; remaining_percentage: number | null }>,
+  wallRowTimestamp: string
+): boolean {
+  const wallAtMs = Date.parse(wallRowTimestamp);
+  if (!Number.isFinite(wallAtMs)) return false;
+  return snapshots.some((snap) => {
+    if (!snap.created_at || typeof snap.remaining_percentage !== "number") return false;
+    const at = Date.parse(snap.created_at);
+    return (
+      Number.isFinite(at) && at > wallAtMs && snap.remaining_percentage >= REFILL_PROOF_PERCENT
+    );
+  });
+}
+
 export function restoreQuotaWallLockoutsFromHistory(lookbackMs = 3 * 24 * 3_600_000): number {
   const db = getDbInstance();
   const since = new Date(Date.now() - lookbackMs).toISOString();
@@ -68,7 +96,7 @@ export function restoreQuotaWallLockoutsFromHistory(lookbackMs = 3 * 24 * 3_600_
   // upstream account, the final client-facing rows carry '-' and are excluded.
   const rows = db
     .prepare(
-      `SELECT provider, account, model, error_summary
+      `SELECT provider, account, model, error_summary, timestamp
        FROM call_logs cl
        WHERE timestamp >= ? AND status = 429 AND account != '-' AND account IS NOT NULL
          AND provider IS NOT NULL AND model IS NOT NULL AND ${WALL_429_LIKE}
@@ -83,6 +111,7 @@ export function restoreQuotaWallLockoutsFromHistory(lookbackMs = 3 * 24 * 3_600_
     account: string;
     model: string;
     error_summary: string | null;
+    timestamp: string;
   }>;
 
   const now = Date.now();
@@ -94,6 +123,18 @@ export function restoreQuotaWallLockoutsFromHistory(lookbackMs = 3 * 24 * 3_600_
       .prepare("SELECT id FROM provider_connections WHERE TRIM(name) = ? AND provider = ?")
       .get(row.account.trim(), row.provider) as { id: string } | undefined;
     if (!conn) continue;
+    // fork #210 (iid 277 reopen): the refill was already observed after this wall
+    // row (reset card) — the wall was lifted out of band (#210's release path or a
+    // manual unlock); a restart must not re-arm it.
+    const wallSnaps = db
+      .prepare(
+        "SELECT created_at, remaining_percentage FROM quota_snapshots WHERE connection_id = ? AND window_key = 'session' AND created_at > ?"
+      )
+      .all(conn.id, row.timestamp) as Array<{
+      created_at: string | null;
+      remaining_percentage: number | null;
+    }>;
+    if (refillAlreadyObserved(wallSnaps, row.timestamp)) continue;
     const exactCooldownMs = Math.min(resetAt - now, MAX_RESTORE_LOCK_MS);
     recordModelLockoutFailure(
       row.provider,

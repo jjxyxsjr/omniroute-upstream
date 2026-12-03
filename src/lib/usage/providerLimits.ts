@@ -24,6 +24,8 @@ import {
 } from "@/lib/db/providerLimits";
 import { syncToCloud } from "@/lib/cloudSync";
 import { setQuotaCache } from "@/domain/quotaCache";
+// fork #210 (iid 277 reopen): GLM reset-card early-refill wall release.
+import { releaseGlmWallLocksOnEarlyRefill } from "@/lib/usage/glmWallLockRelease";
 import { trackCapAndBuildClaudeExtraUsageUpdate } from "@/domain/claudeExtraUsageCap";
 import { clearRecoveredProviderState } from "@/sse/services/auth";
 import { hasObservedClaudeQuotaResetAfter } from "@/lib/db/quotaResetEvents";
@@ -1062,6 +1064,15 @@ async function fetchLiveProviderLimitsWithOptions(
         { complete: isCompleteUsageReading(usage) }
       );
     }
+    // fork #210 (iid 277 reopen): a GLM reset card refills out of band; a fresh
+    // half-full session window ahead of the wall's declared reset is positive
+    // evidence the wall is gone — release its stamped model lockouts.
+    const releasedGlmWalls = releaseGlmWallLocksOnEarlyRefill(connection, usage);
+    if (releasedGlmWalls > 0) {
+      console.log(
+        `[ProviderLimits] GLM early refill: released ${releasedGlmWalls} wall lockout(s) on ${connectionId} (#210)`
+      );
+    }
     connection = await syncExpiredStatusIfNeeded(connection, usage);
     connection = await syncClaudeExtraUsageStateIfNeeded(connection, usage);
     connection = await syncClaudeBootstrapIfNeeded(connection, usage);
@@ -1226,6 +1237,13 @@ async function fetchLiveProviderLimitsWithOptions(
         result.usage.quotas,
         isRecord(result.usage.modelQuotas) ? result.usage.modelQuotas : {},
         { complete: isCompleteUsageReading(result.usage) }
+      );
+    }
+    // fork #210 (iid 277 reopen): same early-refill release as the API-key branch.
+    const releasedGlmWalls = releaseGlmWallLocksOnEarlyRefill(connection, result.usage);
+    if (releasedGlmWalls > 0) {
+      console.log(
+        `[ProviderLimits] GLM early refill: released ${releasedGlmWalls} wall lockout(s) on ${connectionId} (#210)`
       );
     }
     connection = await syncExpiredStatusIfNeeded(connection, result.usage);
