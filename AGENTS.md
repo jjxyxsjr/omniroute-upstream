@@ -1,76 +1,51 @@
 # OmniRoute 生产运维指南（nnd fork）
 
-> 本仓是 cheaper-inference/OmniRoute（原 diegosouzapw/OmniRoute，2026-10-28 实测易主、旧地址重定向）的生产 fork（编号至 nnd.38=#103 零字节铁律接线修复批，2026-10-31 02:06 上线；nnd.2 镜像曾构建但从未上线——生产 nnd.1→nnd.3，实发 37 代；补丁 #1-#103 在册（#95-#101=51 合并重放丢失族+观测保真，见 155 §二十三）+ 51 合并批收编/重放清单见 155 §十九；#90 错峰生产禁用——GLM 七账号窗同步是操作员故意设计）。
-> 上游的代码贡献规范见 `UPSTREAM-GUIDE.md`（拉上游更新时参考）。
+> 本仓是 cheaper-inference/OmniRoute 的生产 fork。上游代码贡献规范见 `UPSTREAM-GUIDE.md`。
+> 本文件只放每次开工都该知道的事实；流程、清单、可复用步骤一律在 skill 里。
 
-## 仓库拓扑（本仓实际结构）
+## 一仓两制：仓库拓扑与分区
 
-| 仓库              | 远端                                   | 用途                                                                                                         |
-| ----------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| 主仓（本目录）    | github.com/cheaper-inference/OmniRoute | 上游基线（只读；原 diegosouzapw 旧地址仍重定向）                                                             |
-| `deploy/`         | git.nndrobot.com:ai/code-gateways.git  | **运维正源**（单一仓，2026-10-30 改名自 ai/OmniRoute）：docs/skills/scripts/backups 全在 `omniroute/` 子目录 |
-| ~~GitLab src 仓~~ | ~~ai/OmniRoute-src.git~~               | **已删除**（2026-10-30）：issue 已迁 code-gateways；6 个独有旧分支以 `archive/744/` 前缀保 GitHub fork       |
+| 位置                       | 远端                                                                   | 用途                                                     |
+| -------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------- |
+| 主仓 `/home/nnd/OmniRoute` | `origin`＝github.com/cheaper-inference/OmniRoute（无 `upstream` 远端） | 上游展厅：只读参照、diff 基线，永远停最新上游 release    |
+| `rooms/<房间>`             | `fork`（GitHub fork，备份用）                                          | 二开车间：一任务一 worktree 一分支，nnd 补丁改码只在这里 |
+| `deploy/`                  | git.nndrobot.com:ai/code-gateways.git                                  | 运维后院：台账/skills/脚本/备份（独立 git 仓）           |
 
-## 一仓两制：会话开工先认清自己在哪个区（ZCode 必读）
+会话开工目录 `~/dev/omniroute`（指针房间：`showroom`/`rooms`/`ops`/`prod-env`（含密钥，仅导航）/`build`/`prod-data`），总工作区地图 `~/dev/AGENTS.md`。
 
-**ZCode 会话开工目录＝`~/dev/omniroute`**（多项目总工作区 `~/dev` 的 omniroute 房间，兄弟房间＝higress/unla）：`cd ~/dev/omniroute` 再开 ZCode——指针有 `showroom`/`rooms`/`ops`/`prod-env`（含密钥，仅导航）/`build`/`prod-data` + 本地图的符号链接（正源仍在本文件，零漂移）；总工作区地图＝`~/dev/AGENTS.md`（跨项目索引+通则）。老入口 `/home/nnd/OmniRoute` 仍可用（＝展厅本体）。
-
-主仓一个目录承载两个身份，别在错的区干活：
-
-- **上游展厅**＝主仓工作区（`/home/nnd/OmniRoute`，永远停最新上游基线，当前 `release/v3.8.53`）：只读参照——看上游源码、当 diff 基线；**绝不在主仓工作区做二开提交**。上游出新 release 后 `git checkout --no-track -b release/vX.Y.Z origin/release/vX.Y.Z` 刷新展厅并随身带 AGENTS.md（勿设 origin 跟踪，防误推上游）。
-- **二开车间**＝`rooms/<房间>`（根目录可见，一任务一 worktree 一分支）：所有 nnd 补丁改码只在这里；推 `fork`（GitHub）备份；PR 脚本（`pr-scaffold.sh`/`pr-screen.sh`）必须在 worktree 内跑。
-- **运维后院**＝`deploy/`（独立 git 仓）：台账/skills/脚本全在这里。
-
-**地图同步规矩**：AGENTS.md 规矩变更＝主仓成文提交后，须覆盖同步到活跃 nnd 车间分支——车间会话只看见自己房间的 AGENTS.md 快照（ZCode 实测：工作区 AGENTS.md 按请求热生效，改完下一请求即达）。建车间用 `deploy/skills/omniroute-dev/scripts/fork-worktree.sh new <名>`（自动带入主仓权威版、默认基线取最新 nnd 批次分支），`ls`/`rm` 管查与拆。
-
-**cwd 铁律**：跨仓 git 一律显式 `git -C /home/nnd/OmniRoute`（或先 cd 进目标 worktree）——裸 `git` 在 deploy 子仓里会误当主仓操作、在主仓跑会拿错分支，实战已踩坑多次。各 worktree 内的 AGENTS.md 是分支快照，以主仓这份为权威。
+- **绝不在主仓工作区做二开提交。** 上游出新 release 后刷新展厅：`git checkout --no-track -b release/vX.Y.Z origin/release/vX.Y.Z`（勿设 origin 跟踪，防误推上游），本文件随身带走。
+- **cwd 铁律**：跨仓 git 一律显式 `git -C <绝对路径>`——裸 `git` 在 `deploy/` 里会误当主仓操作、在主仓会拿错分支。
+- **本文件是唯一权威地图**：改动＝主仓提交后覆盖同步到活跃 nnd 车间分支（车间只看见自己 worktree 里的快照）。建/查/拆车间走 `omniroute-dev`。
 
 ## 生产线
 
-- 生产 VPS：172.16.90.229（容器 `omniroute`，端口 20128；**当前版本以 `docker ps` 实测为准**——2026-10-31 02:06 起 **nnd.38**（上游 v3.8.52 基线+#103），回滚锚 nnd.37；nnd.33 锚库保全在 db_backups/anchors/）
-- 发版镜像：`omniroute:v3.8.52-nnd.N`（229 本地构建；⚠️ tag 前缀随上游基线版本走——nnd.31/32 曾沿用旧模板打成 v3.8.50-nnd.N 后重打，大合并后构建命令的 tag 前缀必须同步改；上游大版本合并后需 `--build-arg OMNIROUTE_BUILD_MEMORY_MB=14336`，默认 6G 堆会 OOM）
-- 补丁台账：`deploy/docs/155-source-fork-patches.md`（内容账；**上游化状态正源=GitLab `ai/code-gateways` issues**（`gw:omniroute` 标签），标题 `[二开#N]`，见 omniroute-contrib skill）
-- 生产台账：`deploy/docs/060-production.md`（每笔操作必记）
-- 上游合并 SOP：`deploy/skills/omniroute-dev/upstream-merge-sop.md`（**大版本合并必读**，nnd.31 实战定型；51 预案研究档已删、git 历史可查）
+- 生产 VPS 172.16.90.229，容器 `omniroute`，端口 20128。现役版本以 `docker ps` 实测为准——现役 **nnd.55**，回滚锚 nnd.54。
+- 切换脚本现行 `deploy/omniroute/scripts/nnd55-switch.sh`（由上一版派生，只改新旧 tag 与日志名，门禁逻辑不动）；容器参数 `--memory=16g --memory-swap=16g`。
+- 发版镜像 `omniroute:vX.Y.Z-nnd.N`：tag 前缀＝上游基线版本，229 本地构建。
+- 台账：补丁内容 `deploy/docs/155-source-fork-patches.md`，生产操作 `deploy/docs/060-production.md`（每笔必记）；上游化状态正源＝GitLab `ai/code-gateways` issues（`gw:omniroute` 标签）。
+- 版本类事实（现役版/回滚锚/切换脚本/上线提交号）改动后必跑 `omniroute-dev` 的 `gw-release.py facts-check`。
 
-## Skill 体系（5 个）
+## Skill 体系
 
-| Skill               | 触发词                                |
-| ------------------- | ------------------------------------- |
-| `omniroute-dev`     | 发版/上线/补丁/测上游/直连对比        |
-| `omniroute-ops`     | 查日志/改配置/内存/很慢/配额/MCP      |
-| `omniroute-wiki`    | 项目/文档/用量/协作                   |
-| `omniroute-contrib` | 提PR/提issue/上游贡献/PR候选/上游反馈 |
-| `zcode-tools`       | ZCode/cron/插件                       |
-
-正源在 `deploy/skills/`，post-commit hook 自动同步到 `~/.agents/skills/`。
+五个 skill 按需触发：`omniroute-wiki`（项目地图与文档体系，新会话先读）、`omniroute-dev`（发版/补丁/上游合并）、`omniroute-ops`（体检/变更/流量/配额）、`omniroute-contrib`（上游 PR/issue）、`zcode-tools`（ZCode 平台坑）。
+正源 `deploy/omniroute/skills/`（→房间级 `~/dev/omniroute/.zcode/skills/`）与 `deploy/shared/skills/`（→用户级 `~/.zcode/skills/`），deploy 仓 post-commit hook 自动同步——只改正源，别改副本（副本下次同步即被覆盖）。
 
 ## 硬纪律
 
 1. **写操作先报批**：改生产配置/重启/发版 → 报操作员（nnd）批准
 2. **上游无错公理**：URL 正确前提下上游永远无错，一切差值是我们的缺陷
 3. **发版必过四象限**：工具/视觉/思考/非流式 × claude/openai 八格全绿才准切生产
-4. **测试 key 用完必删**；不留禁用态同前缀 key
-5. **构建后清缓存**：`docker builder prune --all -f`（cache mount 盲区曾积 108G；普通 -f 清不掉）
-6. **重启窗口**：工作时段 08:00-19:00 禁止；例行自动重启=每日 BJ 07:15，发版切换默认晚间安静窗（非晚间须报操作员批准）
+4. **测试 key 用完必删**，不留禁用态同前缀 key
+5. **构建后清缓存**：`docker builder prune --all -f`（普通 `-f` 清不掉 cache mount 盲区）
+6. **重启窗口**：工作时段 08:00-19:00 禁止；例行自动重启=每日 BJ 07:15，发版切换默认晚间安静窗（非晚间须报操作员批准）；构建、旁路试跑、批量清盘等吃资源的步骤一律放晚上
 7. **所有操作记台账**：源码改动→155，生产操作→060，踩坑经验→skill
+8. **配合上游、在上游之上发展**：不额外单开平行功能——一直空转的旋钮、与上游重复的自有实现一律退役；上游的家规（如文件大小基线）照着守；通用改动优先回贡献上游（PR）
+9. **查数据走契约 CLI**：用量/成本/流量/key/配额/对话一律用 `omniroute-ops` 的契约 CLI（`--help`/`--schema` 自描述）；手搓 SQL 只做 CLI 覆盖不到的兜底，且必须先查 schema
+10. **历史归 Git**：废弃的代码/文档/脚本直接删，不留"已废弃"注释和编年史；"为什么这么做"写进 commit 或 ADR，不进常驻文档
 
-## 拉上游更新
+## 上游 docs-sync 门禁锚点
 
-```bash
-git fetch origin            # ⚠️ 远端名是 origin（无 upstream 远端）
-# 小版本：git merge origin/release/vX.Y.Z，AGENTS.md 冲突 → `git checkout --ours AGENTS.md`
-# 大版本（>5000 文件）：必读 deploy/skills/omniroute-dev/upstream-merge-sop.md，勿逐块手工解
-```
+上游把根 AGENTS.md 当 agent 指令文件扫描：`scripts/check/check-docs-counts-sync.mjs`（不得出现策略数/供应商数/迁移数等派生计数）与 `tests/unit/routing-strategy-docs-sync-15159.test.ts`（DOC-01：必须指向策略注册表、不得列策略清单）。本文件是 fork 运维指南，不承载上游贡献者内容；下面两行是门禁锚点，改本文件时原样保留，合并上游后重跑这两个门禁。
 
-## 详细文档
-
-- 运维手册：`deploy/docs/060-production.md`
-- 补丁清单：`deploy/docs/155-source-fork-patches.md`
-- 上游代码规范：`UPSTREAM-GUIDE.md`
-
-## 二开审计工具
-
-- **全量清单**：`bash deploy/skills/omniroute-dev/scripts/fork-manifest.sh` — 所有改动文件 × 哪些补丁碰的（⚠️ 51 大合并后全量模式基线口径失真——会把上游合并计入改动面且逐文件模式在大规模下不可用，以 155 台账为准）
-- **单文件审计**：`bash deploy/skills/omniroute-dev/scripts/fork-manifest.sh <file>` — 该文件被哪些补丁改过 + 与上游的完整 diff
-- **上游影响检查**：`bash deploy/skills/omniroute-dev/scripts/upstream-impact.sh` — 拉上游前跑，看会不会打到我们改过的文件（冲突预警；⚠️ 须显式传参指定新上游区间——NEW 默认值 origin/release/v3.8.51 是已并入基线，裸跑输出纯噪音）
+- **Combo routing** (`open-sse/services/combo.ts`): the public strategies are `ROUTING_STRATEGY_VALUES` in `src/shared/constants/routingStrategies.ts` (`quota-share` is internal).
+- Auto-Combo (scoring factors, strategy table) — `docs/routing/AUTO-COMBO.md`
