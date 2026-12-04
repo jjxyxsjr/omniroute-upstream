@@ -21,7 +21,7 @@
 - **二开车间**＝`rooms/<房间>`（根目录可见，一任务一 worktree 一分支）：所有 nnd 补丁改码只在这里；推 `fork`（GitHub）备份；PR 脚本（`pr-scaffold.py`/`pr-screen.py`，契约 CLI；老 `.sh` wrapper 按 iid 266 逐个退役，`pr-screen.sh` 2026-12-01 已删）必须在 worktree 内跑。
 - **运维后院**＝`deploy/`（独立 git 仓）：台账/skills/脚本全在这里。
 
-**地图同步规矩**：AGENTS.md 规矩变更＝主仓成文提交后，须覆盖同步到活跃 nnd 车间分支——车间会话只看见自己房间的 AGENTS.md 快照（ZCode 实测：工作区 AGENTS.md 按请求热生效，改完下一请求即达）。建车间用 `deploy/omniroute/skills/omniroute-dev/scripts/fork-worktree.py new <名>`（契约 CLI：new/ls/rm/plan，`--help`/`--schema` 自描述；老 `.sh` wrapper 已按 iid 266 于 2026-12-01 全部退役（五个：pr-screen/pr-scaffold/fork-worktree/fork-manifest/upstream-impact）；自动带入主仓权威版、默认基线取最新 nnd 批次分支），`ls`/`rm` 管查与拆。
+**地图同步规矩**：AGENTS.md 规矩变更＝主仓成文提交后，须覆盖同步到活跃 nnd 车间分支——车间会话只看见自己房间的 AGENTS.md 快照（ZCode 实测：工作区 AGENTS.md 按请求热生效，改完下一请求即达）。**版本类事实（现役版/回滚锚/切换脚本/上线提交号）改完必跑 `python3 deploy/omniroute/skills/omniroute-dev/scripts/gw-release.py facts-check`**——它拿 docker ps／盘上脚本／git 现测当正源，逐处比对本文件与技能副本，drifted 即红（12-03 夜 nnd.55 上线后地图停 nnd.54 的教训；发版收尾五件套首件）。建车间用 `deploy/omniroute/skills/omniroute-dev/scripts/fork-worktree.py new <名>`（契约 CLI：new/ls/rm/plan，`--help`/`--schema` 自描述；老 `.sh` wrapper 已按 iid 266 于 2026-12-01 全部退役（五个：pr-screen/pr-scaffold/fork-worktree/fork-manifest/upstream-impact）；自动带入主仓权威版、默认基线取最新 nnd 批次分支），`ls`/`rm` 管查与拆。
 
 **cwd 铁律**：跨仓 git 一律显式 `git -C /home/nnd/OmniRoute`（或先 cd 进目标 worktree）——裸 `git` 在 deploy 子仓里会误当主仓操作、在主仓跑会拿错分支，实战已踩坑多次。各 worktree 内的 AGENTS.md 是分支快照，以主仓这份为权威。
 
