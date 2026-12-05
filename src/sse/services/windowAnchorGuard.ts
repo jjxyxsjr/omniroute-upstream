@@ -41,6 +41,19 @@
  * The host cron (nightly pass + morning verify) stays deployed as a second
  * line of defense; the morning pass also independently verifies this module.
  *
+ * WEEKENDS (operator decision 2026-12-06): the blackout exists so that the
+ * 06:00 anchor ball lands on accounts that are full for the workday morning
+ * peak. Nobody clocks in on Saturday/Sunday, so protecting that anchor is
+ * pointless — and banning only pushes the people who do work at night onto
+ * pay-per-use fallbacks (ledger: Sat 11-28 391 requests, Sun 11-29 1331
+ * requests during the blackout band). When the local calendar day is Sat/Sun
+ * the guard takes the whole night off: no DB reads, no writes. Judged on the
+ * anchor timezone's "today" — the action window (00:45–06:00) and the anchor
+ * it protects (06:00) fall on the same local day. Monday 00:45 is NOT a
+ * weekend (it protects Monday morning). Public-holiday shift days are not
+ * special-cased — weekday only. Host script glm-anchor-guard.js applies the
+ * same rule; the morning verify emits a SKIP summary on weekends.
+ *
  * Scheduler skeleton mirrors src/lib/quota/connectionRecovery.ts:
  * globalThis-guarded singleton (HMR/double-import safe), unref'd interval so
  * it never holds the process open, self-disable in build/test processes and
@@ -77,6 +90,13 @@ const SNAPSHOT_STALE_SLACK_MS = 60 * 1000;
 /** last_error label written alongside the blackout (never last_error_type). */
 export const PLANNED_BLACKOUT_LABEL = "window-anchor-guard planned blackout";
 
+/**
+ * What the guard does when the anchor timezone's calendar day is a weekend
+ * (Saturday/Sunday). "skip" = whole night off (operator default); "ban" =
+ * treat weekends like weekdays.
+ */
+export type WeekendPolicy = "skip" | "ban";
+
 export interface WindowAnchorGuardConfig {
   providers: string[];
   timezone: string;
@@ -85,6 +105,7 @@ export interface WindowAnchorGuardConfig {
   leadMinutes: number;
   windowMs: number;
   tickMs: number;
+  weekendPolicy: WeekendPolicy;
 }
 
 declare global {
@@ -129,6 +150,20 @@ function parseHhMm(raw: string | undefined, fallbackMinutes: number): number {
   return total;
 }
 
+function parseWeekendPolicy(raw: string | undefined): WeekendPolicy {
+  const normalized = raw?.trim().toLowerCase();
+  return normalized === "ban" ? "ban" : "skip";
+}
+
+/**
+ * Is `nowMs` on a Saturday/Sunday in the anchor timezone? Pure; a broken
+ * zone string falls back to server-local weekday via localDayAndMinute.
+ */
+export function isWeekendInZone(nowMs: number, timezone: string): boolean {
+  const { day } = localDayAndMinute(nowMs, timezone);
+  return day === 0 || day === 6;
+}
+
 export function resolveWindowAnchorGuardConfig(
   env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}
 ): WindowAnchorGuardConfig {
@@ -165,6 +200,7 @@ export function resolveWindowAnchorGuardConfig(
       Number.isFinite(tickRaw) && tickRaw > 0
         ? Math.max(MIN_TICK_MS, Math.floor(tickRaw))
         : DEFAULT_TICK_MS,
+    weekendPolicy: parseWeekendPolicy(env.WINDOW_ANCHOR_GUARD_WEEKENDS),
   };
 }
 
@@ -318,6 +354,8 @@ async function loadSnapshotsDefault(providers: string[]): Promise<AnchorSnapshot
 export interface WindowAnchorGuardTickResult {
   ticked: boolean;
   inWindow: boolean;
+  /** Weekend "skip" policy: inside the action window but stood down (no DB reads/writes). */
+  weekendSkip: boolean;
   written: number;
   ruined: number;
   skipped: number;
@@ -334,15 +372,23 @@ export async function runWindowAnchorGuardTick(
   const result: WindowAnchorGuardTickResult = {
     ticked: true,
     inWindow: false,
+    weekendSkip: false,
     written: 0,
     ruined: 0,
     skipped: 0,
   };
   if (config.providers.length === 0) return result;
   const nowMs = deps.nowMs ?? Date.now();
-  const { minute } = localDayAndMinute(nowMs, config.timezone);
+  const { minute, day } = localDayAndMinute(nowMs, config.timezone);
   if (!isInsideAnchorActionWindow(minute, config)) return result;
   result.inWindow = true;
+  if (config.weekendPolicy === "skip" && (day === 0 || day === 6)) {
+    result.weekendSkip = true;
+    deps.logger?.info?.(
+      `${LOG_PREFIX} weekend (local day=${day === 6 ? "Sat" : "Sun"}) — no blackout tonight`
+    );
+    return result;
+  }
 
   let connections: AnchorConnectionRow[];
   let snapshots: AnchorSnapshotMap;
@@ -447,7 +493,7 @@ export function initWindowAnchorGuardScheduler(): void {
     });
   };
   console.log(
-    `${LOG_PREFIX} starting anchor guard — providers=${config.providers.join(",")} anchor=${config.anchorMinute}min release=${config.releaseMinute}min tz=${config.timezone} tick=${Math.round(config.tickMs / 1000)}s`
+    `${LOG_PREFIX} starting anchor guard — providers=${config.providers.join(",")} anchor=${config.anchorMinute}min release=${config.releaseMinute}min tz=${config.timezone} tick=${Math.round(config.tickMs / 1000)}s weekends=${config.weekendPolicy}`
   );
   // First tick quickly (it self-gates to the action window); then the interval.
   const timer = setTimeout(runTick, 20_000);

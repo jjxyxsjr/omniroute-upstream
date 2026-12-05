@@ -2144,6 +2144,10 @@ Fork-only operational knobs (nnd fork; re-registered nnd.48 after the v3.8.53 me
 | `OMNIROUTE_COMBO_SCHEDULE_GATE` | unset | Kill switch for the combo-level time-window gate (iid 258, nnd.50): `off` bypasses combo `schedule` block/allow windows entirely; unset (or any other value) enforces them, and a missing or malformed schedule never changes behavior (fail-open). Used by open-sse/services/combo/comboScheduleGate.ts. |
 | `OMNIROUTE_SEAT_QUEUE_SWAP_MS` | `30000` | Per-seat queue-wait clamp (nnd.49 ⑤, iid 250): saturated seats fail fast into next-seat rotation; clamped [1000, 300000]. Used by open-sse/handlers/chatCore/queueBudget.ts. |
 | `OMNIROUTE_SEAT_QUEUE_SWAP` | `1` | Master switch for the seat queue clamp: `0` restores pre-nnd.49 queue-wait behavior without a rebuild. |
+| `WINDOW_ANCHOR_GUARD_PROVIDERS` | `glm-cn` | Providers protected by the native GLM window anchor guard (iid 231 track B, nnd.44): a nightly planned blackout keeps idle accounts fresh for the 06:00 anchor ball. Comma list; `none` disables the guard. Used by src/sse/services/windowAnchorGuard.ts. |
+| `WINDOW_ANCHOR_GUARD_ANCHOR_AT` / `WINDOW_ANCHOR_GUARD_RELEASE_AT` / `WINDOW_ANCHOR_GUARD_LEAD_MINUTES` | `06:00` / `05:55` / `15` | Anchor moment, blackout release moment (local HH:MM) and ban lead time (minutes) of the anchor guard. |
+| `WINDOW_ANCHOR_GUARD_TIMEZONE` / `WINDOW_ANCHOR_GUARD_WINDOW_MS` / `WINDOW_ANCHOR_GUARD_INTERVAL_MS` | `Asia/Shanghai` / `18000000` / `60000` | Anchor timezone (IANA), quota window length and guard tick interval (floor 5000 ms). |
+| `WINDOW_ANCHOR_GUARD_WEEKENDS` | `skip` | Weekend policy of the anchor guard (operator decision 2026-12-06, nnd.56): `skip` = no blackout on Saturday/Sunday nights in the anchor timezone (the anchor only matters for the workday morning peak; banning only pushes night users onto pay-per-use fallbacks); `ban` = treat weekends like weekdays. Unset or invalid = `skip`. Weekday only — public-holiday shift days are not special-cased. |
 
 ## Session tracking
 
