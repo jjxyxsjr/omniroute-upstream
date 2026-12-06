@@ -130,6 +130,7 @@ import {
 import { copilotRejectionFlag, lockCopilotModelNotSupported } from "./copilotModelNotSupportedLock";
 import { isSharedWalletCredits402 } from "@omniroute/open-sse/services/accountFallback/sharedWalletCredits.ts";
 import { forkProseWallIsAuthoritative } from "@omniroute/open-sse/services/proseResetTrust.ts"; // fork-hook(#117 proseWallGate)
+import { keepPlannedBlackout as keepPlannedBlackoutFields } from "@/lib/usage/plannedBlackoutPreserve"; // fork-hook(#211 keepPlannedBlackout)
 import { resolveAvalancheCooldownMs } from "@omniroute/open-sse/services/accountFallback/antiAvalanche.ts";
 import { isModelScopedAccessDenial } from "@omniroute/open-sse/services/accountFallback/modelScopedAccessDenial.ts";
 import { isModelUnsupported401 } from "@omniroute/open-sse/services/accountFallback/perModelFailureScope.ts";
@@ -3762,14 +3763,21 @@ export async function clearAccountError(
 
   if (!hasError) return; // Skip if already clean
 
+  // fork-hook(#211 keepPlannedBlackout): a future planned blackout (windowAnchorGuard or
+  // manual — ISO in rate_limited_until) is not error state; a successful request must not
+  // lift it (2026-12-04: a success wiped a mid-night ban, the guard re-banned every tick).
+  const keepPlannedBlackout = keepPlannedBlackoutFields(
+    currentConnection.rateLimitedUntil,
+    currentConnection.lastError
+  );
   await updateProviderConnection(connectionId, {
     testStatus: "active",
-    lastError: null,
+    lastError: keepPlannedBlackout?.lastError ?? null,
     lastErrorAt: null,
     lastErrorType: null,
     lastErrorSource: null,
     errorCode: null,
-    rateLimitedUntil: null,
+    rateLimitedUntil: keepPlannedBlackout?.rateLimitedUntil ?? null,
     backoffLevel: 0,
   });
   log.info("AUTH", `Account ${connectionId.slice(0, 8)} error cleared`);

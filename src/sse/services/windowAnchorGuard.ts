@@ -54,6 +54,21 @@
  * special-cased — weekday only. Host script glm-anchor-guard.js applies the
  * same rule; the morning verify emits a SKIP summary on weekends.
  *
+ * BAN RECORD (#211, 2026-12-06): every write that lands also appends one line in the
+ * host script's ✍️ format to <dataDir>/anchor-guard.log. The host morning verify
+ * derives per-account ban start, "封=N" and the violation count from those lines —
+ * without them it was blind to this guard (11-13 → 12-05 it counted natively banned
+ * accounts as "legal unbanned night service"). Best-effort: a failed append never
+ * affects the ban.
+ *
+ * TIMING (#211): releaseMs is snapped to the minute (05:55:00.000) so the stored value
+ * is stable across ticks — before, each tick's sub-minute drift made the row look
+ * "not yet covered" and the same ban was rewritten every tick. anchorMs keeps its
+ * sub-minute part on purpose (it is the "does the window outlive the ball" comparison;
+ * snapping it would turn a window ending 06:00:30 from safe into ruined). The tick
+ * honours plan.fromMs: an idle account is banned from 00:55 (the ratified rule), not
+ * from the first in-window tick at 00:45.
+ *
  * Scheduler skeleton mirrors src/lib/quota/connectionRecovery.ts:
  * globalThis-guarded singleton (HMR/double-import safe), unref'd interval so
  * it never holds the process open, self-disable in build/test processes and
@@ -62,8 +77,11 @@
  * localDayAndMinute computation, zero DB reads).
  */
 
+import { appendFileSync } from "node:fs";
+import path from "node:path";
 import { cooldownUntilMs } from "@omniroute/open-sse/services/accountFallback.ts";
 import { isEnvFlagOn } from "@omniroute/open-sse/utils/envFlag.ts";
+import { resolveDataDir } from "@/lib/dataPaths";
 import { localDayAndMinute } from "@/lib/quota/schedules";
 import { isAutomatedTestProcess } from "@/shared/utils/testProcess";
 
@@ -151,17 +169,30 @@ function parseHhMm(raw: string | undefined, fallbackMinutes: number): number {
 }
 
 function parseWeekendPolicy(raw: string | undefined): WeekendPolicy {
-  const normalized = raw?.trim().toLowerCase();
-  return normalized === "ban" ? "ban" : "skip";
+  return raw?.trim().toLowerCase() === "ban" ? "ban" : "skip";
 }
 
-/**
- * Is `nowMs` on a Saturday/Sunday in the anchor timezone? Pure; a broken
- * zone string falls back to server-local weekday via localDayAndMinute.
- */
-export function isWeekendInZone(nowMs: number, timezone: string): boolean {
-  const { day } = localDayAndMinute(nowMs, timezone);
+/** Is the raw WINDOW_ANCHOR_GUARD_WEEKENDS value one this guard understands? (unset = yes) */
+export function isKnownWeekendPolicy(raw: string | undefined): boolean {
+  const normalized = raw?.trim().toLowerCase();
+  return (
+    normalized === undefined || normalized === "" || normalized === "skip" || normalized === "ban"
+  );
+}
+
+/** Day-of-week index as localDayAndMinute returns it (0=Sun … 6=Sat): is it a weekend? */
+export function isWeekendDay(day: number): boolean {
   return day === 0 || day === 6;
+}
+
+/** Does this runtime know the IANA zone? An unknown zone would silently fall back to server-local time. */
+export function isValidTimeZone(timezone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: timezone }).format(0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function resolveWindowAnchorGuardConfig(
@@ -183,9 +214,15 @@ export function resolveWindowAnchorGuardConfig(
   const leadMinutesRaw = Number(env.WINDOW_ANCHOR_GUARD_LEAD_MINUTES);
   const windowMsRaw = Number(env.WINDOW_ANCHOR_GUARD_WINDOW_MS);
   const tickRaw = Number(env.WINDOW_ANCHOR_GUARD_INTERVAL_MS);
+  // An unknown zone would make localDayAndMinute fall back to server-local time (UTC in
+  // the container): the weekday boundary would move to BJ 08:00 and Saturday 00:45–07:59
+  // would be banned as "Friday". Fall back to the default zone; init warns once.
+  const timezoneRaw =
+    (env.WINDOW_ANCHOR_GUARD_TIMEZONE ?? DEFAULT_TIMEZONE).trim() || DEFAULT_TIMEZONE;
+  const timezone = isValidTimeZone(timezoneRaw) ? timezoneRaw : DEFAULT_TIMEZONE;
   return {
     providers,
-    timezone: (env.WINDOW_ANCHOR_GUARD_TIMEZONE ?? DEFAULT_TIMEZONE).trim() || DEFAULT_TIMEZONE,
+    timezone,
     anchorMinute,
     releaseMinute,
     leadMinutes:
@@ -235,7 +272,10 @@ export function classifyAnchorPlan(input: {
   // Anchors for "today" in the guard timezone. The tick only runs inside the
   // action window (< 6h wide), so minute-offset arithmetic is exact even under
   // a DST jump elsewhere in the zone — the offsets re-resolve on every tick.
-  const releaseMs = nowMs + (releaseMinute - nowMinuteOfDay) * 60_000;
+  // releaseMs snaps to the minute (stable stored value across ticks, exact 05:55:00);
+  // anchorMs deliberately keeps nowMs's sub-minute part (see the module header).
+  const minuteStartMs = nowMs - (nowMs % 60_000);
+  const releaseMs = minuteStartMs + (releaseMinute - nowMinuteOfDay) * 60_000;
   const anchorMs = nowMs + (anchorMinute - nowMinuteOfDay) * 60_000;
   const nightStartMs = releaseMs - windowMs;
 
@@ -295,12 +335,60 @@ export function isInsideAnchorActionWindow(
   return nowMinuteOfDay >= Math.max(0, actionStart) && nowMinuteOfDay < config.anchorMinute;
 }
 
+/** Host-script file the morning verify reads for per-account ban start (✍️ lines). */
+const HOST_ANCHOR_LOG = "anchor-guard.log";
+
+/**
+ * One ban record in the host script's ✍️ line format (glm-anchor-guard.js morning()
+ * parses `^[<date> <time> BJ] ✍️ <name>（…已封至`). Timestamps are the guard
+ * timezone's local time; the label says BJ because the host parser is Beijing-bound.
+ */
+export function formatBanRecord(
+  nowMs: number,
+  timezone: string,
+  connectionLabel: string,
+  releaseIso: string,
+  previousUntilMs: number | null,
+  note: string
+): string {
+  const fmt = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+  const releaseMs = Date.parse(releaseIso);
+  const previous =
+    Number.isFinite(previousUntilMs) && (previousUntilMs as number) > nowMs
+      ? fmt.format(previousUntilMs as number).slice(11, 16)
+      : "无";
+  return (
+    `[${fmt.format(nowMs)} BJ] ✍️ ${connectionLabel}（windowAnchorGuard） 已封至 ` +
+    `${fmt.format(releaseMs).slice(11, 16)}（原 ${previous}）｜ ${note}`
+  );
+}
+
+/** Default ban-record sink: append to <dataDir>/anchor-guard.log. Never throws. */
+function recordBanLineDefault(line: string): void {
+  try {
+    appendFileSync(path.join(resolveDataDir(), HOST_ANCHOR_LOG), `${line}\n`);
+  } catch {
+    // Best-effort: the ban itself is already durable in the DB column.
+  }
+}
+
 interface GuardDeps {
   nowMs?: number;
   config?: WindowAnchorGuardConfig;
   loadConnections?: () => Promise<AnchorConnectionRow[]>;
   loadSnapshots?: () => Promise<AnchorSnapshotMap>;
   writeBlackout?: (connectionId: string, releaseIso: string) => Promise<boolean>;
+  /** Ban-record sink (host-script parity line); defaults to appending anchor-guard.log. */
+  recordBan?: (line: string) => void;
   dryRun?: boolean;
   logger?: { info?: (msg: string) => void; warn?: (msg: string) => void };
 }
@@ -382,7 +470,7 @@ export async function runWindowAnchorGuardTick(
   const { minute, day } = localDayAndMinute(nowMs, config.timezone);
   if (!isInsideAnchorActionWindow(minute, config)) return result;
   result.inWindow = true;
-  if (config.weekendPolicy === "skip" && (day === 0 || day === 6)) {
+  if (config.weekendPolicy === "skip" && isWeekendDay(day)) {
     result.weekendSkip = true;
     deps.logger?.info?.(
       `${LOG_PREFIX} weekend (local day=${day === 6 ? "Sat" : "Sun"}) — no blackout tonight`
@@ -435,6 +523,15 @@ export async function runWindowAnchorGuardTick(
     }
     // kind === "ban": inside [banFrom, release) — write unless already covered
     // (only extend, never shorten a longer live cooldown, whatever wrote it).
+    // From plan.fromMs only (idle accounts 00:55, R-in-danger accounts R−lead).
+    // Before #211 the tick ignored fromMs and banned idle accounts from the first
+    // in-window tick at 00:45.
+    if (nowMs < plan.fromMs) {
+      deps.logger?.info?.(
+        `${LOG_PREFIX} ${label} planned ban at ${new Date(plan.fromMs).toISOString()} — not yet (${plan.note})`
+      );
+      continue;
+    }
     if (nowMs >= plan.releaseMs) continue;
     const currentUntil = cooldownUntilMs(connection.rateLimitedUntil ?? "");
     if (Number.isFinite(currentUntil) && currentUntil >= plan.releaseMs) {
@@ -448,8 +545,16 @@ export async function runWindowAnchorGuardTick(
       continue;
     }
     try {
-      const written = await write(connection.id, new Date(plan.releaseMs).toISOString());
-      if (written) result.written += 1;
+      const releaseIso = new Date(plan.releaseMs).toISOString();
+      const written = await write(connection.id, releaseIso);
+      if (written) {
+        result.written += 1;
+        // Host-script parity: the shared anchor-guard.log is the morning verify's only
+        // evidence of who banned when — without this line it is blind to this guard.
+        (deps.recordBan ?? recordBanLineDefault)(
+          formatBanRecord(nowMs, config.timezone, label, releaseIso, currentUntil, plan.note)
+        );
+      }
       deps.logger?.info?.(
         `${LOG_PREFIX} ${label} planned blackout until ${new Date(plan.releaseMs).toISOString()} (${plan.note})` +
           (written ? "" : " — row already covered, no write")
@@ -478,6 +583,20 @@ export function initWindowAnchorGuardScheduler(): void {
   if (state.initialized || isWindowAnchorGuardDisabled()) return;
   state.initialized = true;
   const config = resolveWindowAnchorGuardConfig();
+  // Config typos must be visible: both would otherwise silently flip behaviour
+  // ("=1" would mean skip; a bad zone would move the weekday boundary).
+  const weekendsRaw = process.env.WINDOW_ANCHOR_GUARD_WEEKENDS;
+  if (!isKnownWeekendPolicy(weekendsRaw)) {
+    console.warn(
+      `${LOG_PREFIX} WINDOW_ANCHOR_GUARD_WEEKENDS=${JSON.stringify(weekendsRaw)} is not "skip" or "ban" — using "skip" (no weekend blackout)`
+    );
+  }
+  const timezoneRaw = (process.env.WINDOW_ANCHOR_GUARD_TIMEZONE ?? "").trim();
+  if (timezoneRaw && !isValidTimeZone(timezoneRaw)) {
+    console.warn(
+      `${LOG_PREFIX} WINDOW_ANCHOR_GUARD_TIMEZONE=${JSON.stringify(timezoneRaw)} is not a known IANA zone — using ${config.timezone}`
+    );
+  }
   if (config.providers.length === 0) {
     console.log(`${LOG_PREFIX} disabled — WINDOW_ANCHOR_GUARD_PROVIDERS is empty`);
     return;

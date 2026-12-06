@@ -368,6 +368,7 @@ const H = {
   claudeDefaults: "../../open-sse/executors/default/zaiGlm53ClaudeDefaults.ts",
   // #117④ proseResetTrust（nnd.52 第 2 项）与 #61④ maxTokens400Forensics（第 3 项）
   auth: "../../src/sse/services/auth.ts",
+  plannedBlackoutPreserve: "../../src/lib/usage/plannedBlackoutPreserve.ts",
   accountFallback: "../../open-sse/services/accountFallback.ts",
   base: "../../open-sse/executors/base.ts",
   proseTrust: "../../open-sse/services/proseResetTrust.ts",
@@ -405,6 +406,8 @@ const FORK_HOOKS: ReadonlyArray<{ id: number; slug: string; host: string; min?: 
   // #117④ 散文墙裁定：accountFallback.ts 的 antigravity 路径与 auth.ts 的模型锁调用点各一项（import＋调用行）
   { id: 117, slug: "antigravityWall", host: H.accountFallback, min: 2 },
   { id: 117, slug: "proseWallGate", host: H.auth, min: 2 },
+  // #211 成功路径保留计划封禁：auth.ts 的 clearAccountError（import＋钩子两处）
+  { id: 211, slug: "keepPlannedBlackout", host: H.auth, min: 2 },
   // #61④ 取证 warn：base.ts 的 import 与 hook（上游恢复调用之后）
   { id: 61, slug: "maxTokens400Forensics", host: H.base, min: 2 },
 ];
@@ -510,6 +513,11 @@ const SHAPES: ReadonlyArray<[host: string, pattern: RegExp, what: string]> = [
     /if \(!maxTokensCeilingRecovered\) \{\s*await warnUnparsedMaxTokensRejection\(\{[^}]*\}\);\s*\}/,
     "#61④ 取证 hook：受上游恢复旗标约束",
   ],
+  [
+    H.auth,
+    /rateLimitedUntil: keepPlannedBlackout\?\.rateLimitedUntil \?\? null,/,
+    "#211 成功路径保留计划封禁：clearAccountError 的 rateLimitedUntil 行不得回退成裸 null",
+  ],
 ];
 
 /** 新 fork 模块：文件、文件头、宿主 import 三件套。 */
@@ -576,6 +584,13 @@ const FORK_MODULES: ReadonlyArray<{
     header: /fork-module\(#61 maxTokens400Forensics\)/,
     host: H.base,
     importLine: /import \{ warnUnparsedMaxTokensRejection \} from "\.\/maxTokens400Forensics\.ts";/,
+  },
+  {
+    file: H.plannedBlackoutPreserve,
+    header: /fork-module\(#211 keepPlannedBlackout\)/,
+    host: H.auth,
+    importLine:
+      /import \{ keepPlannedBlackout as keepPlannedBlackoutFields \} from "@\/lib\/usage\/plannedBlackoutPreserve";/,
   },
 ];
 
