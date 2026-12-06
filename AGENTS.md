@@ -1,28 +1,28 @@
 # OmniRoute 生产运维指南（nnd fork）
 
-> 本仓是 cheaper-inference/OmniRoute 的生产 fork。上游代码贡献规范见 `UPSTREAM-GUIDE.md`。
+> 本仓是 cheaper-inference/OmniRoute 的生产 fork。上游代码贡献规范见上游各 release 分支自带的 `AGENTS.md`（展厅里 `git show release/v<版本>:AGENTS.md`）。
 > 本文件只放每次开工都该知道的事实；流程、清单、可复用步骤一律在 skill 里。
 
 ## 一仓两制：仓库拓扑与分区
 
-| 位置                       | 远端                                                                   | 用途                                                     |
-| -------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------- |
-| 主仓 `/home/nnd/OmniRoute` | `origin`＝github.com/cheaper-inference/OmniRoute（无 `upstream` 远端） | 上游展厅：只读参照、diff 基线，永远停最新上游 release    |
-| `rooms/<房间>`             | `fork`（GitHub fork，备份用）                                          | 二开车间：一任务一 worktree 一分支，nnd 补丁改码只在这里 |
-| `deploy/`                  | git.nndrobot.com:ai/code-gateways.git                                  | 运维后院：台账/skills/脚本/备份（独立 git 仓）           |
+| 位置                       | 远端                                                                   | 用途                                                                                                      |
+| -------------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| 主仓 `/home/nnd/OmniRoute` | `origin`＝github.com/cheaper-inference/OmniRoute（无 `upstream` 远端） | 上游展厅：只读参照、diff 基线，停在最近一次刷新到的上游 release（刷新时点的快照，上游分支此后会继续前进） |
+| `rooms/<房间>`             | `fork`（GitHub fork，备份用）                                          | 二开车间：一任务一 worktree 一分支，nnd 补丁改码只在这里                                                  |
+| `deploy/`                  | git.nndrobot.com:ai/code-gateways.git                                  | 运维后院：台账/skills/脚本/备份（独立 git 仓）                                                            |
 
 会话开工目录 `~/dev/omniroute`（指针房间：`showroom`/`rooms`/`ops`/`prod-env`（含密钥，仅导航）/`build`/`prod-data`），总工作区地图 `~/dev/AGENTS.md`。
 
 - **绝不在主仓工作区做二开提交。** 上游出新 release 后刷新展厅：`git checkout --no-track -b release/vX.Y.Z origin/release/vX.Y.Z`（勿设 origin 跟踪，防误推上游），本文件随身带走。
 - **cwd 铁律**：跨仓 git 一律显式 `git -C <绝对路径>`——裸 `git` 在 `deploy/` 里会误当主仓操作、在主仓会拿错分支。
-- **本文件是唯一权威地图**：改动＝主仓提交后覆盖同步到活跃 nnd 车间分支（车间只看见自己 worktree 里的快照）。建/查/拆车间走 `omniroute-dev`。
+- **本文件是唯一权威地图**：改动＝主仓提交后同步到二开车间（车间只看见自己 worktree 里的快照）。**活跃车间**＝当前在干活的 fork 车间：生产血脉车间 `git merge <主仓提交>`，其余用主仓版覆盖后提交；`fork-worktree new` 新建的车间自动带入；上游 PR 脚手架车间保持上游自己的 agent guide，不覆盖。建/查/拆车间走 `omniroute-dev`。
 
 ## 生产线
 
 - 生产 VPS 172.16.90.229，容器 `omniroute`，端口 20128。现役版本以 `docker ps` 实测为准——现役 **nnd.55**，回滚锚 nnd.54。
 - 切换脚本现行 `deploy/omniroute/scripts/nnd55-switch.sh`（由上一版派生，只改新旧 tag 与日志名，门禁逻辑不动）；容器参数 `--memory=16g --memory-swap=16g`。
 - 发版镜像 `omniroute:vX.Y.Z-nnd.N`：tag 前缀＝上游基线版本，229 本地构建。
-- 台账：补丁内容 `deploy/docs/155-source-fork-patches.md`，生产操作 `deploy/docs/060-production.md`（每笔必记）；上游化状态正源＝GitLab `ai/code-gateways` issues（`gw:omniroute` 标签）。
+- 台账：补丁内容 `deploy/omniroute/docs/155-source-fork-patches.md`，生产操作 `deploy/omniroute/docs/060-production.md`（每笔必记）；上游化状态正源＝GitLab `ai/code-gateways` issues（`gw:omniroute` 标签）。
 - 版本类事实（现役版/回滚锚/切换脚本/上线提交号）改动后必跑 `omniroute-dev` 的 `gw-release.py facts-check`。
 
 ## Skill 体系
