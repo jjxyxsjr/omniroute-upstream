@@ -19,8 +19,8 @@
 
 ## 生产线
 
-- 生产 VPS 172.16.90.229，容器 `omniroute`，端口 20128。现役版本以 `docker ps` 实测为准——现役 **nnd.55**，回滚锚 nnd.54。
-- 切换脚本现行 `deploy/omniroute/scripts/nnd55-switch.sh`（由上一版派生，只改新旧 tag 与日志名，门禁逻辑不动）；容器参数 `--memory=16g --memory-swap=16g`。
+- 生产 VPS 172.16.90.229，容器 `omniroute`，端口 20128。现役版本以 `docker ps` 实测为准——现役 **nnd.56**，回滚锚 nnd.55。
+- 切换脚本现行 `deploy/omniroute/scripts/nnd56-switch.sh`（由上一版派生，只改新旧 tag 与日志名，门禁逻辑不动）；容器参数 `--memory=16g --memory-swap=16g`。
 - 发版镜像 `omniroute:vX.Y.Z-nnd.N`：tag 前缀＝上游基线版本，229 本地构建。
 - 台账：补丁内容 `deploy/omniroute/docs/155-source-fork-patches.md`，生产操作 `deploy/omniroute/docs/060-production.md`（每笔必记）；上游化状态正源＝GitLab `ai/code-gateways` issues（`gw:omniroute` 标签）。
 - 版本类事实（现役版/回滚锚/切换脚本/上线提交号）改动后必跑 `omniroute-dev` 的 `gw-release.py facts-check`。
