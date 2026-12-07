@@ -8,10 +8,10 @@
 | 位置                       | 远端                                                                   | 用途                                                                                                      |
 | -------------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | 主仓 `/home/nnd/OmniRoute` | `origin`＝github.com/cheaper-inference/OmniRoute（无 `upstream` 远端） | 上游展厅：只读参照、diff 基线，停在最近一次刷新到的上游 release（刷新时点的快照，上游分支此后会继续前进） |
-| `rooms/<房间>`             | `fork`（GitHub fork，备份用）                                          | 二开车间：一任务一 worktree 一分支，nnd 补丁改码只在这里                                                  |
+| `worktrees/<房间>`         | `fork`（GitHub fork，备份用）                                          | 二开车间：一任务一 worktree 一分支，nnd 补丁改码只在这里                                                  |
 | `deploy/`                  | git.nndrobot.com:ai/code-gateways.git                                  | 运维后院：台账/skills/脚本/备份（独立 git 仓）                                                            |
 
-会话开工目录 `~/dev/omniroute`（指针房间：`showroom`/`rooms`/`ops`/`prod-env`（含密钥，仅导航）/`build`/`prod-data`），总工作区地图 `~/dev/AGENTS.md`。
+会话开工目录 `~/dev/omniroute`（指针房间：`upstream`（→主仓展厅，目录名；git 远端里刻意没有叫 upstream 的远端）／`worktrees`／`ops`／`prod-env`（含密钥，仅导航）／`build`／`prod-data`），总工作区地图 `~/dev/AGENTS.md`。
 
 - **绝不在主仓工作区做二开提交。** 上游出新 release 后刷新展厅：`git checkout --no-track -b release/vX.Y.Z origin/release/vX.Y.Z`（勿设 origin 跟踪，防误推上游），本文件随身带走。
 - **cwd 铁律**：跨仓 git 一律显式 `git -C <绝对路径>`——裸 `git` 在 `deploy/` 里会误当主仓操作、在主仓会拿错分支。
