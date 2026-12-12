@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "version": "3.8.56",
-  "providers": 477,
-  "providerReferenceTotal": 477,
-  "migrations": 271,
+  "providers": 479,
+  "providerReferenceTotal": 479,
+  "migrations": 272,
   "locales": 67,
   "routingStrategies": 22,
   "scoringFactors": 16,
@@ -13,7 +13,7 @@
     "functions": 72.02,
     "branches": 65.08
   },
-  "executors": 188,
+  "executors": 190,
   "oauthProviders": 33,
   "a2aSkills": 6,
   "cloudAgents": 4,
@@ -29,7 +29,7 @@
     "cliAgent": 11,
     "mcpTools": 110,
     "mcpScopes": 33,
-    "providers": 477,
+    "providers": 479,
     "freeForever": 56,
     "modePacks": [
       "ship-fast",
@@ -306,9 +306,19 @@
     "freeModels": 296,
     "freeAccessRows": 341,
     "freePublishedPools": 34,
-    "hasFreeProviders": 177,
-    "freeSearchProviders": 10,
-    "freeAudioProviders": 8,
+    "hasFreeProviders": 179,
+    "freeSearchProviders": {
+      "providers": 10,
+      "unit": "requests",
+      "quota": 103500
+    },
+    "freeAudioProviders": {
+      "providers": 8,
+      "unit": "native",
+      "quota": {
+        "credits": 30000
+      }
+    },
     "headlineSteadyLabel": "~135M",
     "headlineFirstLabel": "~266M",
     "rowSumLiveLabel": "~677M",
