@@ -22,7 +22,7 @@
 ## 生产线
 
 - 生产 VPS 172.16.90.229，容器 `omniroute`，端口 20128。现役版本以 `docker ps` 实测为准——现役 **nnd.56**，回滚锚 nnd.55。
-- 切换脚本现行 `ops-gateways/omniroute/scripts/nnd56-switch.sh`（由上一版派生，只改新旧 tag 与日志名，门禁逻辑不动）；容器参数 `--memory=16g --memory-swap=16g`。
+- 切换脚本现行 `ops-gateways/omniroute/scripts/nnd56-switch.sh`（由上一版派生，只改新旧 tag 与日志名，门禁逻辑不动）；容器参数 `--memory=16g --memory-swap=16g --memory-reservation=6g`（最后一项护住网关的页面缓存，#321）。
 - **容器由 systemd 单元 `omniroute.service` 托管**（2026-12-12 起，#298 A0）：前台 `docker run --rm`＋`Restart=always`——容器被删／崩溃后几秒内自动重拉并向企微测试群发通知。单元正源 `ops-gateways/omniroute/config/systemd/`（单元＋`image.env`，装在 `/etc/systemd/system/` 与 `/etc/omniroute/`）。现役镜像记在 `/etc/omniroute/image.env` 的 `IMAGE=` 行。**重启＝`sudo systemctl restart omniroute.service`，别再用 `docker stop/rm/run/restart` 动网关容器**（会和单元的重拉抢）；换镜像＝改 image.env 的 IMAGE 行再 restart，改容器参数＝改单元正源。
 - 发版镜像 `omniroute:vX.Y.Z-nnd.N`：tag 前缀＝上游基线版本，229 本地构建。
 - 台账：补丁内容 `ops-gateways/omniroute/docs/155-source-fork-patches.md`，生产操作 `ops-gateways/omniroute/docs/060-production.md`（每笔必记）；上游化状态正源＝GitLab `ai/code-gateways` issues（`gw:omniroute` 标签）。
