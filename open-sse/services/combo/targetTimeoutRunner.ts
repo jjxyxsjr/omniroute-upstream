@@ -205,10 +205,12 @@ interface FirstOutputGateParams {
   /** Hold the stream back while it carries only reasoning (see reasoningHoldback.ts). */
   reasoningHoldback?: ReasoningHoldbackRequest;
 }
+
 /**
  * Reasoning-holdback variant of the first-output wait: the stream is held until it carries
  * something other than reasoning, within the same remaining budget. A target abandoned during
  * reasoning is handed to the combo as a failed attempt, with its draft attached.
+ */
 async function holdReasoningUntilAnswer(
   params: FirstOutputGateParams,
   firstOutputBudgetMs: number
