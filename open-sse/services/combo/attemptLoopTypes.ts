@@ -15,7 +15,6 @@ import type { ResetWindowConfig } from "./quotaScoring.ts";
 import type { ReasoningCheckpoint } from "./reasoningCheckpoint.ts";
 import type { ResponseValidationConfig } from "./responseValidation.ts";
 import type { ApplyStickinessResult } from "./sessionStickiness.ts";
-import type { CacheAwareAttemptFailure } from "./cacheAwareRetry.ts";
 import type {
   ComboLike,
   ComboLogger,
@@ -74,13 +73,6 @@ export type AttemptLoopState = {
    * cooldowns (encoding-aware). Never persists past the attempt.
    */
   lastResortPass?: boolean;
-  /**
-   * nnd.50 (#111-④): upstream failure of the target the loop moved on from
-   * last — written by executeTargetAttempt, read by dispatchWithCooldownRetry at
-   * the next set-try to return to the warm connection first
-   * (cacheAwareRetry.ts). Undefined/null = nothing to return to.
-   */
-  lastAttemptFailure?: CacheAwareAttemptFailure | null;
   observeFailure(quotaExhausted: boolean, targetExecutionKey?: string): void;
   /**
    * Last result of a target the combo moved on from, returned when no later target
