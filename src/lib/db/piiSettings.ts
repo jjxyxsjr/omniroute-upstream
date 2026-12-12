@@ -13,6 +13,7 @@
  */
 
 import type { PiiCustomPattern } from "@/shared/utils/piiCustomPatterns";
+import { getPiiRuntimeSnapshot } from "@/lib/pii/piiRuntimeSnapshot"; // fork-hook(#118 piiSnapshot)
 import { getDbInstance } from "./core";
 
 const NAMESPACE = "pii_settings";
@@ -65,6 +66,13 @@ function readFromDb(db: ReturnType<typeof getDbInstance>): PiiSettings {
 }
 
 export function getPiiSettings(): PiiSettings {
+  // fork-hook(#118 piiSnapshot): a runtime snapshot takes the DB out of the
+  // picture; one without settings reads as "unreadable", like a failing query.
+  const snapshot = getPiiRuntimeSnapshot();
+  if (snapshot) {
+    if (!snapshot.settings) throw new Error("pii settings unavailable in the runtime snapshot");
+    return snapshot.settings;
+  }
   const db = getDbInstance();
   const now = Date.now();
   if (cache && cache.db === db && cache.expiresAt > now) return cache.value;

@@ -17,8 +17,11 @@ import { isFeatureFlagEnabled, resolveFeatureFlag } from "@/shared/utils/feature
 import { getPiiRuleConfig, type PiiRuleConfig } from "@/lib/pii/piiRuleConfig";
 import { recordPiiDetections } from "@/lib/pii/piiDetectionStats";
 import { buildGdprPopiaRules, precedingContext } from "@/shared/utils/piiPatterns";
+import { getPiiRuntimeSnapshot } from "@/lib/pii/piiRuntimeSnapshot"; // fork-hook(#118 piiSnapshot)
 
-const isEnabled = () => isFeatureFlagEnabled("PII_RESPONSE_SANITIZATION");
+// fork-hook(#118 piiSnapshot): under a runtime snapshot (the artifact worker) the switch comes from the parent, not the DB
+const isEnabled = () =>
+  getPiiRuntimeSnapshot()?.enabled ?? isFeatureFlagEnabled("PII_RESPONSE_SANITIZATION");
 
 /** Whether response PII sanitization is switched on (DB override > env > default). */
 export function isPiiSanitizationEnabled(): boolean {
@@ -28,6 +31,11 @@ const VALID_MODES = ["redact", "warn", "block", "off"] as const;
 type PiiMode = (typeof VALID_MODES)[number];
 
 const getMode = (): PiiMode => {
+  // fork-hook(#118 piiSnapshot): the parent already validated the snapshot's mode
+  const snapshot = getPiiRuntimeSnapshot();
+  if (snapshot && (VALID_MODES as readonly unknown[]).includes(snapshot.mode)) {
+    return snapshot.mode as PiiMode;
+  }
   const value = resolveFeatureFlag("PII_RESPONSE_SANITIZATION_MODE");
   if (value === "" || value === undefined || value === null) return "redact";
   if (String(value) === "false") return "off";

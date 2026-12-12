@@ -37,6 +37,8 @@ import {
   type CallLogArtifactWriteResult,
 } from "./callLogArtifacts.ts";
 import { aggregateChunkTiming, type ChunkTimingAggregates, type ChunkTimingSample } from "./chunkTimingStats.ts";
+// fork-hook(#118 piiSnapshotJob): the parent's resolved PII switches ride the job
+import { runWithPiiRuntimeSnapshot, type PiiRuntimeSnapshot } from "../pii/piiRuntimeSnapshot.ts";
 
 /**
  * nnd.42 ① (#212): sanitize the big bodies HERE, off the request-serving
@@ -74,6 +76,13 @@ type WriteRequest = {
    * walks the payload — the reply carries the scalars, never the list.
    */
   chunkTiming?: ChunkTimingSample | null;
+  /**
+   * nnd (#118 follow-up, #212): the parent's resolved PII switches, so the
+   * protect chain never boots the DB in this isolate (the worker is evicted
+   * after 30 s idle, and that boot re-ran `PRAGMA quick_check` each time).
+   * Absent = the chain resolves them itself, as before.
+   */
+  pii?: PiiRuntimeSnapshot | null;
   environment: {
     pipelineMaxSizeKb?: string;
     chatDebugFile?: string;
@@ -110,7 +119,10 @@ parentPort?.on("message", (request: WriteRequest) => {
     // The writer reads these options lazily; mirror the caller's per-write environment snapshot.
     applyWriteEnvironment(request.environment);
     // nnd.42 ①: sanitize raw bodies here (see protectArtifactBodiesInPlace).
-    protectArtifactBodiesInPlace(request.artifact);
+    // fork-hook(#118 piiSnapshotJob): with the parent's switches; without them the chain reads the DB itself.
+    if (request.pii)
+      runWithPiiRuntimeSnapshot(request.pii, () => protectArtifactBodiesInPlace(request.artifact));
+    else protectArtifactBodiesInPlace(request.artifact);
     // writeCallArtifact's legacy error includes filesystem paths. Keep worker failures generic.
     console.error = () => {};
     result = writeCallArtifact(request.artifact);

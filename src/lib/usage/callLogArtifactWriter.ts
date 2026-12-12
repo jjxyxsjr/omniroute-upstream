@@ -4,6 +4,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 
 import { resolveWritableDataDir } from "../dataPaths";
+// fork-hook(#118 piiSnapshotJob): the job carries the parent's resolved PII switches
+import { isPiiSanitizationEnabled, getPiiResponseMode } from "../piiSanitizer";
+import { getPiiSettings, type PiiSettings } from "../db/piiSettings";
+import { getExistingDbInstance } from "../db/singleton";
+import type { PiiRuntimeSnapshot } from "../pii/piiRuntimeSnapshot";
 
 import type { CallLogArtifact, CallLogArtifactWriteResult } from "./callLogArtifacts.ts";
 import type { ChunkTimingAggregates, ChunkTimingSample } from "./chunkTimingStats.ts";
@@ -163,6 +168,33 @@ function describeFailureDetail(detail: unknown): string {
   return String(detail ?? "unknown error");
 }
 
+/**
+ * nnd (#118 follow-up, #212): the worker sanitizes with the parent's view of
+ * the PII switches instead of booting the DB for it (see
+ * piiRuntimeSnapshot.ts). fork-hook(#118 piiSnapshotJob). Resolved per write,
+ * right before the job is posted, so the worker sees what the parent would
+ * have used for this row. undefined = "no snapshot" → the worker falls back to
+ * resolving them itself; it never means "mask nothing". That is also the case
+ * for a parent that does not hold the DB yet (a CLI-style host keeps its
+ * stdout for its own protocol): resolving here must never be the parent's
+ * first DB access.
+ */
+function resolvePiiRuntimeSnapshot(): PiiRuntimeSnapshot | undefined {
+  if (!getExistingDbInstance()) return undefined;
+  try {
+    if (!isPiiSanitizationEnabled()) return { enabled: false, mode: "off", settings: null };
+    let settings: PiiSettings | null = null;
+    try {
+      settings = getPiiSettings();
+    } catch {
+      settings = null;
+    }
+    return { enabled: true, mode: getPiiResponseMode(), settings };
+  } catch {
+    return undefined;
+  }
+}
+
 function failOpen(warn = false, detail?: unknown): void {
   if (warn) {
     warnRateLimited(`[callLogs] Call-log artifact worker failed: ${describeFailureDetail(detail)}`);
@@ -227,6 +259,7 @@ function pump(): void {
   clearIdleTimer();
   try {
     const current = ensureWorker();
+    const pii = resolvePiiRuntimeSnapshot();
     // Hold the process open until this write's reply arrives, even if the worker was idle.
     current.ref();
     current.postMessage({
@@ -234,6 +267,7 @@ function pump(): void {
       artifact: next.artifact,
       environment: next.environment,
       ...(next.chunkTiming ? { chunkTiming: next.chunkTiming } : {}),
+      ...(pii ? { pii } : {}),
     });
   } catch (err) {
     failOpen(true, err);
