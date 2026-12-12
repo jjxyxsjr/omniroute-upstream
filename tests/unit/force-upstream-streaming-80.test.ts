@@ -44,7 +44,7 @@ describe("#80 chatCore wiring source guards", () => {
   test("upstreamStream OR-chain carries the #80 condition", () => {
     assert.match(
       source,
-      /const upstreamStream =\s*stream \|\| isClaudeCodeCompatible \|\| providerRequiresStreaming \|\|\s*forceUpstreamStreaming \|\|\s*streamForFirstOutput;/
+      /const upstreamStream =\s+stream\s+\|\|\s+isClaudeCodeCompatible\s+\|\|\s+providerRequiresStreaming\s+\|\|\s+forceUpstreamStreaming\s+\|\|\s+streamForFirstOutput;/
     );
   });
 
@@ -72,13 +72,16 @@ describe("#80 chatCore wiring source guards", () => {
     // chatCore/executeProviderRequest.ts (upstream decomposition) — guard the
     // leaf instead; the semantic anchor (upstreamStream as the 3rd arg) is
     // unchanged.
+    // v3.8.56 merge: upstream wraps the response in a first-output observer and
+    // prettier splits the call across lines — anchor on the argument list
+    // (…, contentType, upstreamStream), not on the one-line layout.
     const leaf = readFileSync(
       new URL("../../open-sse/handlers/chatCore/executeProviderRequest.ts", import.meta.url),
       "utf8"
     );
     assert.match(
       leaf,
-      /readNonStreamingResponseBody\(\s*rawResult\.response,\s*contentType,\s*upstreamStream\s*\)/
+      /readNonStreamingResponseBody\((?:[^()]|\([^()]*\))*?contentType,\s*upstreamStream\s*\)/
     );
   });
 });

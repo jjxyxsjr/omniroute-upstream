@@ -265,7 +265,7 @@ test("wiring: resolveForceUpstreamStreaming imported and resolved in chatCore", 
   );
   assert.match(
     src,
-    /const upstreamStream =\s*stream \|\| isClaudeCodeCompatible \|\| providerRequiresStreaming \|\|\s*forceUpstreamStreaming \|\|\s*streamForFirstOutput;/,
+    /const upstreamStream =\s+stream\s+\|\|\s+isClaudeCodeCompatible\s+\|\|\s+providerRequiresStreaming\s+\|\|\s+forceUpstreamStreaming\s+\|\|\s+streamForFirstOutput;/,
     "upstreamStream OR 链不再携带 #80 条件——强制流化决策断线"
   );
 });
