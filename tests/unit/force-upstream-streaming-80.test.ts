@@ -44,7 +44,7 @@ describe("#80 chatCore wiring source guards", () => {
   test("upstreamStream OR-chain carries the #80 condition", () => {
     assert.match(
       source,
-      /const upstreamStream =\s*stream \|\| isClaudeCodeCompatible \|\| providerRequiresStreaming \|\|\s*forceUpstreamStreaming;/
+      /const upstreamStream =\s*stream \|\| isClaudeCodeCompatible \|\| providerRequiresStreaming \|\|\s*forceUpstreamStreaming \|\|\s*streamForFirstOutput;/
     );
   });
 
