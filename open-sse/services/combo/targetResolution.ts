@@ -76,7 +76,7 @@ import {
   expandProviderWildcardsInCollection,
 } from "./providerWildcard.ts";
 import { preScreenTargets, type PreScreenResult } from "./quotaStrategies.ts";
-import { incrementInflight, decrementInflight } from "./quotaShareInflight.ts";
+import { reserveInflight } from "./quotaShareInflight.ts";
 import { resolveAutoStrategyOrder, type ResolveAutoStrategyDeps } from "./resolveAutoStrategy.ts";
 import {
   MAX_RR_COUNTERS,
@@ -933,13 +933,7 @@ function buildWeightedExhaustionResponse(
 
 /** Reserve an in-flight slot for `connectionId`, returning its idempotent release. */
 function reserveInflightSlot(connectionId: string): () => void {
-  incrementInflight(connectionId);
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    decrementInflight(connectionId);
-  };
+  return reserveInflight(connectionId);
 }
 
 /**

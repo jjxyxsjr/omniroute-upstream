@@ -21,6 +21,7 @@ import { buildRecoveryHint } from "./combo/pinRecovery.ts";
 import { buildPlannedBlackoutResponse } from "./combo/plannedBlackoutGate.ts";
 import { comboScheduleGateResponse } from "./combo/comboScheduleGate.ts"; // iid 258 combo 时间窗（fail-open）
 import { buildTargetTimeoutRunner } from "./combo/targetTimeoutRunner.ts";
+import { resolveCandidateBudget } from "./combo/candidateBudget.ts";
 import { costKey, resolvePoolCosts } from "./combo/candidateCost.ts";
 import { getComboMetrics } from "./comboMetrics.ts";
 import { qualityScoreFor } from "./routing/index.ts";
@@ -37,7 +38,7 @@ import {
 } from "./comboConfig.ts";
 import { getModelTimeoutMs } from "../config/providerModels.ts";
 import { getRegistryEntry } from "../config/providerRegistry.ts";
-import { projectComboForEndpoint } from "./combo/endpointCapabilities.ts";
+import { projectComboChatOptions } from "./combo/endpointCapabilities.ts";
 
 import { getHiddenModelsByProvider } from "@/models";
 import { getHiddenChatModels } from "../../src/lib/hiddenChatModels";
@@ -841,27 +842,19 @@ function resolveRegistryDeclaredTimeoutMs(provider: string, modelStr: string): n
     : undefined;
 }
 
-/** Narrow a combo to its targets for the requested endpoint, or reject when none remain. */
-function projectComboChatOptions(
-  options: HandleComboChatOptions
-): HandleComboChatOptions | Response {
-  const endpoint = options.endpointCapability ?? "chat";
-  const projected = projectComboForEndpoint(options.combo, options.allCombos, endpoint);
-  if (options.combo.models.length > 0 && projected.combo.models.length === 0) {
-    return errorResponse(400, `Combo has no compatible targets for ${endpoint}`);
-  }
-  return { ...options, combo: projected.combo, allCombos: projected.allCombos };
-}
-
 /**
  * #10681 egress: every combo response carries the opaque trace id in an
  * `X-OmniRoute-Combo-Trace` header so a post-incident lookup of the ordered
  * per-target decisions is possible; the finalized summary is also emitted as
  * one metadata-only log line for durability across restarts.
  */
-export async function handleComboChat(requested: HandleComboChatOptions): Promise<Response> {
-  const options = projectComboChatOptions(requested);
-  if (options instanceof Response) return options;
+export async function handleComboChat(
+  requested: HandleComboChatOptions,
+  scheduleTime = Date.now()
+): Promise<Response> {
+  const projected = projectComboChatOptions(requested, scheduleTime);
+  if (projected instanceof Response) return projected;
+  const { options, hasScheduleExclusions } = projected;
   // iid 258 combo 时间窗开放控制：窗内诚实 429，任何上游调用之前；fail-open（见 comboScheduleGate.ts）。
   const scheduleGateResponse = await comboScheduleGateResponse(options.combo);
   if (scheduleGateResponse) return scheduleGateResponse;
@@ -876,7 +869,9 @@ export async function handleComboChat(requested: HandleComboChatOptions): Promis
   // stops as terminal for this invocation. Off, the combo runs exactly as before.
   // Custom JSON API nodes: a marked business response is final, never replayed elsewhere.
   const inner = (opts: HandleComboChatOptions) =>
-    runComboWithNoReplayLatch(opts, handleComboChatInner);
+    runComboWithNoReplayLatch(opts, (latchedOptions) =>
+      handleComboChatInner({ ...latchedOptions, scheduleTime, hasScheduleExclusions })
+    );
   const response = isProviderSafetyStopsEnabled()
     ? await runComboWithSafetyLatch(
         { ...options, invocationId: traceInvocationId },
@@ -915,11 +910,14 @@ async function handleComboChatInner({
   perTargetAdmission = null,
   deferContextOverflowWhenCompressible = false,
   compressionExclusions,
+  disableFallbackCompression = false,
   sourceFormat = null,
   endpointPath = null,
   requestHeaders = null,
   invocationId,
   endpointCapability = "chat",
+  scheduleTime = Date.now(),
+  hasScheduleExclusions = false,
 }: HandleComboChatOptions): Promise<Response> {
   hiddenModelsByProvider ??= await getHiddenChatModels();
   const handleSingleModel = withComboServiceTier(dispatchSingleModel, combo);
@@ -931,6 +929,8 @@ async function handleComboChatInner({
     universalHandoffConfig,
     effectiveSessionId,
     pinnedModel,
+    pinnedModelUsedAtMs,
+    pinnedModelSinceMs,
     clientRequestedStream,
     config: setupConfig,
     comboTargetTimeoutMs,
@@ -944,9 +944,12 @@ async function handleComboChatInner({
     reasoningTokenBufferEnabled,
   } = phaseComboSetup(comboCtx);
   body = comboCtx.body;
-  const hasAccountPreferences =
-    strategy === "auto" && Object.keys(parseAutoConfig(combo, []).accountPreferences).length > 0;
-  const config = accountPreferenceAttemptConfig(setupConfig, hasAccountPreferences);
+  const autoConfig = strategy === "auto" ? parseAutoConfig(combo, []) : null;
+  const hasAccountPreferences = Object.keys(autoConfig?.accountPreferences ?? {}).length > 0;
+  const config = accountPreferenceAttemptConfig(
+    disableFallbackCompression ? { ...setupConfig, fallbackCompressionMode: "off" } : setupConfig,
+    hasAccountPreferences
+  );
 
   // #10681: opaque per-invocation decision trace (safe routing metadata only).
   const traceInvocationId = invocationId ?? createInvocationId();
@@ -992,6 +995,8 @@ async function handleComboChatInner({
       body,
       combo,
       pinnedModel,
+      pinnedModelUsedAtMs,
+      pinnedModelSinceMs,
       allCombos,
       config,
       clientRequestedStream,
@@ -999,6 +1004,7 @@ async function handleComboChatInner({
       log,
       hiddenModelsByProvider,
       preContentTransportRecovery: resilienceSettings.streamRecovery.enabled === true,
+      enforceComboMembership: hasScheduleExclusions,
       signal,
     });
     if (pinnedDispatch) return pinnedDispatch;
@@ -1028,7 +1034,11 @@ async function handleComboChatInner({
     sourceFormat,
     endpointPath,
     requestHeaders,
-    runCombo: (nestedOptions) => handleComboChat({ ...nestedOptions, endpointCapability }),
+    runCombo: (nestedOptions) =>
+      handleComboChat(
+        { ...nestedOptions, endpointCapability, disableFallbackCompression },
+        scheduleTime
+      ),
   });
   if (fusionDispatch) return fusionDispatch;
 
@@ -1040,6 +1050,7 @@ async function handleComboChatInner({
     body.stream === true && isProviderSafetyStopsEnabled()
       ? createChaosHeaderBarrier(handleSingleModelWithTimeout, perTargetAdmission, signal)
       : null;
+  const chaosBudget = autoConfig && resolveCandidateBudget(autoConfig, relayOptions);
   const chaosDispatch = hasAccountPreferences
     ? null
     : dispatchChaosFromCombo({
@@ -1052,6 +1063,8 @@ async function handleComboChatInner({
         ).map((target) => target.modelStr),
         comboName: combo.name,
         body,
+        strictBudgetCap:
+          chaosBudget?.budgetFallback === "strict" ? chaosBudget.budgetCap : undefined,
         handleSingleModel: chaosHeaders?.handleSingleModel ?? handleSingleModelWithTimeout,
         log,
         perTargetAdmission: chaosHeaders?.perTargetAdmission ?? perTargetAdmission,
@@ -1101,7 +1114,11 @@ async function handleComboChatInner({
     sourceFormat,
     endpointPath,
     requestHeaders,
-    runCombo: (nestedOptions) => handleComboChat({ ...nestedOptions, endpointCapability }),
+    runCombo: (nestedOptions) =>
+      handleComboChat(
+        { ...nestedOptions, endpointCapability, disableFallbackCompression },
+        scheduleTime
+      ),
   });
   if (runtimeUnitDispatch) return runtimeUnitDispatch;
 
@@ -1150,6 +1167,7 @@ async function handleComboChatInner({
       relayOptions,
       perTargetAdmission,
       heldAttempt,
+      scheduleTime,
     });
     return resolveHeldTruncatedResponse(heldAttempt, roundRobinResponse);
   }
@@ -1357,7 +1375,7 @@ async function handleComboChatInner({
       combo,
       config,
       body,
-      resolveShadowTargets(combo, config, allCombos, hiddenModelsByProvider),
+      resolveShadowTargets(combo, config, allCombos, hiddenModelsByProvider, scheduleTime),
       handleSingleModel,
       isModelAvailable,
       strategy,

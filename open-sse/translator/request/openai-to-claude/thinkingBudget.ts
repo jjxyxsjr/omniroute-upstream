@@ -1,5 +1,6 @@
 import { capMaxOutputTokens } from "../../../../src/lib/modelCapabilities.ts";
 import { getLearnedMaxTokensCap } from "../../../services/learnedMaxTokensCaps.ts";
+import { PROVIDER_MAX_TOKENS } from "../../../config/constants.ts";
 
 // Anthropic constraints for the thinking + max_tokens contract:
 //   - thinking.budget_tokens must be >= 1024 when thinking is enabled
@@ -9,19 +10,27 @@ const MIN_CLAUDE_THINKING_BUDGET = 1024;
 const MIN_RESPONSE_ROOM = 1024;
 
 function safeCapMaxOutputTokens(model: string, provider?: string | null): number | null {
+  let cap: number | null = null;
   try {
-    const cap = capMaxOutputTokens(provider ? { provider, model } : model);
-    if (typeof cap === "number" && cap > 0) return cap;
+    const modelCap = capMaxOutputTokens(provider ? { provider, model } : model);
+    cap = typeof modelCap === "number" && modelCap > 0 ? modelCap : null;
   } catch {
-    // fall through to the learned-cap fallback below
+    cap = null;
   }
   // nnd.24 ④ (2026-09-11 谭婧琳 复发): custom anthropic-compatible nodes resolve
   // NO registry/spec cap, so the composed `room + budget` went out unbounded
   // (8192 + 170394 = 178586 vs Ark's 131072). Once ANY upstream 400 taught us
   // the ceiling (#54 learnedMaxTokensCaps), honor it HERE so the composition
   // clamps itself instead of re-sending oversized bodies every request.
-  const learned = getLearnedMaxTokensCap(provider, model);
-  return learned !== null && learned > 0 ? learned : null;
+  if (cap === null) {
+    const learned = getLearnedMaxTokensCap(provider, model);
+    cap = learned !== null && learned > 0 ? learned : null;
+  }
+  // chatCore clamps max_tokens to the provider's API cap after translation (#711), so the
+  // budget has to be sized against that ceiling too, or budget_tokens ends up >= max_tokens.
+  const providerCap = provider ? PROVIDER_MAX_TOKENS[provider] : undefined;
+  if (providerCap === undefined) return cap;
+  return cap === null ? providerCap : Math.min(cap, providerCap);
 }
 
 /**
