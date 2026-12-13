@@ -10,9 +10,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { createConnectionTestDebounce, resolveConnectionTestDebounceMs } = await import(
-  "../../src/lib/connectionTestDebounce.ts"
-);
+const { createConnectionTestDebounce, resolveConnectionTestDebounceMs } =
+  await import("../../src/lib/connectionTestDebounce.ts");
 
 test("017 returns the cached result inside the window and does not slide it forward", () => {
   let now = 1_000_000;
@@ -89,4 +88,81 @@ test("3-a resolveConnectionTestDebounceMs defaults to 360s and keeps the knob se
   assert.equal(resolveConnectionTestDebounceMs({ OMNIROUTE_TEST_DEBOUNCE_MS: "-5" }), 360_000);
   assert.equal(resolveConnectionTestDebounceMs({ OMNIROUTE_TEST_DEBOUNCE_MS: "0" }), 0);
   assert.equal(resolveConnectionTestDebounceMs({ OMNIROUTE_TEST_DEBOUNCE_MS: "600000" }), 600_000);
+});
+
+/**
+ * #98 × upstream v3.8.56 — an inconclusive probe reports valid:true (HTTP 400 on the
+ * Antigravity model-surface probe: auth accepted, credential unproven). Recorded as a
+ * success it was replayed for the whole window, so the unforced probes that clear the
+ * verification link and the routing pause on a conclusive pass never ran.
+ */
+test("#98 an inconclusive result is not replayed as a success; a conclusive one still is", async () => {
+  const providersDb = await import("../../src/lib/db/providers.ts");
+  const { testSingleConnection } = await import("../../src/app/api/providers/[id]/test/route.ts");
+  type ProbeResult = {
+    valid?: boolean;
+    debounced?: boolean;
+    diagnosis?: { code?: string } | null;
+  };
+  const LINK = "https://accounts.google.com/v3/signin/continue?plt=debounce-unit";
+  const conn = (await providersDb.createProviderConnection({
+    provider: "antigravity",
+    authType: "oauth",
+    accessToken: "access-token",
+    refreshToken: "refresh-token",
+    expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    email: `ag-debounce-${Math.random().toString(36).slice(2)}@example.com`,
+    isActive: true,
+    testStatus: "active",
+    providerSpecificData: { projectId: "proj-1" },
+  })) as { id: string };
+  await providersDb.updateProviderConnection(conn.id, {
+    providerSpecificData: { projectId: "proj-1", verificationUrl: LINK, verificationAt: "x" },
+  });
+
+  let upstreamCalls = 0;
+  let status = 400;
+  let body = '{"error":{"message":"Model probe failed"}}';
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    upstreamCalls += 1;
+    return new Response(body, { status, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+
+  try {
+    const inconclusive = (await testSingleConnection(conn.id)) as ProbeResult;
+    assert.equal(inconclusive.valid, true, "precondition: an inconclusive probe reports valid");
+    assert.equal(inconclusive.diagnosis?.code, "probe_inconclusive");
+
+    status = 200;
+    body = 'data: {"response":{"candidates":[]}}\n\n';
+    const beforeVerified = upstreamCalls;
+    const verified = (await testSingleConnection(conn.id)) as ProbeResult;
+    assert.ok(upstreamCalls > beforeVerified, "the unforced probe after an inconclusive one runs");
+    assert.notEqual(verified.debounced, true, "the inconclusive result was not replayed");
+    assert.equal(verified.valid, true);
+    const row = (await providersDb.getProviderConnectionById(conn.id)) as {
+      providerSpecificData?: Record<string, unknown>;
+    };
+    assert.equal(
+      row.providerSpecificData?.verificationUrl,
+      undefined,
+      "a conclusive pass clears the verification link"
+    );
+
+    const beforeReplay = upstreamCalls;
+    const replay = (await testSingleConnection(conn.id)) as ProbeResult;
+    assert.equal(upstreamCalls, beforeReplay, "a conclusive success is still debounced");
+    assert.equal(replay.debounced, true);
+    assert.equal(replay.valid, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test.after(async () => {
+  const { flushProxyLogsSync } = await import("../../src/lib/proxyLogger.ts");
+  const core = await import("../../src/lib/db/core.ts");
+  flushProxyLogsSync();
+  core.resetDbInstance();
 });

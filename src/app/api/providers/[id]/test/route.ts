@@ -1226,7 +1226,11 @@ async function runConnectionTest(
  * window the previous completed result is replayed (debounced: true) with no
  * upstream call, no DB health mutation, and no call_logs write. The scheduler
  * and the operator's Test button pass forceRefresh to always run a real
- * probe. Only completed tests (testedAt set) are cached.
+ * probe. Only completed tests (testedAt set) are cached. An inconclusive
+ * probe result (valid:true + "credential validity is inconclusive" warning)
+ * is never cached: it proves nothing about the credential, and replaying it
+ * would hold the Antigravity verification link and routing pause until the
+ * window expired.
  */
 export async function testSingleConnection(
   connectionId: string,
@@ -1240,7 +1244,13 @@ export async function testSingleConnection(
   }
   const result = await runConnectionTest(connectionId, validationModelId, options);
   if (result && typeof result === "object" && (result as { testedAt?: unknown }).testedAt) {
-    debounce.record(connectionId, result, (result as { valid?: unknown }).valid !== true);
+    // fork-hook(#98 inconclusiveNotCached): an inconclusive probe reports valid:true
+    // without proving the credential. Recorded, it would be replayed as a success for
+    // the whole window, so the unforced probes that clear the Antigravity verification
+    // link and routing pause on a conclusive pass would never run.
+    if (!isCredentialProbeInconclusive(result as { valid?: boolean; warning?: unknown })) {
+      debounce.record(connectionId, result, (result as { valid?: unknown }).valid !== true);
+    }
   }
   return result;
 }
