@@ -160,7 +160,7 @@ test("system image part becomes a text placeholder when folding roles", () => {
     { role: "user", content: [{ type: "text", text: "What does it show?" }] },
   ];
 
-  const result = normalizeSystemRole(messages, "glm", "glm-4.6v");
+  const result = normalizeSystemRole(messages, "glm", "glm-4.6");
 
   assert.deepEqual(result, [
     {
@@ -183,7 +183,7 @@ test("input_image with a string URL uses the same image placeholder", () => {
     { role: "user", content: [{ type: "text", text: "Describe it" }] },
   ];
 
-  const result = normalizeSystemRole(messages, "glm", "glm-4.6v") as Array<{
+  const result = normalizeSystemRole(messages, "glm", "glm-4.6") as Array<{
     role: string;
     content: string;
   }>;
@@ -203,7 +203,7 @@ test("image part without a URL yields the bare image placeholder", () => {
     { role: "user", content: [{ type: "text", text: "Describe it" }] },
   ];
 
-  const result = normalizeSystemRole(messages, "glm", "glm-4.6v") as Array<{
+  const result = normalizeSystemRole(messages, "glm", "glm-4.6") as Array<{
     role: string;
     content: string;
   }>;
@@ -225,7 +225,7 @@ test("system image placeholder matches the Responses input sanitizer format", ()
     { role: "user", content: [{ type: "text", text: "What does it show?" }] },
   ];
 
-  const folded = normalizeSystemRole(messages, "glm", "glm-4.6v") as Array<{
+  const folded = normalizeSystemRole(messages, "glm", "glm-4.6") as Array<{
     role: string;
     content: string;
   }>;
@@ -254,7 +254,7 @@ test("inline data-URI system image folds as the bare placeholder without the bas
   ];
 
   for (const [provider, model] of [
-    ["glm", "glm-4.6v"],
+    ["glm", "glm-4.6"],
     ["openai", "ernie-4.0"],
   ]) {
     const result = normalizeSystemRole(messages, provider, model) as Array<{
@@ -283,12 +283,44 @@ test("non-image non-text system part becomes a type placeholder", () => {
     { role: "user", content: [{ type: "text", text: "go" }] },
   ];
 
-  const result = normalizeSystemRole(messages, "glm", "glm-4.6v") as Array<{
+  const result = normalizeSystemRole(messages, "glm", "glm-4.6") as Array<{
     role: string;
     content: string;
   }>;
 
   assert.ok(result[0].content.includes("[audio]"));
+});
+
+// 009: the GLM vision models (glm-4.5v / glm-4.6v) accept a native system message on
+// the modern Zhipu endpoints. Folding would turn the system image part into a text
+// placeholder and the model would never see the image, so they are exempt from the
+// fold that the tests above pin for the rest of the 4.x family.
+test("normalizeSystemRole keeps the system message and its image parts for GLM vision models", () => {
+  const messages = [
+    {
+      role: "system",
+      content: [
+        { type: "text", text: "Describe this image" },
+        { type: "image_url", image_url: { url: "https://example.test/diagram.png" } },
+      ],
+    },
+    { role: "user", content: [{ type: "text", text: "What does it show?" }] },
+  ];
+
+  for (const model of ["glm-4.5v", "glm-4.6v"]) {
+    const result = normalizeSystemRole(messages, "glm", model) as Array<{
+      role: string;
+      content: unknown;
+    }>;
+    assert.equal(result[0].role, "system", `${model}: the system message is not folded`);
+    assert.deepEqual(
+      result[0].content,
+      messages[0].content,
+      `${model}: the image part survives on the system message`
+    );
+    assert.deepEqual(result[1], messages[1], `${model}: the user turn is untouched`);
+    assert.ok(!JSON.stringify(result).includes("[Image"), `${model}: no text placeholder`);
+  }
 });
 
 test("normalizeSystemRole treats ZenMux z-ai/glm models as GLM even with vendor prefix", () => {
