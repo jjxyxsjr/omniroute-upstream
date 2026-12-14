@@ -173,6 +173,20 @@ test("cleanupExpiredLogs honors the dashboard usageHistory retention when env is
 });
 
 test("cleanupExpiredLogs enforces row count limits", async () => {
+  // These rows carry no artifact, so with the artifact-retention split (#328) on
+  // they are metadata-only and exempt from the row cap. This test pins the legacy
+  // trim contract, so the split is switched off for it.
+  const savedArtifactRetention = process.env.CALL_LOG_ARTIFACT_RETENTION_DAYS;
+  process.env.CALL_LOG_ARTIFACT_RETENTION_DAYS = "0";
+  try {
+    await enforceRowCountLimits();
+  } finally {
+    if (savedArtifactRetention === undefined) delete process.env.CALL_LOG_ARTIFACT_RETENTION_DAYS;
+    else process.env.CALL_LOG_ARTIFACT_RETENTION_DAYS = savedArtifactRetention;
+  }
+});
+
+async function enforceRowCountLimits() {
   compliance.initAuditLog();
   const db = core.getDbInstance();
 
@@ -215,7 +229,7 @@ test("cleanupExpiredLogs enforces row count limits", async () => {
 
   assert.equal((db.prepare("SELECT COUNT(*) AS cnt FROM call_logs").get() as any).cnt, 5);
   assert.equal((db.prepare("SELECT COUNT(*) AS cnt FROM proxy_logs").get() as any).cnt, 5);
-});
+}
 
 test("getCallLogsTableMaxRows returns configured value", async () => {
   const { getCallLogsTableMaxRows, getProxyLogsTableMaxRows } =

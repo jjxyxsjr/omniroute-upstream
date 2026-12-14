@@ -4,6 +4,12 @@
  * Extracted from callLogs.ts (#8249/#10125 file-size gate) — deletion of expired/overflow
  * rows, orphan artifact scanning, and the throttled rotation scheduler. Pure extraction, no
  * behavior change: callLogs.ts re-exports these symbols so existing importers are unaffected.
+ *
+ * Artifact-retention split (GitLab #328): when CALL_LOG_ARTIFACT_RETENTION_DAYS > 0, a row
+ * past that age is downsized to metadata-only (artifact file deleted, `detail_state='missing'`,
+ * artifact columns cleared) while the row itself lives until the dashboard retention; the row
+ * cap then counts only rows that still carry an artifact. `0` restores the legacy behavior
+ * where the cap and the retention delete rows (bodies included) outright.
  */
 
 import fs from "node:fs";
@@ -11,12 +17,19 @@ import path from "node:path";
 import { getDbInstance } from "../db/core";
 import { expirePendingCallLogDetails } from "../db/callLogDetails";
 import {
+  countCallLogArtifactRows,
   findReferencedArtifacts,
+  selectCallLogArtifactIdsBefore,
   selectCallLogIdsBefore,
+  selectOldestCallLogArtifactIds,
   selectOverflowArtifactPaths,
 } from "./callLogsBoundedQueries";
 import { getCallLogsDir, deleteCallArtifact, type CallLogDetailState } from "./callLogArtifacts";
-import { getCallLogMaxEntries, getCallLogsTableMaxRows } from "../logEnv";
+import {
+  getCallLogArtifactRetentionDays,
+  getCallLogMaxEntries,
+  getCallLogsTableMaxRows,
+} from "../logEnv";
 import { resolveCallLogRetentionDays } from "./callLogRetention";
 import { isSqlitePagerCorruptError, notePagerCorruption } from "../db/healthCheck";
 
@@ -29,6 +42,16 @@ let callLogRotateScheduled = false;
 
 export type DeleteResult = {
   deletedRows: number;
+  deletedArtifacts: number;
+};
+
+/**
+ * Result of an artifact-eviction pass: rows downsized to metadata-only (the row
+ * itself survives) and artifact files actually removed from disk (a subset of
+ * the evictions — a row whose file was already gone still counts as evicted).
+ */
+export type EvictResult = {
+  evictedRows: number;
   deletedArtifacts: number;
 };
 
@@ -93,6 +116,91 @@ function deleteCallLogRowsByIds(ids: string[]): DeleteResult {
     deletedRows,
     deletedArtifacts,
   };
+}
+
+/**
+ * Artifact-retention split (GitLab #328): downsize the given rows to
+ * metadata-only — delete the artifact file, then flip the row to
+ * `detail_state='missing'` and clear the artifact columns, exactly the shape
+ * the file-overflow cleaner (`takeOverflowArtifactSlot`) already leaves rows
+ * in, so the read path needs no new handling. The ROW IS KEPT: bodies age out
+ * at their own retention while the metadata lives until the dashboard
+ * retention deletes the row.
+ *
+ * The file is removed before the row is cleared (same order as
+ * `takeOverflowArtifactSlot`): a crash in between leaves a row pointing at a
+ * missing file — rendered "missing" by the read path and freed by the next
+ * eviction pass — whereas the reverse order would briefly orphan a live file
+ * for the orphan sweeper.
+ */
+function evictCallLogArtifactsByIds(ids: string[]): EvictResult {
+  let evictedRows = 0;
+  let deletedArtifacts = 0;
+  if (ids.length === 0) return { evictedRows, deletedArtifacts };
+
+  const db = getDbInstance();
+  const baseDir = getCallLogsDir();
+
+  for (let i = 0; i < ids.length; i += DELETE_ID_CHUNK_SIZE) {
+    const chunk = ids.slice(i, i + DELETE_ID_CHUNK_SIZE);
+    const placeholders = chunk.map(() => "?").join(", ");
+    const rows = db
+      .prepare(`SELECT id, artifact_relpath FROM call_logs WHERE id IN (${placeholders})`)
+      .all(...chunk) as Array<{ id: string; artifact_relpath: string | null }>;
+
+    const clearableIds: string[] = [];
+    for (const row of rows) {
+      if (!row.artifact_relpath) continue; // already metadata-only (raced pass)
+      if (deleteCallArtifact(row.artifact_relpath, baseDir)) {
+        deletedArtifacts++;
+        clearableIds.push(row.id);
+      } else if (!baseDir || !fs.existsSync(path.join(baseDir, row.artifact_relpath))) {
+        // Reference without a file: free it like takeOverflowArtifactSlot does,
+        // so later passes keep making progress instead of stalling on it.
+        clearableIds.push(row.id);
+      }
+      // else: the file is still there but the unlink failed — retry next pass.
+    }
+
+    for (let j = 0; j < clearableIds.length; j += DELETE_ID_CHUNK_SIZE) {
+      const clearChunk = clearableIds.slice(j, j + DELETE_ID_CHUNK_SIZE);
+      const clearPlaceholders = clearChunk.map(() => "?").join(", ");
+      const result = db
+        .prepare(
+          `UPDATE call_logs
+           SET detail_state = 'missing',
+               artifact_relpath = NULL,
+               artifact_size_bytes = NULL,
+               artifact_sha256 = NULL
+           WHERE id IN (${clearPlaceholders})`
+        )
+        .run(...clearChunk);
+      evictedRows += result.changes;
+    }
+  }
+
+  return { evictedRows, deletedArtifacts };
+}
+
+/**
+ * Downsize every artifact-bearing row older than `cutoff` to metadata-only
+ * (bounded per pass). Returns the eviction counts; no rows are deleted.
+ */
+export function evictCallLogArtifactsBefore(
+  cutoff: string,
+  maxDeletes = Number.POSITIVE_INFINITY
+): EvictResult {
+  let evictedRows = 0;
+  let deletedArtifacts = 0;
+  while (evictedRows < maxDeletes) {
+    const ids = selectCallLogArtifactIdsBefore(cutoff, Math.min(5000, maxDeletes - evictedRows));
+    if (ids.length === 0) break;
+    const result = evictCallLogArtifactsByIds(ids);
+    evictedRows += result.evictedRows;
+    deletedArtifacts += result.deletedArtifacts;
+    if (result.evictedRows === 0) break;
+  }
+  return { evictedRows, deletedArtifacts };
 }
 
 type OrphanScanCursor = {
@@ -284,12 +392,78 @@ export function deleteCallLogsBefore(
   return { deletedRows, deletedArtifacts };
 }
 
+/**
+ * Split-mode row cap (GitLab #328): the cap counts only rows that still carry
+ * an artifact, and sheds overflow by downsizing the OLDEST artifact rows (file
+ * deleted, row kept as metadata) — never by deleting rows. Metadata-only rows
+ * cost ~1.3KB each and are bounded by the retention cutoff instead, so the
+ * body window and the metadata window are decoupled: raising the row cap no
+ * longer drags the bodies along with it, and the cap no longer silently
+ * shortens the configured metadata retention.
+ */
+// Throttled signal for the one failure mode the split cannot remove: at very
+// high traffic the artifact-bearing population itself can exceed the row cap
+// (e.g. 113k seven-day bodies vs a 100k cap), and then the cap — not
+// CALL_LOG_ARTIFACT_RETENTION_DAYS — starts trimming bodies. Without this line
+// that shortening is invisible, which is exactly how the pre-split cap ate the
+// 90-day retention down to 6 days unnoticed. Same throttle pattern as the
+// low-disk warning in callLogArtifacts.ts.
+const ARTIFACT_CAP_WARNING_THROTTLE_MS = 10 * 60_000;
+let lastArtifactCapWarningAt = 0;
+
+/** Test hook: clear the cap-warning throttle so a suite can assert the warning. */
+export function resetCallLogCapWarningForTest(): void {
+  lastArtifactCapWarningAt = 0;
+}
+
+function trimCallLogArtifactsToMaxRows(maxRows: number, maxDeletes: number): DeleteResult {
+  let evictedRows = 0;
+  let deletedArtifacts = 0;
+
+  while (evictedRows < maxDeletes) {
+    const artifactRows = countCallLogArtifactRows();
+    if (artifactRows <= maxRows) break;
+
+    const toEvict = Math.min(artifactRows - maxRows, 5000, maxDeletes - evictedRows);
+    const ids = selectOldestCallLogArtifactIds(toEvict);
+    if (ids.length === 0) break;
+    const result = evictCallLogArtifactsByIds(ids);
+    evictedRows += result.evictedRows;
+    deletedArtifacts += result.deletedArtifacts;
+    if (result.evictedRows === 0) break;
+  }
+
+  if (evictedRows > 0) {
+    const now = Date.now();
+    if (now - lastArtifactCapWarningAt > ARTIFACT_CAP_WARNING_THROTTLE_MS) {
+      lastArtifactCapWarningAt = now;
+      console.warn(
+        `[callLogs] Row cap ${maxRows} reached by rows still carrying artifacts: ` +
+          `downsized ${evictedRows} oldest artifact(s) to metadata-only. The body window is ` +
+          `cap-bound, not only retention-bound — raise CALL_LOGS_TABLE_MAX_ROWS or lower ` +
+          `CALL_LOG_ARTIFACT_RETENTION_DAYS if this keeps happening.`
+      );
+    }
+  }
+
+  // No rows are deleted in split mode; the eviction is reported through
+  // deletedArtifacts so existing DeleteResult consumers keep compiling.
+  return { deletedRows: 0, deletedArtifacts };
+}
+
 export function trimCallLogsToMaxRows(
   maxRows = getCallLogsTableMaxRows(),
   maxDeletes = Number.POSITIVE_INFINITY
 ) {
   if (!Number.isInteger(maxRows) || maxRows < 1 || maxDeletes <= 0) {
     return { deletedRows: 0, deletedArtifacts: 0 };
+  }
+
+  // CALL_LOG_ARTIFACT_RETENTION_DAYS=0 disables the metadata/body split:
+  // exact legacy behavior — the cap counts every row and deletes the oldest
+  // rows (bodies included) outright.
+  if (getCallLogArtifactRetentionDays() > 0) {
+    return trimCallLogArtifactsToMaxRows(maxRows, maxDeletes);
   }
 
   const db = getDbInstance();
@@ -350,6 +524,16 @@ export function rotateCallLogs() {
     // deadline passes, the write can no longer publish, so make it terminal 'missing'.
     expirePendingCallLogDetails(getDbInstance());
     deleteCallLogsBefore(cutoff, CALL_LOG_ROTATE_BATCH_SIZE);
+    // Artifact-retention split (#328): bodies age out on their own clock while
+    // the metadata rows live on until the retention cutoff above. Runs before
+    // the row cap so the cap counts the already-downsized population.
+    const artifactRetentionDays = getCallLogArtifactRetentionDays();
+    if (artifactRetentionDays > 0) {
+      const artifactCutoff = new Date(
+        Date.now() - artifactRetentionDays * 24 * 60 * 60 * 1000
+      ).toISOString();
+      evictCallLogArtifactsBefore(artifactCutoff, CALL_LOG_ROTATE_BATCH_SIZE);
+    }
     trimCallLogsToMaxRows(getCallLogsTableMaxRows(), CALL_LOG_ROTATE_BATCH_SIZE);
     cleanupOverflowCallLogFiles(logsDir, getCallLogMaxEntries(), CALL_LOG_ROTATE_BATCH_SIZE);
     cleanupOrphanCallLogFiles(logsDir, {
