@@ -291,6 +291,9 @@ export const comboRuntimeConfigSchema = z
     resetAwareTieBandPercent: z.coerce.number().min(0).max(100).optional(),
     resetAwareExhaustionGuardPercent: z.coerce.number().min(0).max(100).optional(),
     resetAwareNoQuotaFloor: z.coerce.number().min(0).max(1).optional(),
+    // false: members without a quota reading keep declaration order inside the
+    // reset-aware tie band instead of joining the rotation.
+    resetAwareRotateNoQuotaTies: z.boolean().optional(),
     quotaWeightedFloorPercent: z.coerce.number().min(0).max(100).optional(),
     quotaWeightedScoring: z.enum(["leftover", "pace"]).optional(),
     resetAwareQuotaCacheTtlMs: z.coerce.number().int().min(0).max(300_000).optional(),
