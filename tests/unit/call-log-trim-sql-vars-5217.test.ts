@@ -19,6 +19,11 @@ useDecollidedMigrationsDir();
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-calllogs-trim-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
 process.env.CALL_LOG_RETENTION_DAYS = "3650";
+// The rows inserted here carry no artifact, so the artifact-retention split (#328)
+// would exempt them from the row cap. This suite guards the legacy chunked-DELETE
+// path (#5217), so the split is switched off for it; the split-mode eviction has its
+// own chunking guard in call-log-artifact-retention.test.ts.
+process.env.CALL_LOG_ARTIFACT_RETENTION_DAYS = "0";
 
 const core = await import("../../src/lib/db/core.ts");
 const callLogs = await import("../../src/lib/usage/callLogs.ts");

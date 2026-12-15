@@ -12,10 +12,16 @@ const ORIGINAL_DATA_DIR = process.env.DATA_DIR;
 const ORIGINAL_RETENTION_DAYS = process.env.CALL_LOG_RETENTION_DAYS;
 const ORIGINAL_MAX_ENTRIES = process.env.CALL_LOG_MAX_ENTRIES;
 const ORIGINAL_MAX_ROWS = process.env.CALL_LOGS_TABLE_MAX_ROWS;
+const ORIGINAL_ARTIFACT_RETENTION_DAYS = process.env.CALL_LOG_ARTIFACT_RETENTION_DAYS;
 
 process.env.DATA_DIR = TEST_DATA_DIR;
 process.env.CALL_LOG_RETENTION_DAYS = "7";
 process.env.CALL_LOG_MAX_ENTRIES = "2";
+// This suite pins the LEGACY rotation contract (the cap counts every row and
+// deletes rows outright). The artifact-retention split (#328) changes exactly
+// that, so it is switched off here; the split itself is covered by
+// call-log-artifact-retention.test.ts.
+process.env.CALL_LOG_ARTIFACT_RETENTION_DAYS = "0";
 
 const core = await import("../../src/lib/db/core.ts");
 const { rotateCallLogs, cleanupOverflowCallLogFiles, cleanupOrphanCallLogFiles } =
@@ -120,6 +126,12 @@ test.after(async () => {
     delete process.env.CALL_LOGS_TABLE_MAX_ROWS;
   } else {
     process.env.CALL_LOGS_TABLE_MAX_ROWS = ORIGINAL_MAX_ROWS;
+  }
+
+  if (ORIGINAL_ARTIFACT_RETENTION_DAYS === undefined) {
+    delete process.env.CALL_LOG_ARTIFACT_RETENTION_DAYS;
+  } else {
+    process.env.CALL_LOG_ARTIFACT_RETENTION_DAYS = ORIGINAL_ARTIFACT_RETENTION_DAYS;
   }
 
   await resetTestDataDir();

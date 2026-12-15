@@ -13,6 +13,7 @@ const DEFAULT_APP_LOG_MAX_FILES = 20;
 const DEFAULT_CALL_LOG_MAX_ENTRIES = 70000;
 const DEFAULT_CALL_LOGS_TABLE_MAX_ROWS = 100000;
 const DEFAULT_CALL_LOG_PIPELINE_MAX_SIZE_KB = 512;
+const DEFAULT_CALL_LOG_ARTIFACT_RETENTION_DAYS = 7;
 const DEFAULT_PROXY_LOGS_TABLE_MAX_ROWS = 100000;
 const DEFAULT_CALL_LOG_MIN_FREE_DISK_MB = 512;
 /**
@@ -119,6 +120,28 @@ export function getCallLogMaxEntries(): number {
 
 export function getCallLogsTableMaxRows(): number {
   return parsePositiveInt(process.env.CALL_LOGS_TABLE_MAX_ROWS, DEFAULT_CALL_LOGS_TABLE_MAX_ROWS);
+}
+
+/**
+ * Days a call-log row keeps its artifact file (request/response bodies) before
+ * the rotation pass downsizes the row to metadata-only: the file is deleted and
+ * the row flips to `detail_state='missing'` with the artifact columns cleared,
+ * but the row itself lives on until the dashboard/`CALL_LOG_RETENTION_DAYS`
+ * retention deletes it. This decouples the (expensive) body window from the
+ * (cheap, ~1.3KB/row) metadata window instead of letting the row-count cap
+ * silently shorten the configured retention.
+ *
+ * `0` (or a negative value) disables the split entirely: rows keep their
+ * artifacts until the row is deleted, which is byte-for-byte the pre-split
+ * behavior. An unset/invalid value falls back to the 7-day default; `0` must
+ * be written explicitly to turn the split off.
+ */
+export function getCallLogArtifactRetentionDays(): number {
+  const raw = process.env.CALL_LOG_ARTIFACT_RETENTION_DAYS?.trim();
+  if (!raw) return DEFAULT_CALL_LOG_ARTIFACT_RETENTION_DAYS;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isInteger(parsed)) return DEFAULT_CALL_LOG_ARTIFACT_RETENTION_DAYS;
+  return Math.max(parsed, 0);
 }
 
 export function getCallLogPipelineCaptureStreamChunks(): boolean {
