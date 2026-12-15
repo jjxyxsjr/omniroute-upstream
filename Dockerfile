@@ -472,6 +472,21 @@ FROM runner-base AS runner-cli-core
 # before the CMD inherited from runner-base runs.
 USER root
 
+# fork(#215 构): the CLI stage must receive the same npm network config as the builder.
+# runner-cli-core is wolfi-based: it neither inherits the Debian base's `npm config set
+# registry` nor gets the project .npmrc COPY'd (that only happens in builder). So the five
+# global installs below always hit registry.npmjs.org directly — on a host where each
+# metadata request costs ~1.5 s the first package alone took 16 min (nnd.57 build,
+# 2026-12-15); that build only passed by grinding the CLI stage for ~29 min.
+# NPM_PROXY goes into npm's own config (make-fetch-happen), NOT the http_proxy env:
+# Node 26's global fetch turns env proxies into EnvHttpProxyAgent, whose error path
+# crashes node-gyp@12 ("invalid onError method", nnd.57 attempts 1–2). npm-config
+# proxy never touches that code path. Either ARG left unset = no behaviour change.
+ARG NPM_REGISTRY=
+ARG NPM_PROXY=
+RUN if [ -n "${NPM_REGISTRY}" ]; then npm config set registry "${NPM_REGISTRY}"; fi \
+  && if [ -n "${NPM_PROXY}" ]; then npm config set proxy "${NPM_PROXY}" && npm config set https-proxy "${NPM_PROXY}"; fi
+
 # The CLI image can use the internal ChatGPT Web (Codex) Chromium sidecar over
 # CDP without installing a second browser in this container.
 COPY --from=builder /app/node_modules/playwright-core ./node_modules/playwright-core
