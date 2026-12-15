@@ -452,6 +452,46 @@ function rotateLeadingTies<T extends { target: ResolvedComboTarget }>(
   ];
 }
 
+/**
+ * Variant of rotateLeadingTies for `resetAwareRotateNoQuotaTies: false`: tie
+ * members WITHOUT a quota reading (`noQuota: true` — the synthetic floor
+ * score) keep their stable-sorted position, i.e. combo declaration order,
+ * while reading-backed members still rotate among themselves under the same
+ * rr counter key. The rotation is IN PLACE: only the reading-backed slots
+ * swap content, every other position (and the non-tied tail) is untouched, so
+ * apart from the rotation itself the stable score ordering is preserved.
+ */
+function rotateReadingTiesInPlace<T extends { target: ResolvedComboTarget; noQuota?: boolean }>(
+  sortedTargets: T[],
+  tiedTargets: T[],
+  key: string
+): T[] {
+  if (tiedTargets.length <= 1) return sortedTargets;
+
+  const tiedSet = new Set(tiedTargets);
+  const rotatingIndexes: number[] = [];
+  for (let index = 0; index < sortedTargets.length; index++) {
+    if (tiedSet.has(sortedTargets[index]) && sortedTargets[index].noQuota !== true) {
+      rotatingIndexes.push(index);
+    }
+  }
+  if (rotatingIndexes.length <= 1) return sortedTargets;
+
+  const counter = rrCounters.get(key) || 0;
+  if (!rrCounters.has(key) && rrCounters.size >= MAX_RR_COUNTERS) {
+    const oldest = rrCounters.keys().next().value;
+    if (oldest !== undefined) rrCounters.delete(oldest);
+  }
+  rrCounters.set(key, counter + 1);
+  const startIndex = counter % rotatingIndexes.length;
+  const ordered = [...sortedTargets];
+  for (let offset = 0; offset < rotatingIndexes.length; offset++) {
+    ordered[rotatingIndexes[(offset + startIndex) % rotatingIndexes.length]] =
+      sortedTargets[rotatingIndexes[offset]];
+  }
+  return ordered;
+}
+
 async function mapWithConcurrency<T, R>(
   items: T[],
   concurrency: number,
@@ -658,7 +698,7 @@ export async function orderTargetsByResetAwareQuota(
     connectionById,
     expandedTargets: saturationKept,
     log,
-    scoreQuota: (quota) => ({ score: scoreResetAwareQuota(quota, config).score }),
+    scoreQuota: (quota) => scoreResetAwareQuota(quota, config),
   });
 
   scoredTargets.sort((a, b) => {
@@ -668,9 +708,10 @@ export async function orderTargetsByResetAwareQuota(
 
   const bestScore = scoredTargets[0]?.score ?? 0;
   const tiedTargets = scoredTargets.filter((entry) => bestScore - entry.score <= config.tieBand);
-  return rotateLeadingTies(scoredTargets, tiedTargets, `reset-aware:${comboName}`).map(
-    (entry) => entry.target
-  );
+  const ordered = config.rotateNoQuotaTies
+    ? rotateLeadingTies(scoredTargets, tiedTargets, `reset-aware:${comboName}`)
+    : rotateReadingTiesInPlace(scoredTargets, tiedTargets, `reset-aware:${comboName}`);
+  return ordered.map((entry) => entry.target);
 }
 
 export async function orderTargetsByResetWindow(

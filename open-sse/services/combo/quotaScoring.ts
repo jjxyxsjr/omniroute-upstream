@@ -32,6 +32,7 @@ const RESET_AWARE_DEFAULTS = {
   tieBandPercent: 5,
   exhaustionGuardPercent: 10,
   noQuotaFloor: 0.5,
+  rotateNoQuotaTies: true,
 };
 const RESET_WINDOW_DEFAULT_TIE_BAND_MS = 60_000;
 
@@ -119,6 +120,13 @@ export function resolveResetAwareConfig(config: Record<string, unknown> | null |
       config?.resetAwareNoQuotaFloor ?? envResetAwareNoQuotaFloor(),
       RESET_AWARE_DEFAULTS.noQuotaFloor
     ),
+    // Only an explicit false opts out: unset (and any garbage value) keeps the
+    // documented near-ties-rotate behaviour. When false, targets WITHOUT a
+    // quota reading keep their stable-sorted (declaration) position inside the
+    // tie band instead of joining the rotation — the floor score is a synthetic
+    // placeholder, and rotating across placeholders is load-balancing blind to
+    // price, capability and declared fallback order (#18570).
+    rotateNoQuotaTies: config?.resetAwareRotateNoQuotaTies !== false,
   };
 }
 
@@ -381,8 +389,11 @@ function resolveWindowRemaining(quota: Record<string, unknown>) {
 export function scoreResetAwareQuota(
   quota: unknown,
   config: ReturnType<typeof resolveResetAwareConfig>
-) {
-  if (!quota || !isRecord(quota)) return { score: config.noQuotaFloor };
+): { score: number; noQuota?: boolean } {
+  // `noQuota: true` marks the synthetic floor score (no telemetry at all), so
+  // the reset-aware orderer can tell a placeholder apart from a real reading
+  // when `resetAwareRotateNoQuotaTies: false` pins placeholders in place.
+  if (!quota || !isRecord(quota)) return { score: config.noQuotaFloor, noQuota: true };
   if (quota.limitReached === true) return { score: -Infinity };
 
   const {
