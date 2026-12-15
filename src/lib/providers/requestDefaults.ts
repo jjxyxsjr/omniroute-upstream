@@ -77,7 +77,7 @@ export type PromptCacheKeyInjectMode = (typeof PROMPT_CACHE_KEY_INJECT_VALUES)[n
 export function normalizePromptCacheKeyInject(
   value: unknown
 ): PromptCacheKeyInjectMode | undefined {
-  return value === "body" || value === "header" ? value : undefined;
+  return PROMPT_CACHE_KEY_INJECT_VALUES.find((mode) => mode === value);
 }
 
 export function normalizeCodexServiceTier(value: unknown): CodexServiceTier | undefined {

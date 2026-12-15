@@ -70,6 +70,7 @@ import { forwardOpencodeClientHeaders } from "../utils/opencodeHeaders.ts";
 import { floorMuseOutputTokens } from "./default/museCode.ts";
 import {
   applyPromptCacheKeyHeader,
+  assertNoPromptCacheKeyInjectOnCustomJson,
   injectPromptCacheKeyParam,
 } from "./default/promptCacheKeyInject.ts";
 import { defaultPerplexityAgentMaxOutputTokens } from "./default/perplexityAgentDefaults.ts";
@@ -1266,6 +1267,9 @@ export class DefaultExecutor extends BaseExecutor {
       this.provider?.startsWith?.("openai-compatible-") &&
       isCustomJsonProviderData(input.credentials?.providerSpecificData)
     ) {
+      // The custom-JSON executor builds its own payload/headers and never
+      // reaches transformRequest/buildHeaders — refuse an opt-in that would silently no-op.
+      assertNoPromptCacheKeyInjectOnCustomJson(input.credentials?.providerSpecificData);
       return executeCustomJson(input, this.provider);
     }
     rejectStrictPool(input.validationDispatch, this.poolConfig);
