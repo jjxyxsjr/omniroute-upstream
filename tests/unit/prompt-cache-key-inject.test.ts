@@ -5,6 +5,7 @@ import { DefaultExecutor } from "../../open-sse/executors/default.ts";
 import {
   ARK_PROMPT_CACHE_HEADER,
   applyPromptCacheKeyHeader,
+  assertNoPromptCacheKeyInjectOnCustomJson,
   injectPromptCacheKeyParam,
 } from "../../open-sse/executors/default/promptCacheKeyInject.ts";
 import { resolvePromptCacheAffinityKey } from "../../open-sse/services/combo/promptCacheAffinity.ts";
@@ -205,4 +206,28 @@ test("getPromptCacheKeyInject reads the opt-in off the connection psd", () => {
   assert.equal(getPromptCacheKeyInject(withMode("header").providerSpecificData), "header");
   assert.equal(getPromptCacheKeyInject({}), undefined);
   assert.equal(getPromptCacheKeyInject(undefined), undefined);
+});
+
+test("custom-JSON connection with an opt-in is refused, not silently ignored", () => {
+  // executeCustomJson builds its own payload/headers and never reaches the injection hooks.
+  assert.throws(
+    () => assertNoPromptCacheKeyInjectOnCustomJson(withMode("body").providerSpecificData),
+    /not supported on custom-JSON connections/
+  );
+  assert.throws(
+    () => assertNoPromptCacheKeyInjectOnCustomJson(withMode("header").providerSpecificData),
+    /promptCacheKeyInject="header"/
+  );
+  // No opt-in (or an invalid one normalized away) = no complaint.
+  assertNoPromptCacheKeyInjectOnCustomJson({});
+  assertNoPromptCacheKeyInjectOnCustomJson(undefined);
+  assertNoPromptCacheKeyInjectOnCustomJson(withMode("nope").providerSpecificData);
+});
+
+test("header mode is a documented no-op on Claude Code protocol connections (early return)", () => {
+  // anthropic-compatible-cc-* returns ccHeaders from buildHeaders before the hook runs.
+  const body = sessionBody("first question", "first answer", "second question");
+  const executor = new DefaultExecutor("anthropic-compatible-cc-test");
+  const headers = executor.buildHeaders(withMode("header"), false, null, "m", undefined, body);
+  assert.equal(headers[ARK_PROMPT_CACHE_HEADER], undefined);
 });

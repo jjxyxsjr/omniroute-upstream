@@ -58,6 +58,10 @@ export function injectPromptCacheKeyParam<T>(body: T, providerSpecificData: unkn
  * Set the Ark cache-affinity header (mode "header") in place. Skipped when the
  * header is already present in any casing (an operator customHeaders entry
  * always wins) or when no affinity key resolves.
+ *
+ * Scope note: connections on the Claude Code protocol (`anthropic-compatible-cc-*`)
+ * return from DefaultExecutor.buildHeaders before this runs, so "header" mode is a
+ * no-op there; "body" mode still applies via transformRequest.
  */
 export function applyPromptCacheKeyHeader(
   headers: Record<string, string>,
@@ -70,4 +74,20 @@ export function applyPromptCacheKeyHeader(
   const key = outboundCacheAffinityKey(body);
   if (!key) return;
   headers[ARK_PROMPT_CACHE_HEADER] = key;
+}
+
+/**
+ * A custom-JSON connection (executeCustomJson) builds its own payload and headers
+ * and never reaches transformRequest/buildHeaders, so an opt-in there would be a
+ * silent no-op. Refuse loudly instead — the operator asked for something this
+ * executor cannot deliver.
+ */
+export function assertNoPromptCacheKeyInjectOnCustomJson(providerSpecificData: unknown): void {
+  const mode = resolveMode(providerSpecificData);
+  if (!mode) return;
+  throw new Error(
+    `promptCacheKeyInject="${mode}" is not supported on custom-JSON connections ` +
+      `(executeCustomJson bypasses the injection hooks); remove requestDefaults.promptCacheKeyInject ` +
+      `from this connection or route it through a standard openai-compatible node`
+  );
 }
