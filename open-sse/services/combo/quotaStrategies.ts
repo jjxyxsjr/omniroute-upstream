@@ -840,6 +840,7 @@ export async function orderTargetsByResetAwareQuota(
 
   const bestScore = scoredTargets[0]?.score ?? 0;
   const tiedTargets = scoredTargets.filter((entry) => bestScore - entry.score <= config.tieBand);
+  // fork-hook(#213 resetAwareNoQuotaTieRot): gate off the rotation for members without a quota reading.
   const ordered = config.rotateNoQuotaTies
     ? rotateLeadingTies(scoredTargets, tiedTargets, `reset-aware:${comboName}`)
     : rotateReadingTiesInPlace(scoredTargets, tiedTargets, `reset-aware:${comboName}`);

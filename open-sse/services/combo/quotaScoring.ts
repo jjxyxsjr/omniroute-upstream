@@ -32,6 +32,7 @@ const RESET_AWARE_DEFAULTS = {
   tieBandPercent: 5,
   exhaustionGuardPercent: 10,
   noQuotaFloor: 0.5,
+  // fork-hook(#213 resetAwareNoQuotaTieRot): default true keeps the historical tie rotation.
   rotateNoQuotaTies: true,
 };
 const RESET_WINDOW_DEFAULT_TIE_BAND_MS = 60_000;
