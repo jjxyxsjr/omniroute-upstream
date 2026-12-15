@@ -185,6 +185,7 @@ function evictCallLogArtifactsByIds(ids: string[]): EvictResult {
 /**
  * Downsize every artifact-bearing row older than `cutoff` to metadata-only
  * (bounded per pass). Returns the eviction counts; no rows are deleted.
+ * fork-hook(#212 callLogArtifactRetention): fork-only split eviction entry.
  */
 export function evictCallLogArtifactsBefore(
   cutoff: string,
@@ -462,6 +463,7 @@ export function trimCallLogsToMaxRows(
   // CALL_LOG_ARTIFACT_RETENTION_DAYS=0 disables the metadata/body split:
   // exact legacy behavior — the cap counts every row and deletes the oldest
   // rows (bodies included) outright.
+  // fork-hook(#212 callLogArtifactRetention): cap counts only rows that still carry artifacts.
   if (getCallLogArtifactRetentionDays() > 0) {
     return trimCallLogArtifactsToMaxRows(maxRows, maxDeletes);
   }
@@ -527,6 +529,7 @@ export function rotateCallLogs() {
     // Artifact-retention split (#328): bodies age out on their own clock while
     // the metadata rows live on until the retention cutoff above. Runs before
     // the row cap so the cap counts the already-downsized population.
+    // fork-hook(#212 callLogArtifactRetention): split eviction pass inside rotateCallLogs.
     const artifactRetentionDays = getCallLogArtifactRetentionDays();
     if (artifactRetentionDays > 0) {
       const artifactCutoff = new Date(
