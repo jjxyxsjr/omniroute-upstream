@@ -34,6 +34,8 @@ import { sanitizeErrorMessage } from "../../utils/error.ts";
 import { readBuyerCostMicro } from "../../utils/buyerCostMicro.ts";
 import { isEstimatedUsage } from "../../utils/usageTracking.ts";
 import { cloneBoundedChatLogPayload, truncateForLog } from "./logTruncation.ts";
+// fork-hook(#219 callLogFullKeys): flagged keys persist request/response at the raised budgets
+import { isCallLogFullKeyName } from "@/lib/usage/callLogFullKeys.ts";
 import { attachLogMeta } from "./cacheUsageMeta.ts";
 import {
   readAddedWait,
@@ -585,6 +587,9 @@ export function persistAttemptLogs(args: PersistAttemptLogsArgs, ctx: PersistAtt
     videoBridgeLogRedaction,
     videoContentRemoved,
   } = ctx;
+  // fork-hook(#219 callLogFullKeys): the key decides whether this attempt's bodies
+  // are persisted at the raised (full-collection) budgets or the shared defaults.
+  const fullCapture = isCallLogFullKeyName(apiKeyInfo?.name);
   // A non-200 outcome means the client did not get this attempt's reply.
   if (status !== 200) discardSessionTurnAttempt(clientRawRequest?.body, ctx.agentContext);
   const model = args.servedModel || ctx.model;
@@ -742,12 +747,14 @@ export function persistAttemptLogs(args: PersistAttemptLogsArgs, ctx: PersistAtt
     duration: Date.now() - startTime,
     ttftMs: typeof ttft === "number" && Number.isFinite(ttft) && ttft >= 0 ? ttft : null,
     // nnd.42: TTFT audit epochs (#223) — null on non-streaming paths.
-    firstByteAt: typeof args.firstByteEpochMs === "number" && Number.isFinite(args.firstByteEpochMs)
-      ? Math.round(args.firstByteEpochMs)
-      : null,
-    firstForwardAt: typeof args.firstForwardEpochMs === "number" && Number.isFinite(args.firstForwardEpochMs)
-      ? Math.round(args.firstForwardEpochMs)
-      : null,
+    firstByteAt:
+      typeof args.firstByteEpochMs === "number" && Number.isFinite(args.firstByteEpochMs)
+        ? Math.round(args.firstByteEpochMs)
+        : null,
+    firstForwardAt:
+      typeof args.firstForwardEpochMs === "number" && Number.isFinite(args.firstForwardEpochMs)
+        ? Math.round(args.firstForwardEpochMs)
+        : null,
     // nnd.44 ②b (#232): forwarded-chunk epoch sample for worker aggregation
     // into the call_logs chunk columns. Null on non-streaming paths.
     chunkTiming:
@@ -787,16 +794,20 @@ export function persistAttemptLogs(args: PersistAttemptLogsArgs, ctx: PersistAtt
     requestBody: noLogEnabled
       ? null
       : cloneBoundedChatLogPayload(
-          attachLogMeta(truncateForLog(retainedRequest as Record<string, unknown>), {
+          // fork-hook(#219 callLogFullKeys): flagged budget honored on the request copy
+          attachLogMeta(truncateForLog(retainedRequest as Record<string, unknown>, fullCapture), {
             ...accountRotationMeta,
             claudePromptCache: claudeCacheMeta,
             geminiPromptCache,
-          })
+          }),
+          0,
+          fullCapture
         ),
     responseBody: noLogEnabled
       ? null
       : cloneBoundedChatLogPayload(
-          attachLogMeta(truncateForLog(retainedResponse as Record<string, unknown>), {
+          // fork-hook(#219 callLogFullKeys): flagged budget honored on the response copy
+          attachLogMeta(truncateForLog(retainedResponse as Record<string, unknown>, fullCapture), {
             ...accountRotationMeta,
             claudePromptCache: claudeCacheMeta
               ? {
@@ -810,7 +821,9 @@ export function persistAttemptLogs(args: PersistAttemptLogsArgs, ctx: PersistAtt
             // Operators can tell estimated token counts (and the cost derived from them)
             // apart from provider-reported ones. Log-only: billing is unchanged.
             usageEstimated: isEstimatedUsage(tokens) ? true : null,
-          })
+          }),
+          0,
+          fullCapture
         ),
     error: retainedError || null,
     sourceFormat,

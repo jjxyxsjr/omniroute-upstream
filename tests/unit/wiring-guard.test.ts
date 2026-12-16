@@ -379,6 +379,14 @@ const H = {
   piiSettings: "../../src/lib/db/piiSettings.ts",
   artifactWorker: "../../src/lib/usage/callLogArtifactWorker.ts",
   artifactWriter: "../../src/lib/usage/callLogArtifactWriter.ts",
+  // #219 callLogFullKeys（GitLab #338）触点宿主
+  fullKeys: "../../src/lib/usage/callLogFullKeys.ts",
+  bounded: "../../src/lib/usage/callLogsBoundedQueries.ts",
+  rotation: "../../src/lib/usage/callLogRotation.ts",
+  truncation: "../../open-sse/handlers/chatCore/logTruncation.ts",
+  reqLogger: "../../open-sse/utils/requestLogger.ts",
+  attemptLog: "../../open-sse/handlers/chatCore/attemptLogging.ts",
+  chatCore: "../../open-sse/handlers/chatCore.ts",
 } as const;
 
 /** 宿主内必须至少出现 min 次 `fork-hook(#id slug)`（min 省略＝1）。 */
@@ -430,6 +438,20 @@ const FORK_HOOKS: ReadonlyArray<{ id: number; slug: string; host: string; min?: 
   { id: 118, slug: "piiSnapshotJob", host: H.artifactWriter, min: 2 },
   // src/lib/db/core.ts：#218 停机闸（GitLab #341）——错误类定义＋getDbInstance 拒绝重开两处注释锚
   { id: 218, slug: "shutdownReopenGuard", host: "../../src/lib/db/core.ts", min: 2 },
+  // #212 分家逐出（随 rotation 成为在册宿主补登记）：入口＋行帽计数＋rotate 内逐出三处
+  { id: 212, slug: "callLogArtifactRetention", host: H.rotation, min: 3 },
+  // #219 callLogFullKeys（GitLab #338）：key 级全量收集——env 名单解析进四个上游链路：
+  // 捕获帽（logTruncation/requestLogger/attemptLogging/chatCore）、工件帽（artifacts）、
+  // 保留豁免（rotation/boundedQueries）、native 闭包登记
+  { id: 219, slug: "callLogFullKeys", host: H.artifacts, min: 3 },
+  { id: 219, slug: "callLogFullKeys", host: H.rotation, min: 6 },
+  { id: 219, slug: "callLogFullKeys", host: H.bounded, min: 5 },
+  { id: 217, slug: "messagesHeadKeep", host: H.truncation, min: 3 },
+  { id: 219, slug: "callLogFullKeys", host: H.truncation, min: 7 },
+  { id: 219, slug: "callLogFullKeys", host: H.reqLogger, min: 15 },
+  { id: 219, slug: "callLogFullKeys", host: H.attemptLog, min: 4 },
+  { id: 219, slug: "callLogFullKeys", host: H.chatCore, min: 2 },
+  { id: 219, slug: "callLogFullKeys", host: "../../scripts/ci/native-worker-v8-layout.mjs" },
 ];
 
 /** [宿主, 调用行正则, 期望次数] —— 必须恰好：多＝双投（nnd.48 合并病），少＝断线。
@@ -518,8 +540,8 @@ const SHAPES: ReadonlyArray<[host: string, pattern: RegExp, what: string]> = [
   ],
   [
     H.artifacts,
-    /buildMessagesTailArtifactForSizeLimit\(artifact, \{\s*omitOversizedPipeline,\s*preserveErrorForSizeLimit,[\s\S]*?maxBytes: \(\) => getArtifactMaxBytes\(artifact\),\s*\}\)/,
-    "尾部保留：注入上游的两个模块私有助手＋#217 fit-check 的阶梯真实上限（不复制、不循环导入）",
+    /buildMessagesTailArtifactForSizeLimit\(artifact, \{\s*omitOversizedPipeline,\s*preserveErrorForSizeLimit,[\s\S]*?maxBytes: \(\) => resolveArtifactStorageMaxBytes\(artifact\),\s*\}\)/,
+    "尾部保留：注入上游的两个模块私有助手＋#217 fit-check 的阶梯真实上限（#219 起经 full 键预算解析；不复制、不循环导入）",
   ],
   [
     H.def,
@@ -645,6 +667,14 @@ const FORK_MODULES: ReadonlyArray<{
     header: /fork-module\(#118 piiRuntimeSnapshot\)/,
     host: H.artifactWriter,
     importLine: /import type \{ PiiRuntimeSnapshot \} from "\.\.\/pii\/piiRuntimeSnapshot";/,
+  },
+  // #219 callLogFullKeys（GitLab #338）：名单模块被多条链路导入，这里钉工件写路径的入口
+  {
+    file: H.fullKeys,
+    header: /fork-module\(#219 callLogFullKeys\)/,
+    host: H.artifacts,
+    importLine:
+      /import \{\s*CALL_LOG_FULL_ARTIFACT_MAX_BYTES,\s*isCallLogFullKeyName,?\s*\} from "\.\/callLogFullKeys\.ts";/,
   },
 ];
 
