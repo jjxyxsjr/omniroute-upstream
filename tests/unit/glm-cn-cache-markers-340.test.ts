@@ -135,4 +135,73 @@ describe("glm-cn cache markers (#340 rollout gate)", () => {
     });
     assert.deepEqual(allMarkers(out), []);
   });
+
+  test("variant suffixes join the rollout; sibling ids and other providers do not", () => {
+    const variant = prepareClaudeRequest(threeTurnBody(), "glm-cn", false, "glm-cn/glm-5.4-high");
+    assert.ok(allMarkers(variant).length >= 3, "variant id should be marked like the bare id");
+    assert.deepEqual(
+      allMarkers(prepareClaudeRequest(threeTurnBody(), "glm-cn", false, "glm-cn/glm-5.4-flash")),
+      []
+    );
+    assert.deepEqual(
+      allMarkers(prepareClaudeRequest(threeTurnBody(), "glm-cn", false, "glm-cn/glm-5.4x")),
+      []
+    );
+    // Same model name behind another provider: the gate is provider-scoped.
+    assert.deepEqual(
+      allMarkers(prepareClaudeRequest(threeTurnBody(), "zai", false, "glm-5.4")),
+      []
+    );
+  });
+
+  test("markers do not move glm-5.4 thinking onto the redacted contract (review B1)", () => {
+    const body: Record<string, unknown> = {
+      model: "glm-cn/glm-5.4",
+      thinking: { type: "enabled", budget_tokens: 2048 },
+      system: [{ type: "text", text: "You are a helpful assistant." }],
+      tools: [
+        {
+          name: "get_weather",
+          description: "Weather lookup",
+          input_schema: { type: "object", properties: {} },
+        },
+      ],
+      messages: [
+        { role: "user", content: [{ type: "text", text: "What is the weather in Paris?" }] },
+        {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "The user asks about Paris weather.", signature: "" },
+            { type: "tool_use", id: "toolu_01", name: "get_weather", input: { city: "Paris" } },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_01",
+              content: [{ type: "text", text: "18C, cloudy" }],
+            },
+          ],
+        },
+      ],
+      max_tokens: 512,
+    };
+    const out = prepareClaudeRequest(structuredClone(body), "glm-cn", false, "glm-cn/glm-5.4", {
+      fallbackToHeuristicWhenNoMarkers: true,
+    }) as Record<string, unknown>;
+    // Thinking stays on and the replayed thinking block survives as plain text.
+    assert.deepEqual((out.thinking as Record<string, unknown> | undefined)?.type, "enabled");
+    const blocks = (out.messages as Message[]).flatMap((m) =>
+      Array.isArray(m.content) ? m.content : []
+    );
+    const thinking = blocks.filter((b) => b.type === "thinking" || b.type === "redacted_thinking");
+    assert.ok(thinking.length >= 1, "replayed thinking block was dropped");
+    for (const b of thinking) {
+      assert.equal(b.type, "thinking", "glm-cn must not receive redacted_thinking");
+    }
+    // …while the cache markers are still on the wire.
+    assert.ok(allMarkers(out).length >= 3);
+  });
 });

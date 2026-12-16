@@ -683,7 +683,10 @@ function acceptsClaudeCacheBreakpoints(provider: string | null): boolean {
  * and 5.3/flash stay unmarked until the before/after reads out. The emitted
  * marker shape is the no-ttl minimal one (see createDefaultClaudeCacheControl).
  */
-const GLM_CACHE_MARKER_MODEL = /glm-5\.4/i;
+// Anchored on purpose: only the bare id and its effort variants (the #194
+// stamping, e.g. glm-5.4-high) join the rollout; a future sibling id
+// (glm-5.4-flash, glm-5.4x) stays unmarked until it is measured on its own.
+const GLM_CACHE_MARKER_MODEL = /(^|\/)glm-5\.4(?:-(?:xhigh|high|medium|low|max))?$/i;
 function isGlmCacheMarkerTarget(provider: string | null, model?: string | null): boolean {
   return provider === "glm-cn" && !!model && GLM_CACHE_MARKER_MODEL.test(model);
 }
@@ -744,10 +747,14 @@ export function prepareClaudeRequest(
   const modelTargetsClaude =
     !!provider && !!model && getModelTargetFormat(provider, model) === "claude";
   const noRedactedProviders = resolveProvidersWithoutRedactedThinking();
+  // fork-hook(#216 glmCnCacheMarkers): this allowlist is the Anthropic-native
+  // breakpoints list, NOT the widened supportsPromptCaching — the glm-cn marker
+  // rollout adds cache breakpoints only; cache markers do not imply the door
+  // validates redacted_thinking signatures (glm-cn keeps plain thinking replay).
   const supportsRedactedThinking =
     !isKimiCoding &&
     !noRedactedProviders.has(String(provider || "")) &&
-    (supportsPromptCaching || modelTargetsClaude);
+    (acceptsClaudeCacheBreakpoints(provider) || modelTargetsClaude);
 
   // Per-node thinking-replay declaration (modelCompatOverrides entry field
   // `thinkingReplay`) overrides the provider-prefix assumption:

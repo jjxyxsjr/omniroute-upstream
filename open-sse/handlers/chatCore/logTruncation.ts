@@ -93,8 +93,9 @@ export function cloneBoundedChatLogPayload(value: unknown, depth = 0): unknown {
 /**
  * fork-hook(#217 messagesHeadKeep): head+tail retention for oversized
  * `messages` arrays — the first MESSAGE_HEAD_KEEP entries (system prompt,
- * opening turns) survive alongside the bounded tail. Total retained entries
- * stay within the tail budget, so artifact sizes stay bounded (#340).
+ * opening turns) survive alongside the bounded tail. Real entries total
+ * maxTailItems (head + tail), plus two small sentinel objects (the truncation
+ * marker and the head/tail boundary), so artifact sizes stay bounded (#340).
  */
 const MESSAGE_HEAD_KEEP = 3;
 function cloneBoundedMessagesArray(
@@ -102,16 +103,20 @@ function cloneBoundedMessagesArray(
   depth: number,
   maxTailItems: number
 ): unknown[] {
-  const tailItems = Math.max(1, maxTailItems - MESSAGE_HEAD_KEEP);
-  const head = value
-    .slice(0, MESSAGE_HEAD_KEEP)
-    .map((item) => cloneBoundedChatLogPayload(item, depth + 1));
-  const tail = value.slice(-tailItems).map((item) => cloneBoundedChatLogPayload(item, depth + 1));
+  // A tail budget smaller than the head slice shrinks the head, never the budget.
+  const headKeep = Math.min(MESSAGE_HEAD_KEEP, maxTailItems);
+  const tailItems = Math.max(0, maxTailItems - headKeep);
+  const head = value.slice(0, headKeep).map((item) => cloneBoundedChatLogPayload(item, depth + 1));
+  // slice(-0) would return the whole array — keep an empty tail empty.
+  const tail =
+    tailItems > 0
+      ? value.slice(-tailItems).map((item) => cloneBoundedChatLogPayload(item, depth + 1))
+      : [];
   return [
     {
       _omniroute_truncated_array: true,
       originalLength: value.length,
-      retainedHeadItems: MESSAGE_HEAD_KEEP,
+      retainedHeadItems: headKeep,
       retainedTailItems: tailItems,
     },
     ...head,
