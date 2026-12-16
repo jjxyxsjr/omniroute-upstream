@@ -539,12 +539,18 @@ function markMessageCacheControl(msg: ClaudeMessage, ttl?: string): boolean {
  * Build the cache marker OmniRoute adds when the client did not provide one.
  * Vertex defaults to five minutes when ttl is omitted; unlike 1h, that mode is
  * supported by every cache-capable Claude model on Vertex and has cheaper writes.
+ *
+ * glm-cn (Zhipu Anthropic-compatible door) takes the same no-ttl shape as Vertex:
+ * the `ttl` field is an Anthropic extension that has never been sent to this door,
+ * while marker-less `{ type: "ephemeral" }` bodies are what native caching clients
+ * have been shipping through it in production (measured 0% relay loss). Only the
+ * production-precedent shape goes out; the door's ttl handling is undocumented.
  */
 export function createDefaultClaudeCacheControl(provider?: string | null): {
   type: string;
   ttl?: string;
 } {
-  return provider === "vertex" || provider === "vertex-partner"
+  return provider === "vertex" || provider === "vertex-partner" || provider === "glm-cn"
     ? { type: "ephemeral" }
     : { type: "ephemeral", ttl: "1h" };
 }
@@ -670,6 +676,18 @@ function acceptsClaudeCacheBreakpoints(provider: string | null): boolean {
   );
 }
 
+/**
+ * glm-cn cache-marker rollout gate (#340): during the measured rollout only
+ * glm-5.4 is marked — its implicit-cache relay loss (23% translated vs 0%
+ * native-marked, same account/model) is the target, and 5.3/flash stay
+ * unmarked until the before/after reads out. The emitted marker shape is the
+ * no-ttl minimal one (see createDefaultClaudeCacheControl).
+ */
+const GLM_CACHE_MARKER_MODEL = /glm-5\.4/i;
+function isGlmCacheMarkerTarget(provider: string | null, model?: string | null): boolean {
+  return provider === "glm-cn" && !!model && GLM_CACHE_MARKER_MODEL.test(model);
+}
+
 // Prepare request for Claude format endpoints
 // - Cleanup cache_control (unless preserveCacheControl=true for passthrough)
 // - Filter empty messages
@@ -706,7 +724,8 @@ export function prepareClaudeRequest(
 
   // 1. System: remove all cache_control, add only to the last block with the provider TTL
   // In passthrough mode, preserve existing cache_control markers
-  const supportsPromptCaching = acceptsClaudeCacheBreakpoints(provider);
+  const supportsPromptCaching =
+    acceptsClaudeCacheBreakpoints(provider) || isGlmCacheMarkerTarget(provider, model);
   const isKimiCoding = provider === "kimi-coding" || provider === "kimi-coding-apikey";
 
   // Non-Anthropic Claude-shape providers (kimi-coding, glmt, zai, …) cannot

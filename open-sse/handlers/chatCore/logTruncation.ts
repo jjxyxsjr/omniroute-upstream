@@ -72,12 +72,51 @@ export function cloneBoundedChatLogPayload(value: unknown, depth = 0): unknown {
   const entries = Object.entries(value as Record<string, unknown>);
   const maxKeys = getChatLogMaxObjectKeys();
   for (const [key, item] of maxKeys > 0 ? entries.slice(0, maxKeys) : entries) {
+    // Message arrays are the one place where the dropped head is evidence: the
+    // conversation's opening turns (system prompt, first user message) are what
+    // a prefix-cache investigation needs, and tail-only retention hides exactly
+    // that (#340). Keep a bounded head slice alongside the tail for this key
+    // only; every other array keeps the tail-only shape.
+    if (key === "messages" && Array.isArray(item) && item.length > maxTailItems) {
+      result[key] = cloneBoundedMessagesArray(item, depth + 1, maxTailItems);
+      continue;
+    }
     result[key] = cloneBoundedChatLogPayload(item, depth + 1);
   }
   if (maxKeys > 0 && entries.length > maxKeys) {
     result._omniroute_truncated_keys = entries.length - maxKeys;
   }
   return result;
+}
+
+/**
+ * Head+tail retention for oversized `messages` arrays: the first
+ * MESSAGE_HEAD_KEEP entries (system prompt, opening turns) survive alongside
+ * the bounded tail. Total retained entries stay within the tail budget + the
+ * head slice, so artifact sizes stay bounded (+#340 cache forensics).
+ */
+const MESSAGE_HEAD_KEEP = 3;
+function cloneBoundedMessagesArray(
+  value: unknown[],
+  depth: number,
+  maxTailItems: number
+): unknown[] {
+  const tailItems = Math.max(1, maxTailItems - MESSAGE_HEAD_KEEP);
+  const head = value
+    .slice(0, MESSAGE_HEAD_KEEP)
+    .map((item) => cloneBoundedChatLogPayload(item, depth + 1));
+  const tail = value.slice(-tailItems).map((item) => cloneBoundedChatLogPayload(item, depth + 1));
+  return [
+    {
+      _omniroute_truncated_array: true,
+      originalLength: value.length,
+      retainedHeadItems: MESSAGE_HEAD_KEEP,
+      retainedTailItems: tailItems,
+    },
+    ...head,
+    { _omniroute_head_tail_boundary: true },
+    ...tail,
+  ];
 }
 
 /**
@@ -112,7 +151,15 @@ export function truncateForLog(value: unknown): Record<string, unknown> | null |
   };
   if (typeof obj.model === "string") summary.model = obj.model;
   if (typeof obj.provider === "string") summary.provider = obj.provider;
-  if (Array.isArray(obj.messages)) summary.messageCount = obj.messages.length;
+  if (Array.isArray(obj.messages)) {
+    summary.messageCount = obj.messages.length;
+    // #340 cache forensics: keep the bounded opening turns (system prompt,
+    // first user message) even in the summary path — without them a prefix
+    // -cache investigation cannot see where the conversation begins.
+    if (obj.messages.length > 0) {
+      summary.messagesHead = cloneBoundedChatLogPayload(obj.messages.slice(0, 3), 1);
+    }
+  }
   // Responses API bodies use `input[]`, not `messages[]` (OpenAI-chat/Gemini-only
   // field name) — without this, a large /v1/responses request got summarized
   // with no count at all, leaving the dashboard's "Full Conversation" panel

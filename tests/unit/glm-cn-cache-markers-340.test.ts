@@ -1,0 +1,138 @@
+/**
+ * glm-cn cache-marker rollout (#340).
+ *
+ * Zhipu's Anthropic-compatible door takes OmniRoute-managed cache breakpoints
+ * for glm-5.4 only during the measured rollout: translated (openai→claude)
+ * glm-5.4 requests lose 23% of relay pairs to implicit-cache reads while
+ * marker-carrying native requests on the same account lose 0% (measured
+ * 2026-12-16, #339 note 40580). The emitted marker shape is the minimal
+ * no-ttl `{ type: "ephemeral" }` — the only shape with production precedent
+ * on this door (native caching clients); `ttl: "1h"` is an Anthropic
+ * extension never sent to it. glm-5.3 / flash stay unmarked until the
+ * before/after reads out.
+ */
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  createDefaultClaudeCacheControl,
+  prepareClaudeRequest,
+} from "../../open-sse/translator/helpers/claudeHelper.ts";
+import { openaiToClaudeRequest } from "../../open-sse/translator/request/openai-to-claude.ts";
+import "../../open-sse/translator/bootstrap.ts";
+
+type Block = Record<string, unknown>;
+type Message = { role: string; content: Block[] };
+
+function threeTurnBody(): Record<string, unknown> {
+  return {
+    model: "glm-cn/glm-5.4",
+    system: [{ type: "text", text: "You are a helpful assistant." }],
+    tools: [
+      {
+        name: "get_weather",
+        description: "Weather lookup",
+        input_schema: { type: "object", properties: {} },
+      },
+    ],
+    messages: [
+      { role: "user", content: [{ type: "text", text: "First question" }] },
+      { role: "assistant", content: [{ type: "text", text: "First answer" }] },
+      { role: "user", content: [{ type: "text", text: "Second question" }] },
+      { role: "assistant", content: [{ type: "text", text: "Second answer" }] },
+      { role: "user", content: [{ type: "text", text: "Third question" }] },
+    ],
+    max_tokens: 128,
+  };
+}
+
+function allMarkers(body: Record<string, unknown>): unknown[] {
+  const found: unknown[] = [];
+  const system = body.system as Block[] | undefined;
+  if (system) for (const b of system) if (b.cache_control) found.push(b.cache_control);
+  for (const m of body.messages as Message[]) {
+    if (!Array.isArray(m.content)) continue;
+    for (const b of m.content) if (b.cache_control) found.push(b.cache_control);
+  }
+  for (const t of (body.tools as Block[] | undefined) || []) {
+    if (t.cache_control) found.push(t.cache_control);
+  }
+  return found;
+}
+
+const NO_TTL = { type: "ephemeral" };
+
+describe("glm-cn cache markers (#340 rollout gate)", () => {
+  test("createDefaultClaudeCacheControl keeps glm-cn on the no-ttl minimal shape", () => {
+    assert.deepEqual(createDefaultClaudeCacheControl("glm-cn"), NO_TTL);
+  });
+
+  test("glm-cn + glm-5.4 gets breakpoints, every one without a ttl field", () => {
+    const out = prepareClaudeRequest(threeTurnBody(), "glm-cn", false, "glm-cn/glm-5.4");
+    const markers = allMarkers(out);
+    assert.ok(markers.length >= 3, `expected ≥3 markers, got ${markers.length}`);
+    assert.ok(markers.length <= 4, `hard cap is 4 breakpoints, got ${markers.length}`);
+    for (const m of markers) assert.deepEqual(m, NO_TTL);
+  });
+
+  test("glm-cn + glm-5.3 stays unmarked during the rollout", () => {
+    const out = prepareClaudeRequest(threeTurnBody(), "glm-cn", false, "glm-cn/glm-5.3");
+    assert.deepEqual(allMarkers(out), []);
+  });
+
+  test("glm-cn + flash model stays unmarked during the rollout", () => {
+    const out = prepareClaudeRequest(threeTurnBody(), "glm-cn", false, "glm-cn/glm-5.3-flash");
+    assert.deepEqual(allMarkers(out), []);
+  });
+
+  test("preserve mode keeps claude-source client markers byte-untouched", () => {
+    const body = threeTurnBody();
+    const messages = body.messages as Message[];
+    messages[4].content[0].cache_control = { type: "ephemeral" };
+    (body.system as Block[])[0].cache_control = { type: "ephemeral" };
+    const before = JSON.stringify(body);
+    const out = prepareClaudeRequest(body, "glm-cn", true, "glm-cn/glm-5.4");
+    // Byte-untouched passthrough: same markers, nothing added.
+    assert.equal(JSON.stringify(out), JSON.stringify(JSON.parse(before)));
+    assert.equal(allMarkers(out).length, 2);
+  });
+
+  test("full translator path: openai→claude for glm-5.4 ships breakpoints", () => {
+    const openaiBody = {
+      model: "glm-cn/glm-5.4",
+      messages: [
+        { role: "system", content: "Be brief." },
+        { role: "user", content: "Hello" },
+        { role: "assistant", content: "Hi there" },
+        { role: "user", content: "How are you?" },
+      ],
+    };
+    const translated = openaiToClaudeRequest("glm-cn/glm-5.4", openaiBody, false, {
+      _provider: "glm-cn",
+    }) as Record<string, unknown>;
+    const out = prepareClaudeRequest(translated, "glm-cn", false, "glm-cn/glm-5.4", {
+      fallbackToHeuristicWhenNoMarkers: true,
+    });
+    const markers = allMarkers(out);
+    assert.ok(markers.length >= 2, `expected breakpoints on the shipped body, got none`);
+    for (const m of markers) assert.deepEqual(m, NO_TTL);
+  });
+
+  test("full translator path: openai→claude for glm-5.3 ships zero breakpoints", () => {
+    const openaiBody = {
+      model: "glm-cn/glm-5.3",
+      messages: [
+        { role: "system", content: "Be brief." },
+        { role: "user", content: "Hello" },
+        { role: "assistant", content: "Hi there" },
+        { role: "user", content: "How are you?" },
+      ],
+    };
+    const translated = openaiToClaudeRequest("glm-cn/glm-5.3", openaiBody, false, {
+      _provider: "glm-cn",
+    }) as Record<string, unknown>;
+    const out = prepareClaudeRequest(translated, "glm-cn", false, "glm-cn/glm-5.3", {
+      fallbackToHeuristicWhenNoMarkers: true,
+    });
+    assert.deepEqual(allMarkers(out), []);
+  });
+});
