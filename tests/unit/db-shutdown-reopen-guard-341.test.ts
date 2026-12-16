@@ -50,14 +50,16 @@ test("open handle during stopping: getDbInstance still returns the singleton (dr
 test("closed handle during stopping: lazy reopen is rejected (#341)", () => {
   const db = core.getDbInstance(); // server started, handle open
   lifecycle.markServerStopping();
-  assert.ok(core.getDbInstance() === db, "open handle still returned while stopping (drain-time saves)");
+  assert.ok(
+    core.getDbInstance() === db,
+    "open handle still returned while stopping (drain-time saves)"
+  );
   core.closeDbInstance({ checkpointMode: null });
 
   assert.throws(
     () => core.getDbInstance(),
     (err: Error) =>
-      err.name === "DbClosedDuringShutdownError" ||
-      /closed during shutdown/i.test(err.message),
+      err.name === "DbClosedDuringShutdownError" || /closed during shutdown/i.test(err.message),
     "lazy reopen after close during stopping must throw DbClosedDuringShutdownError"
   );
 });
