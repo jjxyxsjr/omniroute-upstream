@@ -158,7 +158,6 @@ export function resolveProvidersWithoutRedactedThinking(
   );
 }
 
-
 // Placeholder thinking text used as last-resort fallback when:
 //   - Target upstream is a non-Anthropic Claude-shape provider
 //     (kimi-coding, glmt, zai, …) that rejects redacted_thinking blobs
@@ -540,7 +539,8 @@ function markMessageCacheControl(msg: ClaudeMessage, ttl?: string): boolean {
  * Vertex defaults to five minutes when ttl is omitted; unlike 1h, that mode is
  * supported by every cache-capable Claude model on Vertex and has cheaper writes.
  *
- * glm-cn (Zhipu Anthropic-compatible door) takes the same no-ttl shape as Vertex:
+ * fork-hook(#216 glmCnCacheMarkers): glm-cn (Zhipu Anthropic-compatible door)
+ * takes the same no-ttl shape as Vertex:
  * the `ttl` field is an Anthropic extension that has never been sent to this door,
  * while marker-less `{ type: "ephemeral" }` bodies are what native caching clients
  * have been shipping through it in production (measured 0% relay loss). Only the
@@ -677,11 +677,11 @@ function acceptsClaudeCacheBreakpoints(provider: string | null): boolean {
 }
 
 /**
- * glm-cn cache-marker rollout gate (#340): during the measured rollout only
- * glm-5.4 is marked — its implicit-cache relay loss (23% translated vs 0%
- * native-marked, same account/model) is the target, and 5.3/flash stay
- * unmarked until the before/after reads out. The emitted marker shape is the
- * no-ttl minimal one (see createDefaultClaudeCacheControl).
+ * fork-hook(#216 glmCnCacheMarkers): glm-cn cache-marker rollout gate (#340):
+ * during the measured rollout only glm-5.4 is marked — its implicit-cache relay
+ * loss (23% translated vs 0% native-marked, same account/model) is the target,
+ * and 5.3/flash stay unmarked until the before/after reads out. The emitted
+ * marker shape is the no-ttl minimal one (see createDefaultClaudeCacheControl).
  */
 const GLM_CACHE_MARKER_MODEL = /glm-5\.4/i;
 function isGlmCacheMarkerTarget(provider: string | null, model?: string | null): boolean {

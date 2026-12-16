@@ -72,11 +72,12 @@ export function cloneBoundedChatLogPayload(value: unknown, depth = 0): unknown {
   const entries = Object.entries(value as Record<string, unknown>);
   const maxKeys = getChatLogMaxObjectKeys();
   for (const [key, item] of maxKeys > 0 ? entries.slice(0, maxKeys) : entries) {
-    // Message arrays are the one place where the dropped head is evidence: the
-    // conversation's opening turns (system prompt, first user message) are what
-    // a prefix-cache investigation needs, and tail-only retention hides exactly
-    // that (#340). Keep a bounded head slice alongside the tail for this key
-    // only; every other array keeps the tail-only shape.
+    // fork-hook(#217 messagesHeadKeep): message arrays are the one place where
+    // the dropped head is evidence: the conversation's opening turns (system
+    // prompt, first user message) are what a prefix-cache investigation needs,
+    // and tail-only retention hides exactly that (#340). Keep a bounded head
+    // slice alongside the tail for this key only; every other array keeps the
+    // tail-only shape.
     if (key === "messages" && Array.isArray(item) && item.length > maxTailItems) {
       result[key] = cloneBoundedMessagesArray(item, depth + 1, maxTailItems);
       continue;
@@ -90,10 +91,10 @@ export function cloneBoundedChatLogPayload(value: unknown, depth = 0): unknown {
 }
 
 /**
- * Head+tail retention for oversized `messages` arrays: the first
- * MESSAGE_HEAD_KEEP entries (system prompt, opening turns) survive alongside
- * the bounded tail. Total retained entries stay within the tail budget + the
- * head slice, so artifact sizes stay bounded (+#340 cache forensics).
+ * fork-hook(#217 messagesHeadKeep): head+tail retention for oversized
+ * `messages` arrays — the first MESSAGE_HEAD_KEEP entries (system prompt,
+ * opening turns) survive alongside the bounded tail. Total retained entries
+ * stay within the tail budget, so artifact sizes stay bounded (#340).
  */
 const MESSAGE_HEAD_KEEP = 3;
 function cloneBoundedMessagesArray(
@@ -153,9 +154,10 @@ export function truncateForLog(value: unknown): Record<string, unknown> | null |
   if (typeof obj.provider === "string") summary.provider = obj.provider;
   if (Array.isArray(obj.messages)) {
     summary.messageCount = obj.messages.length;
-    // #340 cache forensics: keep the bounded opening turns (system prompt,
-    // first user message) even in the summary path — without them a prefix
-    // -cache investigation cannot see where the conversation begins.
+    // fork-hook(#217 messagesHeadKeep): #340 cache forensics — keep the bounded
+    // opening turns (system prompt, first user message) even in the summary
+    // path; without them a prefix-cache investigation cannot see where the
+    // conversation begins.
     if (obj.messages.length > 0) {
       summary.messagesHead = cloneBoundedChatLogPayload(obj.messages.slice(0, 3), 1);
     }

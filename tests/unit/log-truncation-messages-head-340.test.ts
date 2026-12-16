@@ -52,7 +52,9 @@ test("oversized messages arrays keep the head slice alongside the tail", () => {
 });
 
 test("non-messages arrays keep the tail-only shape", () => {
-  const body = { tools: Array.from({ length: TAIL_ITEMS + 200 }, (_, i) => ({ name: `tool_${i}` })) };
+  const body = {
+    tools: Array.from({ length: TAIL_ITEMS + 200 }, (_, i) => ({ name: `tool_${i}` })),
+  };
   const out = cloneBoundedChatLogPayload(body) as Record<string, unknown>;
   const tools = out.tools as Array<Record<string, unknown>>;
   assert.equal(tools[0]._omniroute_truncated_array, true);

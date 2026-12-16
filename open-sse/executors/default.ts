@@ -63,7 +63,7 @@ import {
 } from "@/lib/providers/validation/urlHelpers";
 import { forwardOpencodeClientHeaders } from "../utils/opencodeHeaders.ts";
 import { floorMuseOutputTokens } from "./default/museCode.ts";
-// fork-hook(#333 promptCacheKeyInject): vendor cache-affinity key injection for opt-in lanes
+// fork-hook(#214 promptCacheKeyInject): vendor cache-affinity key injection for opt-in lanes
 import {
   applyPromptCacheKeyHeader,
   assertNoPromptCacheKeyInjectOnCustomJson,
@@ -674,7 +674,7 @@ export class DefaultExecutor extends BaseExecutor {
       applyCustomHeaders(headers, credentials.providerSpecificData?.customHeaders);
     }
 
-    // fork-hook(#333 promptCacheKeyInject): Ark-style cache-affinity header for opt-in
+    // fork-hook(#214 promptCacheKeyInject): Ark-style cache-affinity header for opt-in
     // connections — after customHeaders so an operator-configured header always wins.
     applyPromptCacheKeyHeader(headers, body, credentials?.providerSpecificData);
 
@@ -829,7 +829,7 @@ export class DefaultExecutor extends BaseExecutor {
   transformRequest(model, body, stream, credentials) {
     const cleanedBody = super.transformRequest(model, body, stream, credentials);
     let withDefaults = applyProviderRequestDefaults(cleanedBody, this.config.requestDefaults);
-    // fork-hook(#333 promptCacheKeyInject): before stripUnsupportedParams so a provider
+    // fork-hook(#214 promptCacheKeyInject): before stripUnsupportedParams so a provider
     // denylist (e.g. nvidia's prompt_cache_key rule) stays authoritative over injection.
     withDefaults = injectPromptCacheKeyParam(withDefaults, credentials?.providerSpecificData);
 
@@ -1247,7 +1247,7 @@ export class DefaultExecutor extends BaseExecutor {
       this.provider?.startsWith?.("openai-compatible-") &&
       isCustomJsonProviderData(input.credentials?.providerSpecificData)
     ) {
-      // fork-hook(#333): the custom-JSON executor builds its own payload/headers and never
+      // fork-hook(#214 promptCacheKeyInject): the custom-JSON executor builds its own payload/headers and never
       // reaches transformRequest/buildHeaders — refuse an opt-in that would silently no-op.
       assertNoPromptCacheKeyInjectOnCustomJson(input.credentials?.providerSpecificData);
       return executeCustomJson(input, this.provider);
