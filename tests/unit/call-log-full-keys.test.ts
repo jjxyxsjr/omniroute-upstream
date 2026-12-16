@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {
+  isPipelineSizeLimitMarker,
+  isSizeLimitOmissionMarker,
+} from "../../src/shared/constants/callLogSizeLimitMarkers.ts";
 
 // Key-scoped full collection (#219, GitLab #338): OMNIROUTE_CALL_LOG_FULL_KEYS
 //  - resolves exact names and `prefix-*` rules (empty list = byte-identical behavior);
@@ -659,4 +663,188 @@ test("index guard: an empty list has no count to protect and reports nothing", a
   const errorLog = t.mock.method(console, "error", () => {});
   assert.equal(boundedQueries.countCallLogFullKeyRows(), 0);
   assert.equal(errorLog.mock.callCount(), 0);
+});
+
+// ── the 16MB boundary itself ─────────────────────────────────────────────────
+// The 512KB..16MB range is covered above at ~1.5MB. These pin the two sides of
+// the flagged budget: just inside is stored whole; past it the ordinary ladder
+// runs and every dropped payload is an explicit, checkable marker.
+
+const MB = 1024 * 1024;
+
+type StoredArtifact = {
+  requestBody: unknown;
+  responseBody: { choices?: Array<{ message?: { content?: string } }> };
+  pipeline: {
+    error?: unknown;
+    clientRawRequest?: { body?: { messages?: Array<{ content?: string }> } };
+  };
+};
+
+function makeArtifact(
+  id: string,
+  apiKeyName: string,
+  parts: { requestBody?: unknown; responseBody?: unknown; pipeline?: unknown }
+): Parameters<typeof callLogArtifacts.writeCallArtifact>[0] {
+  return {
+    schemaVersion: 5,
+    summary: {
+      id,
+      timestamp: "2026-03-10T00:00:00.000Z",
+      method: "POST",
+      path: "/v1/chat/completions",
+      status: 200,
+      model: "m",
+      requestedModel: null,
+      provider: "p",
+      account: "a",
+      connectionId: null,
+      duration: 1,
+      tokens: {
+        in: 1,
+        out: 1,
+        cacheRead: null,
+        cacheWrite: null,
+        reasoning: null,
+        compressed: null,
+      },
+      requestType: null,
+      sourceFormat: null,
+      targetFormat: null,
+      apiKeyId: null,
+      apiKeyName,
+      comboName: null,
+      comboStepId: null,
+      comboExecutionKey: null,
+    },
+    requestBody: parts.requestBody ?? null,
+    responseBody: parts.responseBody ?? null,
+    error: null,
+    pipeline: parts.pipeline ?? null,
+  } as Parameters<typeof callLogArtifacts.writeCallArtifact>[0];
+}
+
+function readStoredArtifact(relPath: string): { raw: string; parsed: StoredArtifact } {
+  const raw = fs.readFileSync(artifactAbsPath(relPath), "utf8");
+  return { raw, parsed: JSON.parse(raw) as StoredArtifact };
+}
+
+test("artifact ladder: a flagged-key artifact just under 16MB is stored whole", () => {
+  setFullKeysEnv("app-*");
+  try {
+    const text = "v".repeat(15 * MB);
+    const result = callLogArtifacts.writeCallArtifact(
+      makeArtifact("full-15m", "app-big", { requestBody: { text } }),
+      "2026-03-10/full-15m.json"
+    );
+    assert.ok(result);
+    assert.ok(result.sizeBytes > 15 * MB, "the artifact itself is past 15MB");
+    assert.ok(result.sizeBytes <= 16 * MB, "inside the flagged budget");
+
+    const { raw, parsed } = readStoredArtifact("2026-03-10/full-15m.json");
+    assert.equal(raw.includes(text), true, "stored whole");
+    assert.equal(raw.includes("_omniroute_truncated"), false, "no truncation markers");
+    assert.equal(
+      isSizeLimitOmissionMarker(parsed.requestBody),
+      false,
+      "the request body is not an omission placeholder"
+    );
+  } finally {
+    setFullKeysEnv(undefined);
+  }
+});
+
+test("artifact ladder: a flagged-key artifact over 16MB degrades with a checkable marker, not silently", () => {
+  setFullKeysEnv("app-*");
+  try {
+    const huge = "w".repeat(17 * MB);
+    const pipelineText = "p".repeat(1 * MB);
+    const responseText = "r".repeat(200_000);
+    // App-line shape: a chat body, the response, and the pipeline's translated
+    // copy of the request. The body alone is past the flagged budget; the rest
+    // is past the 512KB ladder budget but far inside 16MB.
+    const artifact = makeArtifact("full-17m", "app-big", {
+      requestBody: { model: "m", messages: [{ role: "user", content: huge }] },
+      responseBody: { choices: [{ message: { role: "assistant", content: responseText } }] },
+      pipeline: {
+        clientRawRequest: {
+          body: { model: "m", messages: [{ role: "user", content: pipelineText }] },
+        },
+      },
+    });
+    assert.equal(
+      callLogArtifacts.getArtifactMaxBytesForTest(artifact),
+      16 * MB,
+      "the ladder judges this artifact against 16MB"
+    );
+
+    const result = callLogArtifacts.writeCallArtifact(artifact, "2026-03-10/full-17m.json");
+    assert.ok(result, "over budget is degraded and written, never dropped");
+    assert.ok(result.sizeBytes <= 16 * MB, "the stored form is inside the flagged budget");
+    assert.ok(
+      result.sizeBytes > MB,
+      "the 16MB budget keeps the pipeline and response that the 512KB ladder drops"
+    );
+
+    const { raw, parsed } = readStoredArtifact("2026-03-10/full-17m.json");
+    assert.equal(
+      isSizeLimitOmissionMarker(parsed.requestBody),
+      true,
+      "the dropped body is the upstream omission placeholder"
+    );
+    assert.equal(raw.includes(huge), false, "the over-budget body is not on disk");
+    assert.equal(
+      JSON.stringify(parsed.responseBody).includes(responseText),
+      true,
+      "response kept whole"
+    );
+    assert.equal(
+      JSON.stringify(parsed.pipeline).includes(pipelineText),
+      true,
+      "pipeline kept whole"
+    );
+  } finally {
+    setFullKeysEnv(undefined);
+  }
+});
+
+test("artifact ladder: over-budget behavior outside the list is identical with and without a list", () => {
+  const build = () =>
+    makeArtifact("plain-17m", "someone-else", {
+      requestBody: { model: "m", messages: [{ role: "user", content: "w".repeat(17 * MB) }] },
+      responseBody: { choices: [{ message: { role: "assistant", content: "r".repeat(200_000) } }] },
+      pipeline: {
+        clientRawRequest: {
+          body: { model: "m", messages: [{ role: "user", content: "p".repeat(1 * MB) }] },
+        },
+      },
+    });
+
+  // Today's shape: no list, the same over-budget artifact under the 512KB ladder.
+  setFullKeysEnv(undefined);
+  const baseline = callLogArtifacts.writeCallArtifact(build(), "2026-03-10/plain-17m-a.json");
+  assert.ok(baseline);
+  const baselineStored = readStoredArtifact("2026-03-10/plain-17m-a.json");
+  assert.ok(baseline.sizeBytes <= 512 * 1024, "the 512KB ladder cap holds");
+  assert.equal(
+    isPipelineSizeLimitMarker(baselineStored.parsed.pipeline.error),
+    true,
+    "degraded with the upstream pipeline marker"
+  );
+
+  // A list that does not name this key changes nothing about that.
+  setFullKeysEnv("app-*");
+  try {
+    const withList = callLogArtifacts.writeCallArtifact(build(), "2026-03-10/plain-17m-b.json");
+    assert.ok(withList);
+    const withListStored = readStoredArtifact("2026-03-10/plain-17m-b.json");
+    assert.equal(withList.sizeBytes, baseline.sizeBytes);
+    assert.equal(
+      withListStored.raw,
+      baselineStored.raw,
+      "a non-listed key stores byte-identical bytes whether or not a list exists"
+    );
+  } finally {
+    setFullKeysEnv(undefined);
+  }
 });
