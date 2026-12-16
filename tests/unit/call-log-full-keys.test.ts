@@ -585,11 +585,10 @@ test("countCallLogArtifactRowsForCap: subtraction matches direct SQL with rules 
 test("flagged count query rides the api-key index when the schema provisions it", () => {
   setFullKeysEnv("app-*");
   try {
+    // A fresh database has no such index (the migrations do not create it) —
+    // provision it exactly the way the guard's log line says to.
+    core.getDbInstance().prepare(fullKeys.CALL_LOG_FULL_KEY_COUNT_INDEX_DDL).run();
     const db = core.getDbInstance();
-    const indexes = db.prepare("PRAGMA index_list(call_logs)").all() as Array<{ name: string }>;
-    if (!indexes.some((row) => row.name === "idx_cl_apikey_ts")) {
-      return; // fresh test DB: production provisions this index out of band
-    }
     const plan = db
       .prepare(
         `EXPLAIN QUERY PLAN SELECT COUNT(*) AS cnt FROM call_logs
@@ -606,4 +605,58 @@ test("flagged count query rides the api-key index when the schema provisions it"
   } finally {
     setFullKeysEnv(undefined);
   }
+});
+
+// ── index guard: the count's index is not provisioned by any migration ──────
+
+function hasApiKeyIndex(): boolean {
+  const indexes = core.getDbInstance().prepare("PRAGMA index_list(call_logs)").all() as Array<{
+    name: string;
+  }>;
+  return indexes.some((row) => row.name === fullKeys.CALL_LOG_FULL_KEY_COUNT_INDEX_NAME);
+}
+
+test("index guard: a missing index is reported once with the fix, and no DDL is run", async (t) => {
+  // A list of its own, so the one-shot report is not masked by another test's.
+  setFullKeysEnv("guard-missing-*");
+  const errorLog = t.mock.method(console, "error", () => {});
+  try {
+    insertMetadataRow("guard-m1", "2026-03-01T00:00:00.000Z", "guard-missing-x");
+    assert.equal(hasApiKeyIndex(), false, "fresh database: the migrations created no such index");
+
+    assert.equal(boundedQueries.countCallLogFullKeyRows(), 1);
+    assert.equal(boundedQueries.countCallLogFullKeyRows(), 1);
+
+    assert.equal(errorLog.mock.callCount(), 1, "reported once per whitelist, not once per pass");
+    const line = errorLog.mock.calls[0].arguments.map(String).join(" ");
+    assert.match(line, /idx_cl_apikey_ts/);
+    assert.match(line, /full table scan/, "states the consequence");
+    assert.ok(
+      line.includes(fullKeys.CALL_LOG_FULL_KEY_COUNT_INDEX_DDL),
+      `carries the exact fix: ${line}`
+    );
+    assert.equal(hasApiKeyIndex(), false, "a read path never runs DDL");
+  } finally {
+    setFullKeysEnv(undefined);
+  }
+});
+
+test("index guard: a provisioned index keeps the count silent", async (t) => {
+  setFullKeysEnv("guard-present-*");
+  const errorLog = t.mock.method(console, "error", () => {});
+  try {
+    core.getDbInstance().prepare(fullKeys.CALL_LOG_FULL_KEY_COUNT_INDEX_DDL).run();
+    insertMetadataRow("guard-p1", "2026-03-01T00:00:00.000Z", "guard-present-x");
+
+    assert.equal(boundedQueries.countCallLogFullKeyRows(), 1);
+    assert.equal(errorLog.mock.callCount(), 0);
+  } finally {
+    setFullKeysEnv(undefined);
+  }
+});
+
+test("index guard: an empty list has no count to protect and reports nothing", async (t) => {
+  const errorLog = t.mock.method(console, "error", () => {});
+  assert.equal(boundedQueries.countCallLogFullKeyRows(), 0);
+  assert.equal(errorLog.mock.callCount(), 0);
 });

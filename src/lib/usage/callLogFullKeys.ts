@@ -53,6 +53,20 @@ export const CALL_LOG_FULL_ARTIFACT_MAX_BYTES = 16 * 1024 * 1024;
 
 const DEFAULT_FULL_RETENTION_DAYS = 90;
 
+/**
+ * The index the flagged-row COUNT (callLogsBoundedQueries.ts
+ * countCallLogFullKeyRows) rides: it references no other column, so with the
+ * index the count is an index-only scan. Production provisions it out of band
+ * and no migration creates it, so a fresh / upstream-based database has to run
+ * the count as a full table scan for as long as the whitelist is non-empty.
+ * Exported so the guard's log line and the test that provisions a fresh
+ * database state the same DDL. The guard never runs it: schema changes belong
+ * to migrations / ops, not to a read path.
+ */
+export const CALL_LOG_FULL_KEY_COUNT_INDEX_NAME = "idx_cl_apikey_ts";
+export const CALL_LOG_FULL_KEY_COUNT_INDEX_DDL =
+  "CREATE INDEX IF NOT EXISTS idx_cl_apikey_ts ON call_logs (api_key_name, timestamp)";
+
 export type CallLogFullKeyRules = {
   /** Exact key names (no trailing "*"). */
   exact: string[];

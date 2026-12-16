@@ -3,7 +3,10 @@ import { getDbInstance } from "../db/core";
 import {
   buildFullKeyExclusionSql,
   buildFullKeyOnlySql,
+  CALL_LOG_FULL_KEY_COUNT_INDEX_DDL,
+  CALL_LOG_FULL_KEY_COUNT_INDEX_NAME,
   getCallLogFullKeyRules,
+  type CallLogFullKeyRules,
 } from "./callLogFullKeys.ts";
 
 // #5618 — node:sqlite's StatementSync.all() materializes the ENTIRE result set as
@@ -93,10 +96,44 @@ export function countCallLogFullKeyRows(): number {
   const { sql, params } = buildFullKeyOnlySql();
   if (!sql) return 0;
   const db = getDbInstance();
+  // fork-hook(#219 callLogFullKeys): the index-only plan above is conditional on
+  // an index no migration creates — say so instead of scanning in silence
+  warnIfCallLogFullKeyCountIndexMissing();
   const row = db
     .prepare(`SELECT COUNT(*) AS cnt FROM call_logs WHERE 1=1${sql}`)
     .get(...params) as { cnt: number };
   return row.cnt;
+}
+
+/** The whitelist the index guard last reported against (one report per list). */
+let fullKeyCountIndexReportedFor: CallLogFullKeyRules | undefined;
+
+/**
+ * fork-hook(#219 callLogFullKeys): guard for the index {@link countCallLogFullKeyRows}
+ * relies on. Production has it from an out-of-band fix; the upstream migrations
+ * do not create it, so on a fresh or upstream-based database every rotate pass
+ * runs the whitelist count as a full table scan for as long as the list is
+ * non-empty. Reports the consequence and the exact fix once per whitelist, at
+ * error level — and deliberately runs no DDL: this is a read path, and schema
+ * changes belong to migrations / ops. Keyed on the resolved rules object (one
+ * object per raw env value), so a changed list is re-checked without a reset
+ * hook.
+ */
+export function warnIfCallLogFullKeyCountIndexMissing(
+  rules: CallLogFullKeyRules = getCallLogFullKeyRules()
+): void {
+  const indexes = getDbInstance().prepare("PRAGMA index_list(call_logs)").all() as Array<{
+    name: string;
+  }>;
+  const present = indexes.some((row) => row.name === CALL_LOG_FULL_KEY_COUNT_INDEX_NAME);
+  if (present || fullKeyCountIndexReportedFor === rules) return;
+  fullKeyCountIndexReportedFor = rules;
+  console.error(
+    `[callLogs] OMNIROUTE_CALL_LOG_FULL_KEYS is set but call_logs has no index ${CALL_LOG_FULL_KEY_COUNT_INDEX_NAME}: ` +
+      "the full-key row count degrades from an index-only scan to a full table scan on every rotate pass. " +
+      "The migrations do not create this index (production has it from an out-of-band fix); create it out of band: " +
+      CALL_LOG_FULL_KEY_COUNT_INDEX_DDL
+  );
 }
 
 /**
