@@ -983,7 +983,7 @@ export class DbRestoreInProgressError extends Error {
   }
 }
 
-// fork-hook(#218 shutdown-reopen-guard): a lazy reopen after graceful shutdown froze
+// fork-hook(#218 shutdownReopenGuard): a lazy reopen after graceful shutdown froze
 // the process until SIGKILL. After closeDbInstance() runs (end of the shutdown
 // cleanup), delayed follow-ups still call getDbInstance() — the in-flight request's
 // call-log save (buildCallLogRow binds before any await), timers that fired between
@@ -1058,7 +1058,7 @@ export function getDbInstance(): SqliteDatabase {
   const existing = getDb();
   if (existing) return existing;
 
-  // fork-hook(#218 shutdown-reopen-guard): no lazy reopen once the server is stopping
+  // fork-hook(#218 shutdownReopenGuard): no lazy reopen once the server is stopping
   // and the singleton is gone (closed by the shutdown cleanup). Drain-time saves while
   // the handle is still open hit `existing` above and are unaffected; a reopen during
   // "stopping" can only come from a post-close follow-up and is never useful. The
