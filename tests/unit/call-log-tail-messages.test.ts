@@ -25,15 +25,17 @@ const OMITTED = "[omitted: call log artifact size limit exceeded]";
 // entirely (#91).
 function bigChatBody(messageCount: number, perMessageBytes: number) {
   const filler = "x".repeat(perMessageBytes);
-  // Marker at the END of each message: the tail-shrink keeps the tail of every
-  // text, so only end-anchored markers survive — the same property a real
-  // conversation relies on (the newest words of a turn are what matter).
+  // Both-anchored markers: the tail-shrink keeps the tail of every text (so
+  // end-anchored markers survive in the tail) and the #217 head retention
+  // keeps the front (so start-anchored markers survive in the head) — the
+  // same property a real conversation relies on (the newest words of a turn
+  // and the opening words of the system prompt are what matter).
   return {
     model: "glm-5.3",
     stream: true,
     messages: Array.from({ length: messageCount }, (_, i) => ({
       role: i % 2 === 0 ? "user" : "assistant",
-      content: [{ type: "text", text: `${filler} end-msg-${i}` }],
+      content: [{ type: "text", text: `start-msg-${i} ${filler} end-msg-${i}` }],
     })),
   };
 }
@@ -94,8 +96,8 @@ test("an oversized chat body keeps tail messages instead of omitting everything"
   );
   assert.equal(boundaryIdx, 1 + 3, "boundary sits right after the head slice");
   const headJson = JSON.stringify(messages.slice(1, boundaryIdx));
-  assert.ok(headJson.includes("end-msg-0"), "head keeps the opening turn");
-  assert.ok(headJson.includes("end-msg-2"), "head keeps exactly three entries");
+  assert.ok(headJson.includes("start-msg-0"), "head keeps the opening turn (front of its text)");
+  assert.ok(headJson.includes("start-msg-2"), "head keeps exactly three entries");
   // Tail retention: the LAST authored turn must be present (the newest turns
   // carry the failure context — the whole point of #91).
   const last = messages[messages.length - 1];
@@ -340,4 +342,43 @@ test("fit-guard: a cap with no headroom keeps the ladder slot via the tail-only 
     withHead.length - 4,
     "fallback = augmented minus the head slice and the boundary sentinel"
   );
+});
+
+test("#217 head texts keep their beginning, not their end (prefix-cache forensics wants the opening)", () => {
+  // ZCode-style clients carry multi-KB system prompts; a tail-direction shrink
+  // of the head would keep the wrong end — the opening of the system prompt is
+  // exactly the bytes a prefix-cache investigation matches on. The head must
+  // cut from the end and keep the front; and it never uses the role-blind
+  // machine-context (256B) tier, so a >2KB text-only user turn in the head
+  // keeps its full 8KB-budget text.
+  const bulk = bigChatBody(42, 24 * 1024);
+  const body = {
+    model: "glm-5.3",
+    stream: true,
+    messages: [
+      { role: "system", content: `SYS-OPEN ${"x".repeat(40 * 1024)} SYS-END` },
+      { role: "user", content: [{ type: "text", text: `USER-HEAD-FULL ${"y".repeat(5 * 1024)}` }] },
+      ...bulk.messages,
+    ],
+  };
+  const stored = roundTrip(artifact(body));
+
+  const req = stored.requestBody as Record<string, unknown>;
+  const messages = req.messages as Array<{ content?: Array<{ text?: string }> }>;
+  const boundaryIdx = messages.findIndex(
+    (m) => (m as unknown as Record<string, unknown>)?._omniroute_head_tail_boundary === true
+  );
+  assert.equal(boundaryIdx, 4, "head = system + 5KB user turn + first bulk turn");
+  const systemRaw = (messages[1] as { content?: unknown }).content;
+  const system = typeof systemRaw === "string" ? systemRaw : JSON.stringify(systemRaw);
+  assert.ok(system.startsWith("SYS-OPEN"), "system head keeps the opening bytes");
+  assert.ok(!system.includes("SYS-END"), "system tail end is cut");
+  assert.ok(system.includes("head-truncated"), "a cut head says it was cut from the end");
+  const user5k = JSON.stringify(messages[2]);
+  assert.ok(user5k.includes("USER-HEAD-FULL"), "5KB user head text survives");
+  assert.ok(
+    !user5k.includes("head-truncated") && !user5k.includes("truncated: call log size limit"),
+    "head never uses the 256B machine-context tier (role-blind classification is tail-only)"
+  );
+  assert.ok(JSON.stringify(messages).includes("end-msg-41"), "tail keeps the newest turn");
 });
