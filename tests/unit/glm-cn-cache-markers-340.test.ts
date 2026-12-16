@@ -59,6 +59,19 @@ function allMarkers(body: Record<string, unknown>): unknown[] {
   return found;
 }
 
+/** Deep copy with every `cache_control` key removed — what the wire body looks like minus markers. */
+function withoutMarkers(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutMarkers);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (k !== "cache_control") out[k] = withoutMarkers(v);
+    }
+    return out;
+  }
+  return value;
+}
+
 const NO_TTL = { type: "ephemeral" };
 
 describe("glm-cn cache markers (#340 rollout gate)", () => {
@@ -203,5 +216,60 @@ describe("glm-cn cache markers (#340 rollout gate)", () => {
     }
     // …while the cache markers are still on the wire.
     assert.ok(allMarkers(out).length >= 3);
+  });
+
+  test("the gate is the only switch: on vs off bodies differ by cache_control alone", () => {
+    // A model inside the gate (glm-5.4) and a sibling outside it (glm-5.4x) go
+    // through the same preparer on the same body. Whatever else the widened
+    // supportsPromptCaching gate touches (thinking replay, tool-result markers…)
+    // shows up here as a non-marker difference — the class of regression the
+    // pre-switch review had to catch by hand (B1).
+    const body: Record<string, unknown> = {
+      model: "glm-cn/glm-5.4",
+      thinking: { type: "enabled", budget_tokens: 2048 },
+      system: [{ type: "text", text: "You are a helpful assistant." }],
+      tools: [
+        {
+          name: "get_weather",
+          description: "Weather lookup",
+          input_schema: { type: "object", properties: {} },
+        },
+      ],
+      messages: [
+        { role: "user", content: [{ type: "text", text: "What is the weather in Paris?" }] },
+        {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "The user asks about Paris weather.", signature: "" },
+            { type: "tool_use", id: "toolu_01", name: "get_weather", input: { city: "Paris" } },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_01",
+              content: [{ type: "text", text: "18C, cloudy" }],
+            },
+          ],
+        },
+        { role: "assistant", content: [{ type: "text", text: "It is 18C and cloudy." }] },
+        { role: "user", content: [{ type: "text", text: "And tomorrow?" }] },
+      ],
+      max_tokens: 512,
+    };
+    const opts = { fallbackToHeuristicWhenNoMarkers: true };
+    const on = prepareClaudeRequest(structuredClone(body), "glm-cn", false, "glm-cn/glm-5.4", opts);
+    const off = prepareClaudeRequest(
+      structuredClone(body),
+      "glm-cn",
+      false,
+      "glm-cn/glm-5.4x",
+      opts
+    );
+    assert.ok(allMarkers(on).length >= 3, "gate on: markers expected");
+    assert.deepEqual(allMarkers(off), [], "gate off: no markers");
+    assert.deepEqual(withoutMarkers(on), withoutMarkers(off));
   });
 });
