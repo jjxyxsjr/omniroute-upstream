@@ -14,6 +14,7 @@ const nativeSources = new Set(
     "src/lib/usage/callLogArtifactWorker.ts",
     "src/lib/usage/callLogArtifacts.ts",
     "src/lib/usage/callLogTailMessages.ts", // fork-hook(#91 messagesTail): callLogArtifacts.ts imports it at runtime
+    "src/lib/usage/callLogFullKeys.ts", // fork-hook(#219 callLogFullKeys): callLogArtifacts.ts imports it at runtime
     "src/lib/dataPaths.ts",
     "src/lib/logEnv.ts",
     "src/lib/db/booleanSetting.ts",

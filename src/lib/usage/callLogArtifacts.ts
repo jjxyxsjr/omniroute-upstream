@@ -17,6 +17,8 @@ import {
   buildMessagesTailArtifactForSizeLimit,
   resolveCallLogArtifactMaxBytesOverride,
 } from "./callLogTailMessages.ts"; // fork-hook(#91 messagesTail)
+// fork-hook(#219 callLogFullKeys): flagged keys skip the 512KB ladder budget
+import { CALL_LOG_FULL_ARTIFACT_MAX_BYTES, isCallLogFullKeyName } from "./callLogFullKeys.ts";
 
 const isCloud = typeof globalThis.caches === "object" && globalThis.caches !== null;
 const isBuildPhase =
@@ -206,7 +208,7 @@ function omitOversizedPipeline(artifact: CallLogArtifact): CallLogArtifact {
 // assertions measure against the same cap the ladder enforces instead of a
 // hardcoded byte count.
 export function getArtifactMaxBytesForTest(artifact: CallLogArtifact): number {
-  return getArtifactMaxBytes(artifact);
+  return resolveArtifactStorageMaxBytes(artifact);
 }
 
 function getArtifactMaxBytes(artifact: CallLogArtifact): number {
@@ -214,6 +216,20 @@ function getArtifactMaxBytes(artifact: CallLogArtifact): number {
   return artifact.pipeline
     ? getCallLogPipelineMaxSizeBytes()
     : (resolveCallLogArtifactMaxBytesOverride() ?? MAX_CALL_LOG_ARTIFACT_BYTES);
+}
+
+/**
+ * fork-hook(#219 callLogFullKeys): flagged keys measure against the 16MB
+ * full-collection budget (the ceiling the details read path and the #91 env
+ * override already enforce) instead of the 512KB pipeline cap. Beyond it the
+ * ordinary ladder still runs, so an over-budget flagged artifact degrades
+ * through the same checkable omission markers rather than failing silently.
+ */
+function resolveArtifactStorageMaxBytes(artifact: CallLogArtifact): number {
+  if (isCallLogFullKeyName(artifact.summary?.apiKeyName)) {
+    return CALL_LOG_FULL_ARTIFACT_MAX_BYTES;
+  }
+  return getArtifactMaxBytes(artifact);
 }
 
 function buildMinimalArtifactForSizeLimit(artifact: CallLogArtifact) {
@@ -293,9 +309,9 @@ function buildSizeLimitStages(artifact: CallLogArtifact): Array<() => unknown> {
         preserveErrorForSizeLimit,
         // fork-hook(#217 messagesTailHeadKeep): the stage's head-retention
         // fit-check must measure against the same cap this ladder judges
-        // candidates with (getArtifactMaxBytes — pipeline rows get the
-        // pipeline cap), so the two can never drift apart.
-        maxBytes: () => getArtifactMaxBytes(artifact),
+        // candidates with (the flagged-key budget or getArtifactMaxBytes —
+        // pipeline rows get the pipeline cap), so the two can never drift apart.
+        maxBytes: () => resolveArtifactStorageMaxBytes(artifact),
       }) ?? omitOversizedPipeline(artifact),
     () => omitBodies(omitOversizedPipeline(artifact)),
     // The summary alone exceeded the cap (pathological). Keep the error so the
@@ -310,7 +326,9 @@ function serializeArtifactForStorage(artifact: CallLogArtifact): string {
     return JSON.stringify(artifact, null, 2);
   }
 
-  const maxBytes = getArtifactMaxBytes(artifact);
+  // fork-hook(#219 callLogFullKeys): the ladder judges flagged keys against the
+  // 16MB budget instead of the 512KB pipeline cap
+  const maxBytes = resolveArtifactStorageMaxBytes(artifact);
   // Single-pass, non-pretty serialization on the hot path. Artifacts are machine-read via
   // JSON.parse (readCallArtifact), so pretty-printing only doubled the bytes and CPU of
   // serializing large request/response bodies on every request — a contributor to the

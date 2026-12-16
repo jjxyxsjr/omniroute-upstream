@@ -5,6 +5,11 @@ import {
   getChatLogMaxObjectKeys,
   getChatLogMaxBodyBytes,
 } from "@/lib/logEnv";
+// fork-hook(#219 callLogFullKeys): flagged keys capture at the raised text/body budgets
+import {
+  CALL_LOG_FULL_MAX_BODY_BYTES,
+  CALL_LOG_FULL_TEXT_LIMIT_CHARS,
+} from "@/lib/usage/callLogFullKeys.ts";
 import { createHash } from "node:crypto";
 import { estimateSizeFast } from "../../utils/estimateSize.ts";
 
@@ -15,8 +20,7 @@ export function capMemoryExtractionText(value: string): string {
   return value.slice(-MEMORY_EXTRACTION_TEXT_LIMIT);
 }
 
-export function truncateChatLogText(value: string): string {
-  const limit = getChatLogTextLimit();
+export function truncateChatLogText(value: string, limit = getChatLogTextLimit()): string {
   if (value.length <= limit) return value;
   const head = value.slice(0, Math.floor(limit / 2));
   const tail = value.slice(-Math.ceil(limit / 2));
@@ -31,10 +35,14 @@ export function truncateChatLogText(value: string): string {
  * dedup/correlation across rows) and a 64-char head. Strings under the limit
  * and non-image oversize strings keep their existing behavior.
  */
-export function collapseOversizedDataUrlForLog(value: string): string | Record<string, unknown> {
-  if (value.length <= getChatLogTextLimit()) return value;
+export function collapseOversizedDataUrlForLog(
+  value: string,
+  // fork-hook(#219 callLogFullKeys): flagged keys take the raised string budget
+  limit = getChatLogTextLimit()
+): string | Record<string, unknown> {
+  if (value.length <= limit) return value;
   const match = /^data:(image\/[-\w.+/]+);base64,([\s\S]*)$/.exec(value);
-  if (!match) return truncateChatLogText(value);
+  if (!match) return truncateChatLogText(value, limit);
   return {
     _omniroute_image_ref: true,
     mime: match[1],
@@ -44,9 +52,19 @@ export function collapseOversizedDataUrlForLog(value: string): string | Record<s
   };
 }
 
-export function cloneBoundedChatLogPayload(value: unknown, depth = 0): unknown {
+export function cloneBoundedChatLogPayload(
+  value: unknown,
+  depth = 0,
+  // fork-hook(#219 callLogFullKeys): recursion carries the flagged-key capture budget
+  fullCapture = false
+): unknown {
   if (value === null || value === undefined) return value;
-  if (typeof value === "string") return collapseOversizedDataUrlForLog(value);
+  if (typeof value === "string") {
+    return collapseOversizedDataUrlForLog(
+      value,
+      fullCapture ? CALL_LOG_FULL_TEXT_LIMIT_CHARS : getChatLogTextLimit()
+    );
+  }
   if (typeof value !== "object") return value;
   if (depth >= getChatLogMaxDepth()) return "[MaxDepth]";
 
@@ -54,7 +72,8 @@ export function cloneBoundedChatLogPayload(value: unknown, depth = 0): unknown {
 
   if (Array.isArray(value)) {
     const retained = value.length > maxTailItems ? value.slice(-maxTailItems) : value;
-    const cloned = retained.map((item) => cloneBoundedChatLogPayload(item, depth + 1));
+    // fork-hook(#219 callLogFullKeys): recursion carries the flagged-key budget
+    const cloned = retained.map((item) => cloneBoundedChatLogPayload(item, depth + 1, fullCapture));
     if (value.length > maxTailItems) {
       return [
         {
@@ -79,10 +98,11 @@ export function cloneBoundedChatLogPayload(value: unknown, depth = 0): unknown {
     // slice alongside the tail for this key only; every other array keeps the
     // tail-only shape.
     if (key === "messages" && Array.isArray(item) && item.length > maxTailItems) {
-      result[key] = cloneBoundedMessagesArray(item, depth + 1, maxTailItems);
+      result[key] = cloneBoundedMessagesArray(item, depth + 1, maxTailItems, fullCapture);
       continue;
     }
-    result[key] = cloneBoundedChatLogPayload(item, depth + 1);
+    // fork-hook(#219 callLogFullKeys): recursion carries the flagged-key budget
+    result[key] = cloneBoundedChatLogPayload(item, depth + 1, fullCapture);
   }
   if (maxKeys > 0 && entries.length > maxKeys) {
     result._omniroute_truncated_keys = entries.length - maxKeys;
@@ -101,16 +121,22 @@ const MESSAGE_HEAD_KEEP = 3;
 function cloneBoundedMessagesArray(
   value: unknown[],
   depth: number,
-  maxTailItems: number
+  maxTailItems: number,
+  // fork-hook(#219 callLogFullKeys): head/tail message clones honor the flagged budget
+  fullCapture = false
 ): unknown[] {
   // A tail budget smaller than the head slice shrinks the head, never the budget.
   const headKeep = Math.min(MESSAGE_HEAD_KEEP, maxTailItems);
   const tailItems = Math.max(0, maxTailItems - headKeep);
-  const head = value.slice(0, headKeep).map((item) => cloneBoundedChatLogPayload(item, depth + 1));
+  const head = value
+    .slice(0, headKeep)
+    .map((item) => cloneBoundedChatLogPayload(item, depth + 1, fullCapture));
   // slice(-0) would return the whole array — keep an empty tail empty.
   const tail =
     tailItems > 0
-      ? value.slice(-tailItems).map((item) => cloneBoundedChatLogPayload(item, depth + 1))
+      ? value
+          .slice(-tailItems)
+          .map((item) => cloneBoundedChatLogPayload(item, depth + 1, fullCapture))
       : [];
   return [
     {
@@ -140,10 +166,14 @@ function cloneBoundedMessagesArray(
  * and string length, so this stays a small, bounded addition rather than a
  * separately-budgeted multi-KB/MB re-clone.
  */
-export function truncateForLog(value: unknown): Record<string, unknown> | null | undefined {
+export function truncateForLog(
+  value: unknown,
+  // fork-hook(#219 callLogFullKeys): flagged keys summarize only past the 16MB budget
+  fullCapture = false
+): Record<string, unknown> | null | undefined {
   if (value === null || value === undefined) return value as null | undefined;
   if (typeof value !== "object") return value as unknown as Record<string, unknown>;
-  const maxBodyBytes = getChatLogMaxBodyBytes();
+  const maxBodyBytes = fullCapture ? CALL_LOG_FULL_MAX_BODY_BYTES : getChatLogMaxBodyBytes();
   // Pass maxBodyBytes as the early-exit point — otherwise estimateSizeFast's
   // own default 256KB early-exit caps what it can ever report, silently
   // making any configured threshold above 256KB unreachable (#trunc-limit-config).
@@ -164,7 +194,7 @@ export function truncateForLog(value: unknown): Record<string, unknown> | null |
     // path; without them a prefix-cache investigation cannot see where the
     // conversation begins.
     if (obj.messages.length > 0) {
-      summary.messagesHead = cloneBoundedChatLogPayload(obj.messages.slice(0, 3), 1);
+      summary.messagesHead = cloneBoundedChatLogPayload(obj.messages.slice(0, 3), 1, fullCapture);
     }
   }
   // Responses API bodies use `input[]`, not `messages[]` (OpenAI-chat/Gemini-only
@@ -174,6 +204,7 @@ export function truncateForLog(value: unknown): Record<string, unknown> | null |
   else if (Array.isArray(obj.input)) summary.messageCount = obj.input.length;
   if (Array.isArray(obj.contents)) summary.contentCount = obj.contents.length;
   if (typeof obj.stream === "boolean") summary.stream = obj.stream;
-  if (Array.isArray(obj.tools)) summary.tools = cloneBoundedChatLogPayload(obj.tools);
+  if (Array.isArray(obj.tools))
+    summary.tools = cloneBoundedChatLogPayload(obj.tools, 0, fullCapture);
   return summary;
 }

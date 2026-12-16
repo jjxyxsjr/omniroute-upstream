@@ -17,7 +17,7 @@ import path from "node:path";
 import { getDbInstance } from "../db/core";
 import { expirePendingCallLogDetails } from "../db/callLogDetails";
 import {
-  countCallLogArtifactRows,
+  countCallLogArtifactRowsForCap,
   findReferencedArtifacts,
   selectCallLogArtifactIdsBefore,
   selectCallLogIdsBefore,
@@ -30,6 +30,8 @@ import {
   getCallLogMaxEntries,
   getCallLogsTableMaxRows,
 } from "../logEnv";
+// fork-hook(#219 callLogFullKeys): flagged-key retention clock + cap-page exclusion fragment
+import { buildFullKeyExclusionSql, getCallLogFullRetentionDays } from "./callLogFullKeys.ts";
 import { resolveCallLogRetentionDays } from "./callLogRetention";
 import { isSqlitePagerCorruptError, notePagerCorruption } from "../db/healthCheck";
 
@@ -186,15 +188,24 @@ function evictCallLogArtifactsByIds(ids: string[]): EvictResult {
  * Downsize every artifact-bearing row older than `cutoff` to metadata-only
  * (bounded per pass). Returns the eviction counts; no rows are deleted.
  * fork-hook(#212 callLogArtifactRetention): fork-only split eviction entry.
+ *
+ * fork-hook(#219 callLogFullKeys): `onlyFullKeys` scopes the pass to the
+ * whitelisted population's own retention clock; the default scope skips
+ * whitelisted rows entirely so the shared clock never touches them.
  */
 export function evictCallLogArtifactsBefore(
   cutoff: string,
-  maxDeletes = Number.POSITIVE_INFINITY
+  maxDeletes = Number.POSITIVE_INFINITY,
+  options: { onlyFullKeys?: boolean } = {}
 ): EvictResult {
   let evictedRows = 0;
   let deletedArtifacts = 0;
   while (evictedRows < maxDeletes) {
-    const ids = selectCallLogArtifactIdsBefore(cutoff, Math.min(5000, maxDeletes - evictedRows));
+    const ids = selectCallLogArtifactIdsBefore(
+      cutoff,
+      Math.min(5000, maxDeletes - evictedRows),
+      options.onlyFullKeys === true
+    );
     if (ids.length === 0) break;
     const result = evictCallLogArtifactsByIds(ids);
     evictedRows += result.evictedRows;
@@ -422,7 +433,9 @@ function trimCallLogArtifactsToMaxRows(maxRows: number, maxDeletes: number): Del
   let deletedArtifacts = 0;
 
   while (evictedRows < maxDeletes) {
-    const artifactRows = countCallLogArtifactRows();
+    // fork-hook(#219 callLogFullKeys): the cap accounts only non-flagged artifact rows,
+    // so flagged keys neither consume cap space nor get evicted by it.
+    const artifactRows = countCallLogArtifactRowsForCap();
     if (artifactRows <= maxRows) break;
 
     const toEvict = Math.min(artifactRows - maxRows, 5000, maxDeletes - evictedRows);
@@ -471,17 +484,21 @@ export function trimCallLogsToMaxRows(
   const db = getDbInstance();
   let deletedRows = 0;
   let deletedArtifacts = 0;
+  // fork-hook(#219 callLogFullKeys): legacy cap counts and evicts non-flagged rows only
+  const exclusion = buildFullKeyExclusionSql();
 
   while (deletedRows < maxDeletes) {
-    const currentCount = db.prepare("SELECT COUNT(*) AS cnt FROM call_logs").get() as {
+    const currentCount = db
+      .prepare(`SELECT COUNT(*) AS cnt FROM call_logs WHERE 1=1${exclusion.sql}`)
+      .get(...exclusion.params) as {
       cnt: number;
     };
     if (currentCount.cnt <= maxRows) break;
 
     const toDelete = Math.min(currentCount.cnt - maxRows, 5000, maxDeletes - deletedRows);
     const ids = db
-      .prepare("SELECT id FROM call_logs ORDER BY timestamp ASC LIMIT ?")
-      .all(toDelete)
+      .prepare(`SELECT id FROM call_logs WHERE 1=1${exclusion.sql} ORDER BY timestamp ASC LIMIT ?`)
+      .all(...exclusion.params, toDelete)
       .map((row) => String((row as { id: string }).id));
     const result = deleteCallLogRowsByIds(ids);
     deletedRows += result.deletedRows;
@@ -531,11 +548,26 @@ export function rotateCallLogs() {
     // the row cap so the cap counts the already-downsized population.
     // fork-hook(#212 callLogArtifactRetention): split eviction pass inside rotateCallLogs.
     const artifactRetentionDays = getCallLogArtifactRetentionDays();
+    // fork-hook(#219 callLogFullKeys): flagged rows skip the shared body clock …
     if (artifactRetentionDays > 0) {
       const artifactCutoff = new Date(
         Date.now() - artifactRetentionDays * 24 * 60 * 60 * 1000
       ).toISOString();
-      evictCallLogArtifactsBefore(artifactCutoff, CALL_LOG_ROTATE_BATCH_SIZE);
+      evictCallLogArtifactsBefore(artifactCutoff, CALL_LOG_ROTATE_BATCH_SIZE, {
+        onlyFullKeys: false,
+      });
+    }
+    // fork-hook(#219 callLogFullKeys): … and age on the independent full-retention
+    // clock instead. Runs in both split modes: with the split off it is still the
+    // only mechanism honoring the flagged keys' own retention window.
+    const fullRetentionDays = getCallLogFullRetentionDays();
+    if (fullRetentionDays > 0) {
+      const fullCutoff = new Date(
+        Date.now() - fullRetentionDays * 24 * 60 * 60 * 1000
+      ).toISOString();
+      evictCallLogArtifactsBefore(fullCutoff, CALL_LOG_ROTATE_BATCH_SIZE, {
+        onlyFullKeys: true,
+      });
     }
     trimCallLogsToMaxRows(getCallLogsTableMaxRows(), CALL_LOG_ROTATE_BATCH_SIZE);
     cleanupOverflowCallLogFiles(logsDir, getCallLogMaxEntries(), CALL_LOG_ROTATE_BATCH_SIZE);
