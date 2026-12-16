@@ -422,6 +422,8 @@ const FORK_HOOKS: ReadonlyArray<{ id: number; slug: string; host: string; min?: 
   { id: 118, slug: "piiSnapshot", host: H.piiSettings, min: 2 },
   { id: 118, slug: "piiSnapshotJob", host: H.artifactWorker, min: 2 },
   { id: 118, slug: "piiSnapshotJob", host: H.artifactWriter, min: 2 },
+  // src/lib/db/core.ts：#218 停机闸（GitLab #341）——错误类定义＋getDbInstance 拒绝重开两处注释锚
+  { id: 218, slug: "shutdown-reopen-guard", host: "../../src/lib/db/core.ts", min: 2 },
 ];
 
 /** [宿主, 调用行正则, 期望次数] —— 必须恰好：多＝双投（nnd.48 合并病），少＝断线。
