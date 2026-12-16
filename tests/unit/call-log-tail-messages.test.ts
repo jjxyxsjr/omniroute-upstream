@@ -5,7 +5,10 @@ import os from "node:os";
 import path from "node:path";
 
 import { useDecollidedMigrationsDir } from "./helpers/decollidedMigrationsDir.ts";
-import { resolveCallLogArtifactMaxBytesOverride } from "../../src/lib/usage/callLogTailMessages.ts";
+import {
+  buildMessagesTailArtifactForSizeLimit,
+  resolveCallLogArtifactMaxBytesOverride,
+} from "../../src/lib/usage/callLogTailMessages.ts";
 
 useDecollidedMigrationsDir();
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-call-log-tail-"));
@@ -75,7 +78,24 @@ test("an oversized chat body keeps tail messages instead of omitting everything"
     messages.length > 0 && messages.length < 49,
     `tail messages kept, got ${messages?.length}`
   );
-  assert.deepEqual(messages[0], { _omniroute_truncated_array: true, originalLength: 48 });
+  assert.deepEqual(messages[0], {
+    _omniroute_truncated_array: true,
+    originalLength: 48,
+    retainedHeadItems: 3,
+    // everything after the marker, the head slice, and the boundary sentinel
+    retainedTailItems: messages.length - 1 - 3 - 1,
+  });
+  // Head retention (#217 messagesTailHeadKeep): the conversation's opening
+  // turns — the first thing a prefix-cache investigation looks at — survive
+  // alongside the tail, separated by the same boundary sentinel the
+  // logTruncation producer writes.
+  const boundaryIdx = messages.findIndex(
+    (m) => (m as Record<string, unknown>)?._omniroute_head_tail_boundary === true
+  );
+  assert.equal(boundaryIdx, 1 + 3, "boundary sits right after the head slice");
+  const headJson = JSON.stringify(messages.slice(1, boundaryIdx));
+  assert.ok(headJson.includes("end-msg-0"), "head keeps the opening turn");
+  assert.ok(headJson.includes("end-msg-2"), "head keeps exactly three entries");
   // Tail retention: the LAST authored turn must be present (the newest turns
   // carry the failure context — the whole point of #91).
   const last = messages[messages.length - 1];
@@ -252,4 +272,72 @@ test("OMNIROUTE_CALL_LOG_ARTIFACT_MAX_KB truth table: override, ceiling, and the
     if (saved === undefined) delete process.env[KEY];
     else process.env[KEY] = saved;
   }
+});
+
+// ── #217 messagesTailHeadKeep: head retention in the size-limit ladder ──────────────────
+// The #217 producer (cloneBoundedMessagesArray in logTruncation.ts) never sees
+// cap-tripped artifacts — the #91 messages-tail stage below replaces messages
+// first, so this stage is where head retention had to land to cover the
+// production rows that actually trip the cap (#340 first read: 22/22 truncated
+// messages arrays on post-launch artifacts were still tail-only).
+
+test("short bodies where nothing is dropped from the head keep the plain shape", () => {
+  // 3 messages that trip the cap only via per-message size: start==0, no head
+  // is dropped, so neither the length marker nor the head/boundary sentinels
+  // may appear (start>0 is the only truncation trigger).
+  const stored = roundTrip(artifact(bigChatBody(3, 300 * 1024)));
+
+  const req = stored.requestBody as Record<string, unknown>;
+  const messages = req.messages as Array<Record<string, unknown>>;
+  assert.equal(messages.length, 3, "nothing dropped, nothing added");
+  const serialized = JSON.stringify(messages);
+  assert.ok(!serialized.includes("_omniroute_head_tail_boundary"), "no boundary sentinel");
+  assert.ok(!serialized.includes("retainedHeadItems"), "no head marker fields");
+});
+
+test("fit-guard: a cap with no headroom keeps the ladder slot via the tail-only shape", () => {
+  // Direct stage call with an injected cap: between the tail-only size and the
+  // head-augmented size there is a window where returning the head variant
+  // would make the ladder skip this stage entirely (its candidate would not
+  // fit) and fall through to bodies-omitted — losing the tail too. The stage
+  // must drop the head (never the slot) in that window.
+  const capHelpers = (cap: number) => ({
+    omitOversizedPipeline: (a: unknown) => a,
+    preserveErrorForSizeLimit: (e: unknown) => e,
+    maxBytes: () => cap,
+  });
+
+  const big = artifact(bigChatBody(48, 24 * 1024));
+  const generous = buildMessagesTailArtifactForSizeLimit(
+    big,
+    capHelpers(Number.MAX_SAFE_INTEGER) as never
+  ) as { requestBody: { messages: Array<Record<string, unknown>> } };
+  const withHead = generous.requestBody.messages;
+  assert.equal(withHead[0].retainedHeadItems, 3, "a generous cap keeps the head (sanity)");
+
+  const augmentedBytes = Buffer.byteLength(JSON.stringify(generous));
+  const tight = buildMessagesTailArtifactForSizeLimit(
+    big,
+    capHelpers(augmentedBytes - 1) as never
+  ) as { requestBody: { messages: Array<Record<string, unknown>> } };
+  const tightMsgs = tight.requestBody.messages;
+  assert.equal(
+    (tightMsgs[0] as Record<string, unknown>).retainedHeadItems,
+    undefined,
+    "head dropped when it would cross the cap"
+  );
+  assert.equal(
+    (tightMsgs[0] as Record<string, unknown>)._omniroute_truncated_array,
+    true,
+    "tail-only shape still carries the length marker"
+  );
+  assert.ok(
+    !JSON.stringify(tightMsgs).includes("_omniroute_head_tail_boundary"),
+    "no boundary sentinel in the tail-only fallback"
+  );
+  assert.equal(
+    tightMsgs.length,
+    withHead.length - 4,
+    "fallback = augmented minus the head slice and the boundary sentinel"
+  );
 });

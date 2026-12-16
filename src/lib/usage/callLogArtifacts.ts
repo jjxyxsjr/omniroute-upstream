@@ -291,6 +291,11 @@ function buildSizeLimitStages(artifact: CallLogArtifact): Array<() => unknown> {
       buildMessagesTailArtifactForSizeLimit(artifact, {
         omitOversizedPipeline,
         preserveErrorForSizeLimit,
+        // fork-hook(#217 messagesTailHeadKeep): the stage's head-retention
+        // fit-check must measure against the same cap this ladder judges
+        // candidates with (getArtifactMaxBytes — pipeline rows get the
+        // pipeline cap), so the two can never drift apart.
+        maxBytes: () => getArtifactMaxBytes(artifact),
       }) ?? omitOversizedPipeline(artifact),
     () => omitBodies(omitOversizedPipeline(artifact)),
     // The summary alone exceeded the cap (pathological). Keep the error so the
