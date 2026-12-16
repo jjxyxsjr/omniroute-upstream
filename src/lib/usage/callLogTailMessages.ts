@@ -40,6 +40,11 @@ export function resolveCallLogArtifactMaxBytesOverride(
 type CallLogSizeLimitHelpers = {
   omitOversizedPipeline: (artifact: CallLogArtifact) => CallLogArtifact;
   preserveErrorForSizeLimit: (error: unknown) => unknown;
+  // #217 messagesTailHeadKeep: the ladder's real byte cap for this artifact
+  // (getArtifactMaxBytes — pipeline rows get the pipeline cap), injected so the
+  // head-retention fit-check below measures against exactly the number the
+  // ladder will judge the candidate with instead of a duplicated constant.
+  maxBytes: () => number;
 };
 
 // #91: messages-tail retention for oversized chat bodies. Claude-Code-style clients
@@ -59,6 +64,10 @@ const TAIL_MESSAGES_MAX = 20;
 const TAIL_MESSAGES_HUNT_LIMIT = 150;
 const TAIL_MESSAGE_TEXT_BYTES = 8 * 1024;
 const TAIL_TOOL_RESULT_TEXT_BYTES = 256;
+// #217 messagesTailHeadKeep: head entries kept alongside the tail — same count
+// as cloneBoundedMessagesArray's MESSAGE_HEAD_KEEP, so both truncation
+// producers speak one shape (first 3 entries + boundary sentinel + tail).
+const TAIL_STAGE_HEAD_KEEP = 3;
 
 function shrinkStringTail(text: string, maxBytes: number): string {
   if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
@@ -68,6 +77,24 @@ function shrinkStringTail(text: string, maxBytes: number): string {
   const sliced = Buffer.from(text, "utf8").subarray(-budget).toString("utf8");
   const cleanStart = sliced.indexOf(sliced.trimStart()[0] ?? "");
   return `${sliced.slice(cleanStart >= 0 ? cleanStart : 0)}${marker}`;
+}
+
+// #217 messagesTailHeadKeep (head direction): retained HEAD texts keep their
+// FRONT — the opening of a system prompt is exactly the bytes a prefix-cache
+// investigation matches on (#340), and ZCode-style system prompts run tens of
+// KB, so a tail-direction shrink of the head would keep the wrong end. Same
+// budget numbers as the tail variant; only the kept end differs.
+function shrinkStringHead(text: string, maxBytes: number): string {
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
+  const marker = "\n[head-truncated: call log size limit]";
+  const budget = maxBytes - Buffer.byteLength(marker, "utf8");
+  // Byte-slice from the head, then trim a possibly split multi-byte sequence
+  // that would land at the cut: back up while the byte at the cut is a
+  // continuation byte (its sequence started before the cut).
+  const buf = Buffer.from(text, "utf8");
+  let end = budget;
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) end -= 1;
+  return `${buf.subarray(0, end).toString("utf8")}${marker}`;
 }
 
 // A user-role message that only carries machine-generated context — not a human turn. Two
@@ -118,36 +145,44 @@ function findLastHumanInputIndex(messages: unknown[]): number {
   return -1;
 }
 
-function shrinkMessageContentPart(part: unknown, textBudget: number): unknown {
+function shrinkMessageContentPart(
+  part: unknown,
+  textBudget: number,
+  shrinkText: (text: string, maxBytes: number) => string = shrinkStringTail
+): unknown {
   if (!part || typeof part !== "object") return part;
   const record = part as { text?: unknown; content?: unknown };
   // tool_result parts carry their payload in `content` (string or parts[]),
   // text parts in `text` — shrink whichever is a big string.
   if (typeof record.text === "string") {
-    return { ...record, text: shrinkStringTail(record.text, textBudget) };
+    return { ...record, text: shrinkText(record.text, textBudget) };
   }
   if (typeof record.content === "string") {
-    return { ...record, content: shrinkStringTail(record.content, textBudget) };
+    return { ...record, content: shrinkText(record.content, textBudget) };
   }
   if (Array.isArray(record.content)) {
     return {
       ...record,
-      content: record.content.map((p) => shrinkMessageContentPart(p, textBudget)),
+      content: record.content.map((p) => shrinkMessageContentPart(p, textBudget, shrinkText)),
     };
   }
   return part;
 }
 
-function shrinkMessage(message: unknown, textBudget = TAIL_MESSAGE_TEXT_BYTES): unknown {
+function shrinkMessage(
+  message: unknown,
+  textBudget = TAIL_MESSAGE_TEXT_BYTES,
+  shrinkText: (text: string, maxBytes: number) => string = shrinkStringTail
+): unknown {
   if (!message || typeof message !== "object") return message;
   const content = (message as { content?: unknown }).content;
   if (typeof content === "string") {
-    return { ...(message as object), content: shrinkStringTail(content, textBudget) };
+    return { ...(message as object), content: shrinkText(content, textBudget) };
   }
   if (Array.isArray(content)) {
     return {
       ...(message as object),
-      content: content.map((p) => shrinkMessageContentPart(p, textBudget)),
+      content: content.map((p) => shrinkMessageContentPart(p, textBudget, shrinkText)),
     };
   }
   return message;
@@ -179,22 +214,12 @@ export function buildMessagesTailArtifactForSizeLimit(
         isToolResultOnlyUserMessage(m) ? TAIL_TOOL_RESULT_TEXT_BYTES : TAIL_MESSAGE_TEXT_BYTES
       )
     );
-  const requestBody: Record<string, unknown> = {
-    ...(body as Record<string, unknown>),
-    messages: tail,
-  };
-  if (start > 0) {
-    // Length-only marker object on the first retained slot, matching the
-    // `_omniroute_truncated_array` convention readers already look for.
-    requestBody.messages = [
-      { _omniroute_truncated_array: true, originalLength: messages.length },
-      ...tail,
-    ];
-  }
-
-  return {
+  const buildResult = (msgs: unknown[]) => ({
     ...helpers.omitOversizedPipeline(artifact),
-    requestBody,
+    requestBody: {
+      ...(body as Record<string, unknown>),
+      messages: msgs,
+    },
     // The response of a long-session turn is small next to the request; give it
     // the same tail treatment only if it is itself a string that trips the cap.
     responseBody:
@@ -202,5 +227,53 @@ export function buildMessagesTailArtifactForSizeLimit(
         ? shrinkStringTail(artifact.responseBody, TAIL_MESSAGE_TEXT_BYTES * 2)
         : artifact.responseBody,
     error: helpers.preserveErrorForSizeLimit(artifact.error),
-  };
+  });
+
+  if (start > 0) {
+    // #217 messagesTailHeadKeep: the dropped head is evidence — the opening
+    // turns (system prompt, first user message) are exactly where a
+    // prefix-cache investigation looks (#340), and tail-only retention hides
+    // them. Keep the first entries alongside the tail, separated by the same
+    // `_omniroute_head_tail_boundary` sentinel cloneBoundedMessagesArray
+    // writes, so both truncation producers speak one shape. Head texts are
+    // shrunk HEAD-direction (keep the front — that is the bytes forensics
+    // matches on) and always at the human 8KB budget: the role-blind
+    // machine-context tier is a tail-window classification and would cut a
+    // multi-KB system prompt down to 256B.
+    const headEnd = Math.min(TAIL_STAGE_HEAD_KEEP, start);
+    if (headEnd > 0) {
+      const head = messages
+        .slice(0, headEnd)
+        .map((m) => shrinkMessage(m, TAIL_MESSAGE_TEXT_BYTES, shrinkStringHead));
+      const candidate = buildResult([
+        {
+          _omniroute_truncated_array: true,
+          originalLength: messages.length,
+          retainedHeadItems: headEnd,
+          retainedTailItems: tail.length,
+        },
+        ...head,
+        { _omniroute_head_tail_boundary: true },
+        ...tail,
+      ]);
+      // Fit-guard: the ladder keeps the FIRST stage candidate that fits its
+      // cap — a head variant that crossed the cap would make the ladder skip
+      // this stage and fall through to bodies-omitted, losing the tail with
+      // it. Measure the real candidate against the ladder's own cap and keep
+      // the pre-#217 tail-only shape when the head does not fit; the head can
+      // therefore never push an artifact over the cap, only use headroom the
+      // tail-only variant left unused.
+      if (Buffer.byteLength(JSON.stringify(candidate)) <= helpers.maxBytes()) {
+        return candidate;
+      }
+    }
+    // Length-only marker object on the first retained slot, matching the
+    // `_omniroute_truncated_array` convention readers already look for.
+    return buildResult([
+      { _omniroute_truncated_array: true, originalLength: messages.length },
+      ...tail,
+    ]);
+  }
+
+  return buildResult(tail);
 }

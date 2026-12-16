@@ -386,6 +386,12 @@ const FORK_HOOKS: ReadonlyArray<{ id: number; slug: string; host: string; min?: 
   // src/lib/usage/callLogArtifacts.ts：#91 尾部保留（import＋ladder 插档）＋上限旋钮
   { id: 91, slug: "messagesTail", host: H.artifacts, min: 2 },
   { id: 91, slug: "artifactMaxKb", host: H.artifacts },
+  // #217 messagesTailHeadKeep（#340）：#91 阶梯段给 messages-tail 阶段注入阶梯
+  // 真实上限（getArtifactMaxBytes），供头保留 fit-check 使用——cap 两端永不漂移
+  { id: 217, slug: "messagesTailHeadKeep", host: H.artifacts },
+  // #214 promptCacheKeyInject（nnd.58 批次漏登记，fb13e32c4d 基线上 §14 本就红）：
+  // default.ts 里 4 处触点按现状登记，防回归语义照旧
+  { id: 214, slug: "promptCacheKeyInject", host: H.def, min: 4 },
   // callLogArtifacts.ts 属于 Node 原生加载闭包（artifact worker／CLI 诊断）：它的每个运行时 import 目标
   // 都必须在 scripts/ci/native-worker-v8-layout.mjs 的 nativeSources 里，且只能用可擦除语法。
   { id: 91, slug: "messagesTail", host: "../../scripts/ci/native-worker-v8-layout.mjs" },
@@ -512,8 +518,8 @@ const SHAPES: ReadonlyArray<[host: string, pattern: RegExp, what: string]> = [
   ],
   [
     H.artifacts,
-    /buildMessagesTailArtifactForSizeLimit\(artifact, \{\s*omitOversizedPipeline,\s*preserveErrorForSizeLimit,\s*\}\)/,
-    "尾部保留：注入上游的两个模块私有助手（不复制、不循环导入）",
+    /buildMessagesTailArtifactForSizeLimit\(artifact, \{\s*omitOversizedPipeline,\s*preserveErrorForSizeLimit,[\s\S]*?maxBytes: \(\) => getArtifactMaxBytes\(artifact\),\s*\}\)/,
+    "尾部保留：注入上游的两个模块私有助手＋#217 fit-check 的阶梯真实上限（不复制、不循环导入）",
   ],
   [
     H.def,
