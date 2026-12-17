@@ -203,6 +203,29 @@ function isPlainUserMessage(message: unknown): boolean {
 }
 
 /**
+ * The fold mutates a user neighbour's content array (push/splice). Anthropic accepts
+ * `string | Block[]` for user content, so a string neighbour must be normalized to a
+ * one-block array first (semantic parity: the client's serialization layer treats the
+ * two shapes the same). Unknown shapes never throw — the fold is skipped and the
+ * converted reminder keeps its own position (worst case: nothing folds, never a 500).
+ */
+function normalizeUserContentForFold(
+  message: Record<string, unknown>
+): Array<Record<string, unknown>> | null {
+  if (Array.isArray(message.content)) {
+    return message.content as Array<Record<string, unknown>>;
+  }
+  if (typeof message.content === "string") {
+    const normalized: Array<Record<string, unknown>> = [
+      { type: "text", text: message.content },
+    ];
+    message.content = normalized;
+    return normalized;
+  }
+  return null;
+}
+
+/**
  * Anthropic's Messages API requires a tool_result to sit in the user turn that follows its
  * tool_use, with tool_result blocks before text (the client solves the same problem with
  * moveLegacySystemRemindersAfterToolResultRun), and rejects two adjacent user turns. A
@@ -223,19 +246,24 @@ export function foldConvertedReminderUsersIntoToolResultRuns(
     const reminder = messages[i] as { content: Array<Record<string, unknown>> };
     const previous = i > 0 ? messages[i - 1] : null;
     if (previous != null && isPlainUserMessage(previous)) {
-      (previous.content as Array<Record<string, unknown>>).push(...reminder.content);
-      messages.splice(i, 1);
-      i--;
+      const target = normalizeUserContentForFold(previous);
+      if (target != null) {
+        target.push(...reminder.content);
+        messages.splice(i, 1);
+        i--;
+      }
       continue;
     }
     const next = messages[i + 1];
     if (next != null && isPlainUserMessage(next)) {
-      const content = next.content as Array<Record<string, unknown>>;
-      let insertAt = 0;
-      while (insertAt < content.length && content[insertAt]?.type === "tool_result") insertAt++;
-      content.splice(insertAt, 0, ...reminder.content);
-      messages.splice(i, 1);
-      i--;
+      const content = normalizeUserContentForFold(next);
+      if (content != null) {
+        let insertAt = 0;
+        while (insertAt < content.length && content[insertAt]?.type === "tool_result") insertAt++;
+        content.splice(insertAt, 0, ...reminder.content);
+        messages.splice(i, 1);
+        i--;
+      }
     }
   }
 }
