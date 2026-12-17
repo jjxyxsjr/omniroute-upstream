@@ -80,6 +80,23 @@ export function normalizePromptCacheKeyInject(
   return value === "body" || value === "header" ? value : undefined;
 }
 
+/**
+ * fork-module(#221 midSystemToUser): per-connection opt-in for converting
+ * mid-conversation system/developer turns into wrapped user text at their original
+ * position (#340 E′; wire semantics live in open-sse/services/claudeMidConversationSystem.ts).
+ * Only the one documented value survives normalization; anything else is dropped like
+ * other invalid per-connection flags (switch off = legacy hoist behaviour).
+ */
+export const MID_CONVERSATION_SYSTEM_MODE_VALUES = ["to-user"] as const;
+
+export type MidConversationSystemMode = (typeof MID_CONVERSATION_SYSTEM_MODE_VALUES)[number];
+
+export function normalizeMidConversationSystemMode(
+  value: unknown
+): MidConversationSystemMode | undefined {
+  return value === "to-user" ? value : undefined;
+}
+
 export function normalizeCodexServiceTier(value: unknown): CodexServiceTier | undefined {
   const normalized = normalizeString(value);
   if (!normalized) return undefined;
@@ -118,6 +135,16 @@ export function normalizeRequestDefaults(
     normalized.promptCacheKeyInject = promptCacheKeyInject;
   } else {
     delete normalized.promptCacheKeyInject;
+  }
+
+  // fork-module(#221 midSystemToUser): see normalizeMidConversationSystemMode above.
+  const midConversationSystemMode = normalizeMidConversationSystemMode(
+    record.midConversationSystemMode
+  );
+  if (midConversationSystemMode) {
+    normalized.midConversationSystemMode = midConversationSystemMode;
+  } else {
+    delete normalized.midConversationSystemMode;
   }
 
   if (provider === "codex") {

@@ -3,6 +3,11 @@ import type {
   HttpAttemptRejectionSlot,
 } from "../utils/providerHttpAttempts.ts";
 import { finalizeTranslatedRequest } from "./chatCore/translatedRequestFinalize.ts";
+import {
+  convertMidConversationSystemTurnsToUser,
+  convertsMidConversationSystemToUser,
+  foldConvertedReminderUsersIntoToolResultRuns,
+} from "../services/claudeMidConversationSystem.ts";
 import { isPassiveCodex, adoptPassiveCodex } from "../services/tokenRefresh/passiveCodex.ts";
 import { isAntigravityRequestRefusal } from "../services/antigravity429Guard.ts";
 import { enforceResponsesToolHistory } from "../translator/helpers/responsesToolHistory.ts";
@@ -2600,6 +2605,22 @@ async function handleChatCoreInner({
       log
     );
 
+  // fork-module(#221 midSystemToUser): the connection-level `to-user` mode
+  // (#340) converts mid-conversation system/developer turns into wrapped user text at
+  // their original position before any lane assembles the outbound body, so no hoist
+  // (CC bridge extract, claude passthrough lift, openai-to-claude systemParts, or the
+  // OpenAI strict-first choke) grows the prompt head; the leading run still reaches the
+  // top-level `system` through the regular path. Folding into tool-result runs runs
+  // after each Claude-outbound lane below (tool_result-before-text block order). No
+  // provider gate: the requestDefaults key on the connection is itself the opt-in, so
+  // plain relay ids (production `glm-cn`) fire the same as `anthropic-compatible-*`.
+  const midConversationSystemToUser =
+    (sourceFormat === FORMATS.OPENAI || sourceFormat === FORMATS.CLAUDE) &&
+    convertsMidConversationSystemToUser(credentials?.providerSpecificData);
+  if (midConversationSystemToUser) {
+    convertMidConversationSystemTurnsToUser(body as Record<string, unknown>);
+  }
+
   try {
     if (sourceFormat === FORMATS.OPENAI_RESPONSES) {
       enforceResponsesToolHistory(body as Record<string, unknown>);
@@ -2646,6 +2667,9 @@ async function handleChatCoreInner({
         getModelPreserveOpenAIDeveloperRole,
         log,
       }));
+      if (midConversationSystemToUser) {
+        foldConvertedReminderUsersIntoToolResultRuns(translatedBody);
+      }
     } else if (isClaudePassthrough) {
       // Pure passthrough: forward the body as-is without OpenAI round-trip (#1359). Extracted to
       // chatCore/claudePassthroughBody.ts (chatCore slice 2).
@@ -2662,6 +2686,9 @@ async function handleChatCoreInner({
         applyReasoningRuleDirective,
         log,
       });
+      if (midConversationSystemToUser) {
+        foldConvertedReminderUsersIntoToolResultRuns(translatedBody);
+      }
     } else {
       translatedBody = { ...body };
 
@@ -2686,6 +2713,9 @@ async function handleChatCoreInner({
           translatedBody._disableToolPrefix = true;
         }
         normalizeClaudeUpstreamMessages(translatedBody);
+        if (midConversationSystemToUser) {
+          foldConvertedReminderUsersIntoToolResultRuns(translatedBody);
+        }
       }
 
       // OpenAI-compatible providers only support function tools.
