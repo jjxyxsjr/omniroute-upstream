@@ -34,7 +34,6 @@ import {
   convertMidConversationSystemTurnsToUser,
   convertsMidConversationSystemToUser,
   foldConvertedReminderUsersIntoToolResultRuns,
-  resolvesMidConversationSystemToUser,
 } from "../../open-sse/services/claudeMidConversationSystem.ts";
 import { translateRequest } from "../../open-sse/translator/index.ts";
 import { FORMATS } from "../../open-sse/translator/formats.ts";
@@ -48,6 +47,10 @@ type Message = { role: string; content: unknown; [key: string]: unknown };
 
 const MODEL = "glm-5.4";
 const PROVIDER = "anthropic-compatible-cc-glm";
+// The real production provider id (all seven GLM connections): no `anthropic-compatible-`
+// prefix. The resolution carries no provider gate, so the switch must fire (and only fire)
+// on this id exactly as on the constructed family names.
+const GLM_CN_PROVIDER = "glm-cn";
 const SESSION_ID = "sess-fixture-340";
 const CWD = "/repo/project";
 const PSD_ON = { requestDefaults: { midConversationSystemMode: "to-user" } };
@@ -239,11 +242,11 @@ function laneCcBridgeClaudeSemantic(on: boolean): JsonRecord {
   return out;
 }
 
-function lanePassthroughClaude(on: boolean, body: JsonRecord = CLAUDE_BODY): JsonRecord {
+function lanePassthroughClaude(on: boolean, body: JsonRecord, provider: string): JsonRecord {
   const converted = laneConvert(body, on);
   const out = buildClaudePassthroughBody({
     body: converted,
-    provider: PROVIDER,
+    provider,
     clientHeaders: null,
     isClaudeCodeSemanticPassthrough: false,
     effectiveModel: MODEL,
@@ -255,7 +258,7 @@ function lanePassthroughClaude(on: boolean, body: JsonRecord = CLAUDE_BODY): Jso
         payload,
         {
           ...options,
-          provider: PROVIDER,
+          provider,
           sourceFormat: FORMATS.CLAUDE,
           providerSpecificData: undefined,
         },
@@ -362,57 +365,22 @@ function reminderBlockCount(body: JsonRecord): number {
 // ── switch resolution ────────────────────────────────────────────────────────
 
 describe("midConversationSystemMode resolution", () => {
-  test("on only for anthropic-compatible providers with the exact to-user value in requestDefaults", () => {
-    assert.equal(
-      resolvesMidConversationSystemToUser({ provider: PROVIDER, providerSpecificData: PSD_ON }),
-      true
-    );
-    assert.equal(
-      resolvesMidConversationSystemToUser({
-        provider: "anthropic-compatible-glm",
-        providerSpecificData: PSD_ON,
-      }),
-      true
-    );
-    assert.equal(
-      resolvesMidConversationSystemToUser({ provider: PROVIDER, providerSpecificData: PSD_OFF }),
-      false
-    );
+  test("on only for the exact to-user value in requestDefaults — no provider gate", () => {
+    assert.equal(convertsMidConversationSystemToUser(PSD_ON), true);
+    assert.equal(convertsMidConversationSystemToUser(PSD_OFF), false);
     // Bare (non-requestDefaults) key must NOT turn the mode on — the opt-in is
     // normalized through requestDefaults like promptCacheKeyInject.
     assert.equal(
-      resolvesMidConversationSystemToUser({
-        provider: PROVIDER,
-        providerSpecificData: { midConversationSystemMode: "to-user" },
+      convertsMidConversationSystemToUser({ midConversationSystemMode: "to-user" }),
+      false
+    );
+    assert.equal(
+      convertsMidConversationSystemToUser({
+        requestDefaults: { midConversationSystemMode: "keep" },
       }),
       false
     );
-    assert.equal(
-      resolvesMidConversationSystemToUser({
-        provider: PROVIDER,
-        providerSpecificData: { requestDefaults: { midConversationSystemMode: "keep" } },
-      }),
-      false
-    );
-    assert.equal(
-      resolvesMidConversationSystemToUser({ provider: PROVIDER, providerSpecificData: undefined }),
-      false
-    );
-    assert.equal(
-      resolvesMidConversationSystemToUser({ provider: "claude", providerSpecificData: PSD_ON }),
-      false
-    );
-    assert.equal(
-      resolvesMidConversationSystemToUser({
-        provider: "openai-compatible-x",
-        providerSpecificData: PSD_ON,
-      }),
-      false
-    );
-    assert.equal(
-      resolvesMidConversationSystemToUser({ provider: null, providerSpecificData: PSD_ON }),
-      false
-    );
+    assert.equal(convertsMidConversationSystemToUser(undefined), false);
     assert.equal(convertsMidConversationSystemToUser("no"), false);
     assert.equal(convertsMidConversationSystemToUser({ requestDefaults: "no" }), false);
   });
@@ -421,12 +389,12 @@ describe("midConversationSystemMode resolution", () => {
     assert.equal(normalizeMidConversationSystemMode("to-user"), "to-user");
     assert.equal(normalizeMidConversationSystemMode("keep"), undefined);
     assert.equal(normalizeMidConversationSystemMode(undefined), undefined);
-    const kept = normalizeRequestDefaults(PROVIDER, {
+    const kept = normalizeRequestDefaults(GLM_CN_PROVIDER, {
       midConversationSystemMode: "to-user",
       promptCacheKeyInject: "body",
     }) as JsonRecord;
     assert.equal(kept.midConversationSystemMode, "to-user");
-    const dropped = normalizeRequestDefaults(PROVIDER, {
+    const dropped = normalizeRequestDefaults(GLM_CN_PROVIDER, {
       midConversationSystemMode: "keep",
     }) as JsonRecord | undefined;
     assert.ok(!dropped || !("midConversationSystemMode" in dropped));
@@ -447,7 +415,7 @@ describe("switch off: byte-identical outbound bodies (fixture from baseline 0a15
     ["ccBridgeOpenaiIn.streamOff", () => laneCcBridgeOpenai(false, false)],
     ["ccBridgeOpenaiIn.streamOn", () => laneCcBridgeOpenai(false, true)],
     ["ccBridgeClaudeInSemantic", () => laneCcBridgeClaudeSemantic(false)],
-    ["passthroughClaudeIn", () => lanePassthroughClaude(false)],
+    ["passthroughClaudeIn", () => lanePassthroughClaude(false, CLAUDE_BODY, PROVIDER)],
     ["claudeToOpenai", () => laneClaudeToOpenai(false)],
     ["openaiToOpenai", () => laneOpenaiToOpenai(false)],
   ];
@@ -461,11 +429,62 @@ describe("switch off: byte-identical outbound bodies (fixture from baseline 0a15
   }
 });
 
+// ── glm-cn: the real production provider id (review of #221, must-fix 1) ─────
+
+describe("glm-cn connections (real production provider id, no anthropic-compatible- prefix)", () => {
+  const fixture = JSON.parse(
+    readFileSync(
+      new URL("../fixtures/mid-conversation-system-to-user/off-baseline.json", import.meta.url),
+      "utf8"
+    )
+  ) as { cases: Record<string, string> };
+
+  test("psd on: converts — reminders land in messages wrapped, index-0 system untouched", () => {
+    const out = lanePassthroughClaude(true, CLAUDE_BODY, GLM_CN_PROVIDER);
+    const system = out.system as Array<JsonRecord>;
+    // The leading system prompt is the only block in `system` — nothing hoisted behind it.
+    assert.equal(system.length, 1);
+    assert.equal(
+      (system[0].text as string).startsWith("You are Claude Code, an interactive agent."),
+      true
+    );
+    assert.equal(
+      system.some((block) => String(block.text).includes("<total_tokens>")),
+      false
+    );
+    // Reminders ride in messages as wrapped user text, folded into their neighbours.
+    const messages = out.messages as Message[];
+    assert.equal(rolesOf(out).includes("system"), false);
+    for (let i = 1; i < messages.length; i++) {
+      assert.notEqual(messages[i].role, messages[i - 1].role, `adjacent users at ${i}`);
+    }
+    assert.equal(reminderBlockCount(out), 2);
+    const toolResultTurn = messages.find(
+      (message) =>
+        Array.isArray(message.content) &&
+        (message.content as JsonRecord[]).some((block) => block.type === "tool_result")
+    );
+    assert.ok(toolResultTurn);
+    const content = toolResultTurn.content as JsonRecord[];
+    assert.deepEqual(
+      content.map((block) => block.type),
+      ["tool_result", "tool_result", "text"]
+    );
+    assert.equal(String(content[2].text).startsWith("<system-reminder>\n<total_tokens>"), true);
+  });
+
+  test("psd off: byte-identical to the baseline fixture captured with this provider id", () => {
+    const captured = fixture.cases["passthroughClaudeIn.glm-cn"];
+    assert.ok(captured, "glm-cn fixture case missing");
+    assert.equal(bytes(lanePassthroughClaude(false, CLAUDE_BODY, GLM_CN_PROVIDER)), captured);
+  });
+});
+
 // ── switch on: position, role, wrapper ───────────────────────────────────────
 
 describe("switch on: conversion shape", () => {
   test("claude passthrough: reminders become user text at their position, leading system untouched", () => {
-    const out = lanePassthroughClaude(true);
+    const out = lanePassthroughClaude(true, CLAUDE_BODY, PROVIDER);
     // Leading system hoisted into top-level system (1 block, the original prompt);
     // no hoisted reminder blocks appended after it.
     const system = out.system as Array<JsonRecord>;
@@ -504,7 +523,7 @@ describe("switch on: conversion shape", () => {
   });
 
   test("claude passthrough: reminder after a tool-result run folds into it, tool_result blocks first", () => {
-    const out = lanePassthroughClaude(true);
+    const out = lanePassthroughClaude(true, CLAUDE_BODY, PROVIDER);
     const messages = out.messages as Message[];
     const toolResultTurn = messages.find(
       (message) =>
@@ -534,7 +553,7 @@ describe("switch on: conversion shape", () => {
       role: "system",
       content: "<event>UserPromptSubmit</event> hook additional context: keep answers short.",
     });
-    const out = lanePassthroughClaude(true, body);
+    const out = lanePassthroughClaude(true, body, PROVIDER);
     const messages = out.messages as Message[];
     assert.equal(rolesOf(out).includes("system"), false);
     for (let i = 1; i < messages.length; i++) {
@@ -548,6 +567,54 @@ describe("switch on: conversion shape", () => {
       String(firstUser[1].text).startsWith("<system-reminder>\n<event>UserPromptSubmit</event>"),
       true,
       "reminder folded after the previous user text, original text untouched"
+    );
+  });
+
+  test("claude passthrough: reminder BEFORE a tool-result run splices after the run's tool_result blocks (next shape)", () => {
+    const body = clone(CLAUDE_BODY);
+    // The client shape the fold's next branch serves: assistant(tool_use) →
+    // system(reminder) → user(tool_result…) — the reminder precedes its tool_result run.
+    // The run's turn already carries trailing text, so "splice after the leading
+    // tool_result run" and "append at the turn end" are distinguishable outcomes.
+    const messagesIn = body.messages as Message[];
+    messagesIn.splice(2, 0, {
+      role: "system",
+      content: "<total_tokens>14984740 tokens left before the next tool</total_tokens>",
+    });
+    (messagesIn[3].content as JsonRecord[]).push({ type: "text", text: "Prefixed context." });
+    const out = lanePassthroughClaude(true, body, PROVIDER);
+    const messages = out.messages as Message[];
+    // The converted reminder folded away — no adjacent user turns anywhere.
+    for (let i = 1; i < messages.length; i++) {
+      assert.notEqual(messages[i].role, messages[i - 1].role, `adjacent users at ${i}`);
+    }
+    const toolResultTurn = messages.find(
+      (message) =>
+        Array.isArray(message.content) &&
+        (message.content as JsonRecord[]).some((block) => block.type === "tool_result")
+    );
+    assert.ok(toolResultTurn, "tool_result turn must survive");
+    const content = toolResultTurn.content as JsonRecord[];
+    // Block order after the folds: leading tool_result run, then the pre-run reminder
+    // spliced in by the next branch, then the turn's own trailing text, then the
+    // post-run reminder appended by the previous branch — tool_result-before-text
+    // throughout, never a reminder at the turn head.
+    assert.deepEqual(
+      content.map((block) => block.type),
+      ["tool_result", "tool_result", "text", "text", "text"]
+    );
+    assert.deepEqual(
+      content.slice(2).map((block) => block.text),
+      [
+        "<system-reminder>\n<total_tokens>14984740 tokens left before the next tool</total_tokens>\n</system-reminder>",
+        "Prefixed context.",
+        "<system-reminder>\n<total_tokens>14984740 tokens left</total_tokens>\n</system-reminder>",
+      ]
+    );
+    // tool_use_id ownership untouched by the fold.
+    assert.deepEqual(
+      content.slice(0, 2).map((block) => block.tool_use_id),
+      ["toolu_1", "toolu_1"]
     );
   });
 
@@ -728,8 +795,8 @@ function roundBodies(): { round1: JsonRecord; round2: JsonRecord } {
 describe("prefix stability across rounds", () => {
   test("switch on: system byte-stable, messages grow append-only (injection round = slot-wise prefix)", () => {
     const { round1, round2 } = roundBodies();
-    const out1 = lanePassthroughClaude(true, round1);
-    const out2 = lanePassthroughClaude(true, round2);
+    const out1 = lanePassthroughClaude(true, round1, PROVIDER);
+    const out2 = lanePassthroughClaude(true, round2, PROVIDER);
     assert.equal(bytes(out2.system), bytes(out1.system), "system array must not grow");
     assert.equal(assertAppendOnlyGrowth(out1, out2), 1, "only the fold target slot may diverge");
     const roles = rolesOf(out2);
@@ -781,8 +848,8 @@ describe("prefix stability across rounds", () => {
 
   test("switch off (control): the hoisted reminder grows system and never reaches messages", () => {
     const { round1, round2 } = roundBodies();
-    const out1 = lanePassthroughClaude(false, round1);
-    const out2 = lanePassthroughClaude(false, round2);
+    const out1 = lanePassthroughClaude(false, round1, PROVIDER);
+    const out2 = lanePassthroughClaude(false, round2, PROVIDER);
     // The disease signature: the reminder rides the head of the prompt, so the system
     // array the previous round cached is gone.
     assert.notEqual(bytes(out2.system), bytes(out1.system));

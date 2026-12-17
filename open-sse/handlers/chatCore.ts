@@ -5,8 +5,8 @@ import type {
 import { finalizeTranslatedRequest } from "./chatCore/translatedRequestFinalize.ts";
 import {
   convertMidConversationSystemTurnsToUser,
+  convertsMidConversationSystemToUser,
   foldConvertedReminderUsersIntoToolResultRuns,
-  resolvesMidConversationSystemToUser,
 } from "../services/claudeMidConversationSystem.ts";
 import { isPassiveCodex, adoptPassiveCodex } from "../services/tokenRefresh/passiveCodex.ts";
 import { isAntigravityRequestRefusal } from "../services/antigravity429Guard.ts";
@@ -2611,13 +2611,12 @@ async function handleChatCoreInner({
   // (CC bridge extract, claude passthrough lift, openai-to-claude systemParts, or the
   // OpenAI strict-first choke) grows the prompt head; the leading run still reaches the
   // top-level `system` through the regular path. Folding into tool-result runs runs
-  // after each Claude-outbound lane below (tool_result-before-text block order).
+  // after each Claude-outbound lane below (tool_result-before-text block order). No
+  // provider gate: the requestDefaults key on the connection is itself the opt-in, so
+  // plain relay ids (production `glm-cn`) fire the same as `anthropic-compatible-*`.
   const midConversationSystemToUser =
     (sourceFormat === FORMATS.OPENAI || sourceFormat === FORMATS.CLAUDE) &&
-    resolvesMidConversationSystemToUser({
-      provider,
-      providerSpecificData: credentials?.providerSpecificData,
-    });
+    convertsMidConversationSystemToUser(credentials?.providerSpecificData);
   if (midConversationSystemToUser) {
     convertMidConversationSystemTurnsToUser(body as Record<string, unknown>);
   }

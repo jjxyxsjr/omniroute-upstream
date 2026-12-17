@@ -70,6 +70,11 @@ export function resolveClaudeMidConversationSystemPolicy({
 // hit for 239 turns). The wrap/escape byte forms mirror the client's own
 // non-MCS rendering (source.ts wrapSystemReminder / escapeNestedSystemReminderTags)
 // so the wire shape equals the shape that same client sends with MCS off.
+//
+// The opt-in deliberately carries no provider gate: production provider ids are
+// heterogeneous (the glm-cn relays fronting claude targetFormat don't carry the
+// `anthropic-compatible-` prefix), and a prefix check here silently disabled
+// exactly the connections the switch was configured on (review of #221, must-fix 1).
 // ---------------------------------------------------------------------------
 
 /** The opt-in lives in requestDefaults (normalized in src/lib/providers/requestDefaults.ts). */
@@ -80,6 +85,13 @@ const SYSTEM_REMINDER_CLOSE_TAG = "</system-reminder>";
 /** Matches the wrapper's own tags, including close/space/case variants — the client's rule. */
 const SYSTEM_REMINDER_NESTED_TAG_PATTERN = /<\/?system-reminder\b/gi;
 
+/**
+ * Whether this connection's requests should convert mid-conversation system/developer turns
+ * to user text. No provider gate: the connection-level `requestDefaults.midConversationSystemMode`
+ * key is itself the opt-in (the same channel as `promptCacheKeyInject`), so it fires on any
+ * provider id that sets it — plain relay ids like the production `glm-cn` as well as the
+ * `anthropic-compatible-*` family. `to-user` wins over the `keep` opt-in when both are set.
+ */
 export function convertsMidConversationSystemToUser(providerSpecificData: unknown): boolean {
   const requestDefaults =
     !!providerSpecificData &&
@@ -93,23 +105,6 @@ export function convertsMidConversationSystemToUser(providerSpecificData: unknow
     (requestDefaults as Record<string, unknown>).midConversationSystemMode ===
       MID_CONVERSATION_SYSTEM_MODE_TO_USER
   );
-}
-
-/**
- * Whether this request should convert mid-conversation system/developer turns to user text.
- * Covers the whole anthropic-compatible family (plain relays and CC-compatible bridges) on
- * every inbound lane; `to-user` wins over the `keep` opt-in when both are set. Native
- * `claude`/`anthropic` dispatch keeps its own policy.
- */
-export function resolvesMidConversationSystemToUser({
-  provider,
-  providerSpecificData,
-}: {
-  provider: string | null | undefined;
-  providerSpecificData?: unknown;
-}): boolean {
-  if (typeof provider !== "string" || !provider.startsWith("anthropic-compatible-")) return false;
-  return convertsMidConversationSystemToUser(providerSpecificData);
 }
 
 /** Neutralises nested wrapper tags exactly like the client's escape (leading `<` only). */
@@ -133,7 +128,11 @@ function isSystemEquivalentRole(role: unknown): boolean {
 
 type SplitTextParts = { texts: string[]; otherBlocks: Array<Record<string, unknown>> };
 
-/** Non-empty text parts become reminder text; other blocks ride along unchanged. */
+/**
+ * Non-empty text parts become reminder text; other blocks ride along unchanged. A
+ * `cache_control` marker on a text block is intentionally dropped, not copied: the wrapped
+ * replacement is a new block, and cache breakpoints never sit on mid-conversation reminders.
+ */
 function splitTextParts(content: unknown): SplitTextParts {
   const parts: SplitTextParts = { texts: [], otherBlocks: [] };
   if (typeof content === "string") {
