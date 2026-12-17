@@ -87,6 +87,9 @@ function cacheEvidence(value: unknown): Pick<UsageEvidence, "cacheRead" | "cache
     i.cache_creation_tokens,
     p.cache_write_tokens,
     i.cache_write_tokens,
+    // Ctyun TokenHub Chat Completions spellings (measured, then documented)
+    p.created_cache_tokens,
+    record(p.cache_creation).cache_creation_input_tokens,
   ]);
   if (cacheCreation.source === "unknown" && completeCacheTiers(cacheTiers(u)))
     cacheCreation = { source: "reported" };

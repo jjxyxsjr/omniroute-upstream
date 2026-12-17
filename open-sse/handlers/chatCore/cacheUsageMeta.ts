@@ -83,6 +83,19 @@ function buildGeminiPromptCacheMeta(
   };
 }
 
+/** Ctyun TokenHub Chat Completions cache-write spellings: the measured
+ * `created_cache_tokens`, then the documented total nested in `cache_creation`. */
+function ctyunCacheCreation(promptTokenDetails: Record<string, unknown> | undefined): unknown {
+  if (!promptTokenDetails) return undefined;
+  if (promptTokenDetails.created_cache_tokens !== undefined) {
+    return promptTokenDetails.created_cache_tokens;
+  }
+  const tiers = promptTokenDetails.cache_creation;
+  return tiers && typeof tiers === "object"
+    ? (tiers as Record<string, unknown>).cache_creation_input_tokens
+    : undefined;
+}
+
 function hasCacheUsageFields(
   usageRecord: Record<string, unknown>,
   promptTokenDetails: Record<string, unknown> | undefined
@@ -97,6 +110,7 @@ function hasCacheUsageFields(
     usageRecord.cached_tokens !== undefined ||
     usageRecord.cache_creation_input_tokens !== undefined ||
     usageRecord.cache_write_tokens !== undefined ||
+    ctyunCacheCreation(promptTokenDetails) !== undefined ||
     (!!promptTokenDetails &&
       (promptTokenDetails.cached_tokens !== undefined ||
         promptTokenDetails.cache_creation_tokens !== undefined ||
@@ -123,7 +137,8 @@ export function buildCacheUsageLogMeta(
     usageRecord.cache_creation_input_tokens ??
       promptTokenDetails?.cache_creation_tokens ??
       promptTokenDetails?.cache_write_tokens ??
-      usageRecord.cache_write_tokens
+      usageRecord.cache_write_tokens ??
+      ctyunCacheCreation(promptTokenDetails)
   );
 
   const geminiPromptCache = geminiOptions

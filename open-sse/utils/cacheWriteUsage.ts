@@ -35,7 +35,11 @@ function sources(value: unknown) {
       input.cache_write_tokens ??
       usage.cache_write_tokens ??
       usage.cacheCreation ??
-      usage.cache_created_input_tokens, // DigitalOcean Chat Completions
+      usage.cache_created_input_tokens ?? // DigitalOcean Chat Completions
+      // Ctyun TokenHub Chat Completions: measured spelling, then the documented one
+      // (total nested inside the tiers object — see rawTiers below)
+      prompt.created_cache_tokens ??
+      record(prompt.cache_creation).cache_creation_input_tokens,
     rawTiers: usage.cache_creation ?? prompt.cache_creation ?? input.cache_creation,
   };
 }

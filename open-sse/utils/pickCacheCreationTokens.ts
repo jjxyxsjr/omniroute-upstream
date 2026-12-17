@@ -2,6 +2,8 @@ type CacheWriteDetails = {
   cache_creation_input_tokens?: number;
   cache_creation_tokens?: number;
   cache_write_tokens?: number;
+  created_cache_tokens?: number;
+  cache_creation?: { cache_creation_input_tokens?: number };
   cache_creation_in_prompt?: boolean;
 };
 
@@ -33,6 +35,16 @@ function nestedAliasWrite(usage: CacheWriteUsageSource): number | undefined {
   );
 }
 
+/** Ctyun TokenHub Chat Completions spellings: the measured `created_cache_tokens`,
+ * then the documented total nested inside the `cache_creation` tiers object. */
+function nestedCtyunWrite(usage: CacheWriteUsageSource): number | undefined {
+  const promptDetails = usage.prompt_tokens_details;
+  return (
+    promptDetails?.created_cache_tokens ??
+    promptDetails?.cache_creation?.cache_creation_input_tokens
+  );
+}
+
 /**
  * Resolve prompt cache-CREATION (write) tokens from any container shape.
  *
@@ -56,7 +68,8 @@ export function pickCacheCreationTokens(usage: CacheWriteUsageSource | null | un
     nestedNamedWrite(usage) ??
     nestedAliasWrite(usage) ??
     usage.cache_write_tokens ??
-    usage.cache_created_input_tokens // DigitalOcean Chat Completions
+    usage.cache_created_input_tokens ?? // DigitalOcean Chat Completions
+    nestedCtyunWrite(usage) // Ctyun TokenHub Chat Completions
   );
 }
 

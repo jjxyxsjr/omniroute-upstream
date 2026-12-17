@@ -387,6 +387,8 @@ const H = {
   reqLogger: "../../open-sse/utils/requestLogger.ts",
   attemptLog: "../../open-sse/handlers/chatCore/attemptLogging.ts",
   chatCore: "../../open-sse/handlers/chatCore.ts",
+  // #220 cacheBreakpointInject（GitLab #340）触点宿主
+  requestDefaults: "../../src/lib/providers/requestDefaults.ts",
 } as const;
 
 /** 宿主内必须至少出现 min 次 `fork-hook(#id slug)`（min 省略＝1）。 */
@@ -400,6 +402,10 @@ const FORK_HOOKS: ReadonlyArray<{ id: number; slug: string; host: string; min?: 
   // #214 promptCacheKeyInject（nnd.58 批次漏登记，fb13e32c4d 基线上 §14 本就红）：
   // default.ts 里 4 处触点按现状登记，防回归语义照旧
   { id: 214, slug: "promptCacheKeyInject", host: H.def, min: 4 },
+  // #220 cacheBreakpointInject（GitLab #340 天翼云第二杠杆）：default.ts 三处触点
+  // （import＋transformRequest 调用行＋custom-JSON 拒绝）；requestDefaults.ts 的开关归一化一处
+  { id: 220, slug: "cacheBreakpointInject", host: H.def, min: 3 },
+  { id: 220, slug: "cacheBreakpointInject", host: H.requestDefaults },
   // callLogArtifacts.ts 属于 Node 原生加载闭包（artifact worker／CLI 诊断）：它的每个运行时 import 目标
   // 都必须在 scripts/ci/native-worker-v8-layout.mjs 的 nativeSources 里，且只能用可擦除语法。
   { id: 91, slug: "messagesTail", host: "../../scripts/ci/native-worker-v8-layout.mjs" },
@@ -459,6 +465,8 @@ const FORK_HOOKS: ReadonlyArray<{ id: number; slug: string; host: string; min?: 
 const EXACTLY: ReadonlyArray<[host: string, pattern: RegExp, expected: number]> = [
   [H.def, /applyZaiGlm53ClaudeDefaults\(/g, 1],
   [H.def, /alignClaudeBodyStreamFlag\(/g, 1],
+  // #220：断点注入只在 transformRequest 调一次（多＝双投会重复标块，少＝断线静默不注入）
+  [H.def, /injectCacheBreakpoints\(/g, 1],
   // 第 4 实参必须是上游那个 const（单一事实源）——锚到调用的右括号，换成本地副本即 0
   [
     H.def,
@@ -675,6 +683,14 @@ const FORK_MODULES: ReadonlyArray<{
     host: H.artifacts,
     importLine:
       /import \{\s*CALL_LOG_FULL_ARTIFACT_MAX_BYTES,\s*isCallLogFullKeyName,?\s*\} from "\.\/callLogFullKeys\.ts";/,
+  },
+  // #220 cacheBreakpointInject（GitLab #340）：天翼云 Chat 门显式缓存断点注入模块，宿主＝default.ts
+  {
+    file: "../../open-sse/executors/default/cacheBreakpointInject.ts",
+    header: /fork-module\(#220 cacheBreakpointInject\)/,
+    host: H.def,
+    importLine:
+      /import \{\s*assertNoCacheBreakpointInjectOnCustomJson,\s*injectCacheBreakpoints,\s*\} from "\.\/default\/cacheBreakpointInject\.ts";/,
   },
 ];
 
