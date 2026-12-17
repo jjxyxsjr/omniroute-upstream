@@ -244,6 +244,8 @@ import {
   capturePendingRequestOwner,
 } from "@/lib/usageDb";
 import { getPendingById } from "@/lib/usage/usageHistory";
+// fork-hook(#219 callLogFullKeys): the key whitelist raises this request's capture budgets
+import { isCallLogFullKeyName } from "@/lib/usage/callLogFullKeys.ts";
 import {
   finalizePendingScope,
   initialPendingBody,
@@ -1352,6 +1354,8 @@ async function handleChatCoreInner({
     model,
     provider: provider || undefined,
     connectionId: connectionId || credentials?.connectionId || undefined,
+    // fork-hook(#219 callLogFullKeys): flagged keys capture pipeline copies at the raised budget
+    fullCapture: isCallLogFullKeyName(apiKeyInfo?.name ?? null),
   });
   const pendingScope = {
     id: pendingRequestId,

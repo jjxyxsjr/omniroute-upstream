@@ -5,6 +5,8 @@ import {
   getChatLogMaxObjectKeys,
   getChatLogTextLimit,
 } from "@/lib/logEnv";
+// fork-hook(#219 callLogFullKeys): flagged keys capture pipeline copies at the raised string budget
+import { CALL_LOG_FULL_TEXT_LIMIT_CHARS } from "@/lib/usage/callLogFullKeys.ts";
 import { sanitizeErrorMessage } from "./error.ts";
 import { redactUrlQuerySecrets } from "./errorSanitization.ts";
 
@@ -69,6 +71,8 @@ type RequestLoggerOptions = {
   model?: string;
   provider?: string;
   connectionId?: string | null;
+  // fork-hook(#219 callLogFullKeys): flagged keys raise the string capture budget
+  fullCapture?: boolean;
 };
 
 const DEFAULT_MAX_STREAM_CHUNK_BYTES = 128 * 1024;
@@ -223,9 +227,15 @@ function truncateLogString(value: string, maxLength = getChatLogTextLimit()): st
  * recursing into an object's values, enabling the per-field exemption above.
  * Top-level arrays (no key context) remain subject to truncation.
  */
-export function cloneBoundedForLog(value: unknown, depth = 0, key: string | null = null): unknown {
+export function cloneBoundedForLog(
+  value: unknown,
+  depth = 0,
+  key: string | null = null,
+  // fork-hook(#219 callLogFullKeys): per-request string budget (default stays the shared env cap)
+  textLimit: number = getChatLogTextLimit()
+): unknown {
   if (value === null || value === undefined) return value;
-  if (typeof value === "string") return truncateLogString(value);
+  if (typeof value === "string") return truncateLogString(value, textLimit);
   if (typeof value !== "object") return value;
   // Binary/opaque byte views (Uint8Array, Buffer, DataView, ...) are not
   // "real" arrays to Array.isArray(); without this guard they fall through
@@ -242,12 +252,16 @@ export function cloneBoundedForLog(value: unknown, depth = 0, key: string | null
     // item and rewrite originalLength with the truncated length (25 instead of the true 800), so
     // the log would misreport how much was cut. Keep the original marker, re-bound only the tail.
     if (isTruncatedArrayMarker(value[0])) {
-      return [value[0], ...value.slice(1).map((item) => cloneBoundedForLog(item, depth + 1))];
+      // fork-hook(#219 callLogFullKeys): recursion carries the per-request budget
+      return [
+        value[0],
+        ...value.slice(1).map((item) => cloneBoundedForLog(item, depth + 1, null, textLimit)),
+      ];
     }
     const exempt = key === "tools";
     const shouldTruncate = !exempt && value.length > MAX_LOG_ARRAY_ITEMS;
     const source = shouldTruncate ? value.slice(-MAX_LOG_ARRAY_ITEMS) : value;
-    const mapped = source.map((item) => cloneBoundedForLog(item, depth + 1));
+    const mapped = source.map((item) => cloneBoundedForLog(item, depth + 1, null, textLimit));
     if (shouldTruncate) {
       return [
         {
@@ -272,7 +286,8 @@ export function cloneBoundedForLog(value: unknown, depth = 0, key: string | null
   // 0 = unlimited, as in cloneBoundedChatLogPayload.
   const maxKeys = getChatLogMaxObjectKeys();
   for (const [k, item] of maxKeys > 0 ? entries.slice(0, maxKeys) : entries) {
-    result[k] = cloneBoundedForLog(item, depth + 1, k);
+    // fork-hook(#219 callLogFullKeys): recursion carries the per-request budget
+    result[k] = cloneBoundedForLog(item, depth + 1, k, textLimit);
   }
   const dropped = (maxKeys > 0 ? Math.max(0, entries.length - maxKeys) : 0) + carried;
   if (dropped > 0) {
@@ -454,6 +469,8 @@ export async function createRequestLogger(
   options: RequestLoggerOptions = {}
 ): Promise<RequestLogger> {
   const captureStreamChunks = options.captureStreamChunks !== false;
+  // fork-hook(#219 callLogFullKeys): one resolved budget threaded through every payload copy
+  const textLimit = options.fullCapture ? CALL_LOG_FULL_TEXT_LIMIT_CHARS : getChatLogTextLimit();
   // Stream chunk capture is always set up — even when the logger is disabled,
   // so that active requests always have real-time stream data available via
   // the /api/logs/active endpoint.
@@ -465,7 +482,8 @@ export async function createRequestLogger(
       sessionPath: null,
       logClientRawRequest() {},
       logRouteDecision(decision) {
-        routeDecision = cloneBoundedForLog(decision) as JsonRecord;
+        // fork-hook(#219 callLogFullKeys): flagged budget honored on the disabled path too
+        routeDecision = cloneBoundedForLog(decision, 0, null, textLimit) as JsonRecord;
       },
       logOpenAIRequest() {},
       logTargetRequest() {},
@@ -496,7 +514,8 @@ export async function createRequestLogger(
         timestamp: new Date().toISOString(),
         endpoint,
         headers: maskSensitiveHeaders(headers),
-        body: cloneBoundedForLog(body),
+        // fork-hook(#219 callLogFullKeys): flagged budget honored on the raw client copy
+        body: cloneBoundedForLog(body, 0, null, textLimit),
         // The actual `input` this request dispatched with, captured AFTER
         // OmniRoute's own previous_response_id reconstruction (see
         // src/sse/handlers/chat.ts) -- `body` above is deliberately the
@@ -509,19 +528,20 @@ export async function createRequestLogger(
         // manifested as a malformed request with no leading system/user
         // message rejected by the upstream provider).
         ...(effectiveInput !== undefined
-          ? { effectiveInput: cloneBoundedForLog(effectiveInput) }
+          ? { effectiveInput: cloneBoundedForLog(effectiveInput, 0, null, textLimit) }
           : {}),
       };
     },
 
     logRouteDecision(decision) {
-      payloads.routeDecision = cloneBoundedForLog(decision) as JsonRecord;
+      payloads.routeDecision = cloneBoundedForLog(decision, 0, null, textLimit) as JsonRecord;
     },
 
     logOpenAIRequest(body) {
       payloads.openaiRequest = {
         timestamp: new Date().toISOString(),
-        body: cloneBoundedForLog(body),
+        // fork-hook(#219 callLogFullKeys): flagged budget honored
+        body: cloneBoundedForLog(body, 0, null, textLimit),
       };
     },
 
@@ -530,7 +550,8 @@ export async function createRequestLogger(
         timestamp: new Date().toISOString(),
         url: maskUrlSecrets(url),
         headers: maskSensitiveHeaders(headers),
-        body: cloneBoundedForLog(body),
+        // fork-hook(#219 callLogFullKeys): flagged budget honored
+        body: cloneBoundedForLog(body, 0, null, textLimit),
       };
     },
 
@@ -540,7 +561,8 @@ export async function createRequestLogger(
         status,
         statusText,
         headers: maskSensitiveHeaders(headers),
-        body: cloneBoundedForLog(body),
+        // fork-hook(#219 callLogFullKeys): flagged budget honored
+        body: cloneBoundedForLog(body, 0, null, textLimit),
       };
     },
 
@@ -558,7 +580,10 @@ export async function createRequestLogger(
     logProviderDiagnostic(diagnostic) {
       payloads.providerResponse = {
         timestamp: new Date().toISOString(),
-        diagnostic: (diagnostic ? cloneBoundedForLog(diagnostic) : null) as JsonRecord | null,
+        // fork-hook(#219 callLogFullKeys): flagged budget honored
+        diagnostic: (diagnostic
+          ? cloneBoundedForLog(diagnostic, 0, null, textLimit)
+          : null) as JsonRecord | null,
       };
     },
 
@@ -567,7 +592,8 @@ export async function createRequestLogger(
     logConvertedResponse(body) {
       payloads.clientResponse = {
         timestamp: new Date().toISOString(),
-        body: cloneBoundedForLog(body),
+        // fork-hook(#219 callLogFullKeys): flagged budget honored
+        body: cloneBoundedForLog(body, 0, null, textLimit),
       };
     },
     appendConvertedChunk: chunkMethods.appendConvertedChunk,
@@ -576,14 +602,16 @@ export async function createRequestLogger(
       payloads.error = {
         timestamp: new Date().toISOString(),
         error: sanitizeErrorMessage(error instanceof Error ? error.message : String(error)),
-        requestBody: cloneBoundedForLog(requestBody),
+        // fork-hook(#219 callLogFullKeys): flagged budget honored
+        requestBody: cloneBoundedForLog(requestBody, 0, null, textLimit),
       };
     },
 
     logToolLoopReceipt(receipt) {
       const legs = payloads.toolLoop?.legs ?? [];
       if (legs.length >= MAX_TOOL_LOOP_LEGS) return;
-      const cloned = cloneBoundedForLog(receipt);
+      // fork-hook(#219 callLogFullKeys): flagged budget honored
+      const cloned = cloneBoundedForLog(receipt, 0, null, textLimit);
       if (!cloned || typeof cloned !== "object" || Array.isArray(cloned)) return;
       payloads.toolLoop = { legs: [...legs, cloned as JsonRecord] };
     },
