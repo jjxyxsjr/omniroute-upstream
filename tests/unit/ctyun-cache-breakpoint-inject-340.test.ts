@@ -11,6 +11,12 @@
  * `requestDefaults.cacheBreakpointInject: "openai-content"`, anchored on the
  * Ctyun deepseek id. The switch-off path must stay byte-identical to the
  * pre-patch executor output (fixture captured from the base commit).
+ *
+ * Regenerating the base-commit fixture must follow the fixture's `_meta`
+ * recipe: provider name `openai-compatible-test`, the same name these tests
+ * use. The capture script stashed in /tmp for the original run passed the
+ * bare `openai-compatible` — byte-identical output for these bodies, but not
+ * the recipe to copy (review S1).
  */
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
@@ -251,6 +257,64 @@ describe("cacheBreakpointInject: placement and shape", () => {
 
     assert.deepEqual(markedRoles(out), ["system"]);
     assert.equal((out.messages as Message[])[2].content, null);
+  });
+
+  // Review S2: the tool role is the tail the tool loop actually relays (previous
+  // request's full prefix), so pin markTailTextBlock on it — string and
+  // part-array content, marker position and count on the outbound body.
+  test("tool-role second-to-last message: string result content gets the tail marker", () => {
+    const body = longBody({
+      messages: [
+        { role: "system", content: LONG_SYSTEM_TEXT },
+        { role: "user", content: "Run the search" },
+        {
+          role: "assistant",
+          content: null,
+          tool_calls: [{ id: "c1", type: "function", function: { name: "grep", arguments: "{}" } }],
+        },
+        { role: "tool", tool_call_id: "c1", content: "open-sse/executors/default.ts:834" },
+        { role: "user", content: "Now summarize." },
+      ],
+    });
+    const out = injectCacheBreakpoints(body, PSD, MODEL) as JsonRecord;
+
+    assert.deepEqual(markedRoles(out), ["system", "tool"]);
+    assert.equal(markers(out).length, 2);
+    assert.deepEqual((out.messages as Message[])[3].content, [
+      { type: "text", text: "open-sse/executors/default.ts:834", cache_control: { type: "ephemeral" } },
+    ]);
+    assert.equal((out.messages as Message[])[4].content, "Now summarize.", "last turn stays unmarked");
+  });
+
+  test("tool-role tail with a part array: the text part is marked, the non-text part is not", () => {
+    const toolParts = [
+      { type: "text", text: "match: cacheBreakpointInject.ts" },
+      { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } },
+    ];
+    const body = longBody({
+      messages: [
+        { role: "system", content: LONG_SYSTEM_TEXT },
+        { role: "user", content: "Show the widget" },
+        {
+          role: "assistant",
+          content: null,
+          tool_calls: [{ id: "c1", type: "function", function: { name: "render", arguments: "{}" } }],
+        },
+        { role: "tool", tool_call_id: "c1", content: toolParts },
+        { role: "user", content: "Now summarize." },
+      ],
+    });
+    const out = injectCacheBreakpoints(body, PSD, MODEL) as JsonRecord;
+
+    assert.deepEqual(markedRoles(out), ["system", "tool"]);
+    assert.equal(markers(out).length, 2);
+    const toolOut = (out.messages as Message[])[3].content as JsonRecord[];
+    assert.deepEqual(toolOut[0], {
+      type: "text",
+      text: "match: cacheBreakpointInject.ts",
+      cache_control: { type: "ephemeral" },
+    });
+    assert.equal(toolOut[1], toolParts[1], "non-text part keeps its reference, unmarked");
   });
 
   test("tools count toward the stable prefix (tools → system → messages is the door's order)", () => {
@@ -582,13 +646,18 @@ describe("cacheBreakpointInject: Ctyun cache-write usage spellings", () => {
     assert.equal(readCacheWriteUsage(documented).fiveMinute, 4096);
     assert.equal(readCacheWriteUsage(documented).status, "partial");
     assert.equal(readCacheWriteUsage(reportedZero).total, 0);
-    assert.equal(
-      readCacheWriteUsage({ ...base, prompt_tokens_details: { cached_tokens: 8192 } }).total,
-      null
-    );
+    const absent = { ...base, prompt_tokens_details: { cached_tokens: 8192 } };
+    assert.equal(readCacheWriteUsage(absent).total, null);
+    assert.equal(readCacheWriteUsage(absent).status, "unknown");
     const invalid = { ...base, prompt_tokens_details: { created_cache_tokens: "abc" } };
     assert.equal(readCacheWriteUsage(invalid).total, null);
     assert.equal(readCacheWriteUsage(invalid).status, "invalid");
+    // Review S3: a negative counter is garbage the same way a non-number is —
+    // it must never surface as a write amount (expectations captured from a
+    // probe run of readCacheWriteUsage, not hand-derived).
+    const negative = { ...base, prompt_tokens_details: { created_cache_tokens: -5 } };
+    assert.equal(readCacheWriteUsage(negative).total, null);
+    assert.equal(readCacheWriteUsage(negative).status, "invalid");
   });
 
   test("stream chunk and non-stream response both land the write amount with reported evidence", () => {
