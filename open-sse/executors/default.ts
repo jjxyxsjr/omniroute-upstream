@@ -69,6 +69,11 @@ import {
   assertNoPromptCacheKeyInjectOnCustomJson,
   injectPromptCacheKeyParam,
 } from "./default/promptCacheKeyInject.ts";
+// fork-hook(#220 cacheBreakpointInject): gateway-placed explicit cache breakpoints for opt-in lanes
+import {
+  assertNoCacheBreakpointInjectOnCustomJson,
+  injectCacheBreakpoints,
+} from "./default/cacheBreakpointInject.ts";
 import { defaultPerplexityAgentMaxOutputTokens } from "./default/perplexityAgentDefaults.ts";
 import { resolveZaiUrl, usesZaiStandardApi } from "./default/zaiFormatOverride.ts";
 // fork-hook(#80 claudeBodyStream): claude→claude bodies take the executor-level stream decision
@@ -832,6 +837,9 @@ export class DefaultExecutor extends BaseExecutor {
     // fork-hook(#214 promptCacheKeyInject): before stripUnsupportedParams so a provider
     // denylist (e.g. nvidia's prompt_cache_key rule) stays authoritative over injection.
     withDefaults = injectPromptCacheKeyParam(withDefaults, credentials?.providerSpecificData);
+    // fork-hook(#220 cacheBreakpointInject): sibling of the #214 line — explicit
+    // cache breakpoints on opt-in lanes (same stripUnsupportedParams ordering).
+    withDefaults = injectCacheBreakpoints(withDefaults, credentials?.providerSpecificData, model);
 
     // ponytail: backfill missing tool message names for strict OpenAI-compatible providers.
     // Kimi K3 and some BYOK endpoints reject tool messages whose `name` field was stripped
@@ -1250,6 +1258,8 @@ export class DefaultExecutor extends BaseExecutor {
       // fork-hook(#214 promptCacheKeyInject): the custom-JSON executor builds its own payload/headers and never
       // reaches transformRequest/buildHeaders — refuse an opt-in that would silently no-op.
       assertNoPromptCacheKeyInjectOnCustomJson(input.credentials?.providerSpecificData);
+      // fork-hook(#220 cacheBreakpointInject): same refusal for gateway-placed cache breakpoints.
+      assertNoCacheBreakpointInjectOnCustomJson(input.credentials?.providerSpecificData);
       return executeCustomJson(input, this.provider);
     }
     rejectStrictPool(input.validationDispatch, this.poolConfig);

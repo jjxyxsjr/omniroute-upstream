@@ -80,6 +80,26 @@ export function normalizePromptCacheKeyInject(
   return value === "body" || value === "header" ? value : undefined;
 }
 
+/**
+ * Gateway-placed explicit cache breakpoints, opted in per connection.
+ *   - "openai-content":    Anthropic-style `cache_control` on Chat Completions
+ *                          content parts (Ctyun TokenHub) — system tail + the
+ *                          second-to-last message
+ *   - "openai-system-tail": same wire form, system tail only — the fallback if the
+ *                          vendor's cache-creation price turns out too high to
+ *                          justify re-writing the conversation tail every turn
+ * Wire-form semantics live in open-sse/executors/default/cacheBreakpointInject.ts.
+ */
+export const CACHE_BREAKPOINT_INJECT_VALUES = ["openai-content", "openai-system-tail"] as const;
+
+export type CacheBreakpointInjectMode = (typeof CACHE_BREAKPOINT_INJECT_VALUES)[number];
+
+export function normalizeCacheBreakpointInject(
+  value: unknown
+): CacheBreakpointInjectMode | undefined {
+  return value === "openai-content" || value === "openai-system-tail" ? value : undefined;
+}
+
 export function normalizeCodexServiceTier(value: unknown): CodexServiceTier | undefined {
   const normalized = normalizeString(value);
   if (!normalized) return undefined;
@@ -118,6 +138,16 @@ export function normalizeRequestDefaults(
     normalized.promptCacheKeyInject = promptCacheKeyInject;
   } else {
     delete normalized.promptCacheKeyInject;
+  }
+
+  // Gateway-placed cache breakpoints: same treatment — only the documented wire
+  // form survives normalization.
+  // fork-hook(#220 cacheBreakpointInject): requestDefaults.cacheBreakpointInject opt-in
+  const cacheBreakpointInject = normalizeCacheBreakpointInject(record.cacheBreakpointInject);
+  if (cacheBreakpointInject) {
+    normalized.cacheBreakpointInject = cacheBreakpointInject;
+  } else {
+    delete normalized.cacheBreakpointInject;
   }
 
   if (provider === "codex") {
@@ -520,6 +550,15 @@ export function getPromptCacheKeyInject(
 ): PromptCacheKeyInjectMode | undefined {
   return normalizePromptCacheKeyInject(
     getProviderRequestDefaults(null, providerSpecificData).promptCacheKeyInject
+  );
+}
+
+/** Gateway-placed cache breakpoint opt-in for this connection (off when absent). */
+export function getCacheBreakpointInject(
+  providerSpecificData: unknown
+): CacheBreakpointInjectMode | undefined {
+  return normalizeCacheBreakpointInject(
+    getProviderRequestDefaults(null, providerSpecificData).cacheBreakpointInject
   );
 }
 

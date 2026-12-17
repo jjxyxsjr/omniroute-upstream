@@ -60,6 +60,10 @@ export const CACHE_CREATION_TOKEN_KEYS = [
 export const CACHE_CREATION_TOKEN_DETAIL_KEYS = [
   "cache_creation_tokens",
   "cache_write_tokens",
+  // Ctyun TokenHub Chat Completions: measured spelling, and the documented total
+  // nested inside the `cache_creation` tiers object
+  "created_cache_tokens",
+  "cache_creation",
 ] as const;
 
 export function getPromptCacheCreationTokens(tokens: unknown): number {
@@ -70,7 +74,9 @@ export function getPromptCacheCreationTokens(tokens: unknown): number {
       tokenRecord.cache_creation_input_tokens ??
       tokenRecord.cache_write_tokens ??
       promptDetails.cache_creation_tokens ??
-      promptDetails.cache_write_tokens
+      promptDetails.cache_write_tokens ??
+      promptDetails.created_cache_tokens ??
+      asRecord(promptDetails.cache_creation).cache_creation_input_tokens
   );
 }
 
