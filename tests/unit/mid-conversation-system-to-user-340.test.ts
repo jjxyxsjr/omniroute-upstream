@@ -618,6 +618,78 @@ describe("switch on: conversion shape", () => {
     );
   });
 
+  test("claude passthrough: fold normalizes a STRING-content user neighbour (previous shape)", () => {
+    const body = clone(CLAUDE_BODY);
+    // Anthropic accepts string content for user turns; a string user right before a
+    // reminder crashed the first build (`push` on a string — nnd.61 trial 500,
+    // "c.splice is not a function"). The previous branch must normalize the string
+    // into a one-block array instead of assuming the array shape.
+    const messagesIn = body.messages as Message[];
+    messagesIn[0] = { role: "user", content: "Survey the gateway routing code." };
+    messagesIn.splice(1, 0, {
+      role: "system",
+      content: "<task-notification>nightly build finished</task-notification>",
+    });
+    const out = lanePassthroughClaude(true, body, PROVIDER);
+    const messages = out.messages as Message[];
+    // The converted reminder folded away — no adjacent user turns anywhere.
+    for (let i = 1; i < messages.length; i++) {
+      assert.notEqual(messages[i].role, messages[i - 1].role, `adjacent users at ${i}`);
+    }
+    const firstUser = messages[0].content as JsonRecord[];
+    assert.ok(Array.isArray(firstUser), "string neighbour normalized to a block array");
+    assert.equal(firstUser[0].type, "text");
+    assert.equal(firstUser[0].text, "Survey the gateway routing code.");
+    assert.equal(
+      String(firstUser[1].text).startsWith("<system-reminder>\n<task-notification>"),
+      true,
+      "reminder folded after the normalized previous text"
+    );
+  });
+
+  test("claude passthrough: fold normalizes a STRING-content user neighbour (next shape)", () => {
+    const body = clone(CLAUDE_BODY);
+    // The crash shape from the nnd.61 trial: reminder followed by a plain-string user
+    // turn. The next branch splices into the normalized array (insertAt 0 — the
+    // normalized turn has no leading tool_result run).
+    const messagesIn = body.messages as Message[];
+    messagesIn[2] = { role: "user", content: "Here is what the grep found so far." };
+    messagesIn.splice(2, 0, {
+      role: "system",
+      content: "<task-notification>nightly build finished</task-notification>",
+    });
+    const out = lanePassthroughClaude(true, body, PROVIDER);
+    const messages = out.messages as Message[];
+    for (let i = 1; i < messages.length; i++) {
+      assert.notEqual(messages[i].role, messages[i - 1].role, `adjacent users at ${i}`);
+    }
+    const foldedTurn = messages.find(
+      (message) =>
+        Array.isArray(message.content) &&
+        (message.content as JsonRecord[]).some((block) =>
+          String(block.text ?? "").includes("<task-notification>nightly build finished")
+        )
+    );
+    assert.ok(foldedTurn, "reminder must fold into its next user turn");
+    const content = foldedTurn.content as JsonRecord[];
+    assert.deepEqual(
+      content.map((block) => block.text),
+      [
+        // next branch: the normalized string turn has no tool_result run → insertAt 0.
+        "<system-reminder>\n<task-notification>nightly build finished</task-notification>\n</system-reminder>",
+        // the turn's own text.
+        "Here is what the grep found so far.",
+        // the fixture's later reminder folds into the same turn via the previous branch.
+        "<system-reminder>\n<total_tokens>14984740 tokens left</total_tokens>\n</system-reminder>",
+      ]
+    );
+    assert.deepEqual(
+      (messages[0].content as JsonRecord[]).map((block) => block.text),
+      ["Survey the gateway routing code."],
+      "leading turn untouched by this fold"
+    );
+  });
+
   test("cc bridge, openai inbound: system array holds only the leading prompt, reminders ride in messages", () => {
     const out = laneCcBridgeOpenai(true);
     const system = out.system as Array<JsonRecord>;
