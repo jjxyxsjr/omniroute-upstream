@@ -81,7 +81,7 @@ export function normalizePromptCacheKeyInject(
 }
 
 /**
- * fork-module(#221 midSystemToUser): per-connection opt-in for converting
+ * fork-hook(#221 midSystemToUser): per-connection opt-in for converting
  * mid-conversation system/developer turns into wrapped user text at their original
  * position (#340 E′; wire semantics live in open-sse/services/claudeMidConversationSystem.ts).
  * Only the one documented value survives normalization; anything else is dropped like
@@ -157,7 +157,7 @@ export function normalizeRequestDefaults(
     delete normalized.promptCacheKeyInject;
   }
 
-  // fork-module(#221 midSystemToUser): see normalizeMidConversationSystemMode above.
+  // fork-hook(#221 midSystemToUser): see normalizeMidConversationSystemMode above.
   const midConversationSystemMode = normalizeMidConversationSystemMode(
     record.midConversationSystemMode
   );

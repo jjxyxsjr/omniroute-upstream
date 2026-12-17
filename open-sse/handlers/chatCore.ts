@@ -2609,7 +2609,7 @@ async function handleChatCoreInner({
       log
     );
 
-  // fork-module(#221 midSystemToUser): the connection-level `to-user` mode
+  // fork-hook(#221 midSystemToUser): the connection-level `to-user` mode
   // (#340) converts mid-conversation system/developer turns into wrapped user text at
   // their original position before any lane assembles the outbound body, so no hoist
   // (CC bridge extract, claude passthrough lift, openai-to-claude systemParts, or the

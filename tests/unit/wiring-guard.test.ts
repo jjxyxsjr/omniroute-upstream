@@ -406,6 +406,11 @@ const FORK_HOOKS: ReadonlyArray<{ id: number; slug: string; host: string; min?: 
   // （import＋transformRequest 调用行＋custom-JSON 拒绝）；requestDefaults.ts 的开关归一化一处
   { id: 220, slug: "cacheBreakpointInject", host: H.def, min: 3 },
   { id: 220, slug: "cacheBreakpointInject", host: H.requestDefaults },
+  // #221 midSystemToUser（nnd.61 批次把标记误写成 fork-module，宿主当时未在册故 §14 未扫到；
+  // nnd.62 合并 #219/#220 后两宿主入册现形，按 §14 正名改 fork-hook 并补登记）：
+  // requestDefaults.ts 开关归一化两处、chatCore.ts 转换块一处
+  { id: 221, slug: "midSystemToUser", host: H.requestDefaults, min: 2 },
+  { id: 221, slug: "midSystemToUser", host: H.chatCore },
   // callLogArtifacts.ts 属于 Node 原生加载闭包（artifact worker／CLI 诊断）：它的每个运行时 import 目标
   // 都必须在 scripts/ci/native-worker-v8-layout.mjs 的 nativeSources 里，且只能用可擦除语法。
   { id: 91, slug: "messagesTail", host: "../../scripts/ci/native-worker-v8-layout.mjs" },
