@@ -91,6 +91,27 @@ export const RENAMED_MIGRATION_COMPATIBILITY = [
     toVersion: "20261115231913",
     toName: "agent_session_messages",
   },
+  // #20090 builds ran the Kimi consolidation as 239 and 240 (both canonical base slots now)
+  // and then as 242. Move those rows to the timestamped file so the canonical 239/240 run
+  // and the Kimi data migration never re-runs.
+  {
+    fromVersion: "239",
+    fromName: "canonical_kimi_provider",
+    toVersion: "20261115232030",
+    toName: "canonical_kimi_provider",
+  },
+  {
+    fromVersion: "240",
+    fromName: "canonical_kimi_provider",
+    toVersion: "20261115232030",
+    toName: "canonical_kimi_provider",
+  },
+  {
+    fromVersion: "242",
+    fromName: "canonical_kimi_provider",
+    toVersion: "20261115232030",
+    toName: "canonical_kimi_provider",
+  },
   {
     // Earlier revisions used 228, 231, 233 or 236; canonical upstream rows stay put.
     // Match the name too: canonical cleanup/cache rows must never be rehomed.
@@ -862,9 +883,13 @@ export const LEGACY_VERSION_SLOT_MIGRATIONS = [
   { version: "140", name: "ccr_blocks" },
   { version: "141", name: "api_key_cache_default_mode" },
   { version: "142", name: "connection_runtime_state" },
+  // Older downstream builds used 170/194 for preferred connections. Release the
+  // slots so the official export destination and proxy timing SQL can run.
+  { version: "170", name: "api_key_preferred_connections" },
   { version: "176", name: "provider_connection_synced_models_at" },
   { version: "177", name: "xp_action_counts" },
   { version: "178", name: "memory_fts_skip_access_updates" },
+  { version: "194", name: "api_key_preferred_connections" },
   { version: "197", name: "model_capabilities_reasoning_efforts" },
   // nnd fork: a ledger written before nnd.47 (iid 241 renumber) still holds three
   // fork migrations at 214-216. Their files were retired in nnd.52 as duplicates
@@ -875,6 +900,10 @@ export const LEGACY_VERSION_SLOT_MIGRATIONS = [
   { version: "214", name: "fork_radar_feed_generated_at" },
   { version: "215", name: "fork_call_logs_queue_wait_ms" },
   { version: "216", name: "fork_call_logs_latency_phases" },
+  // Downstream timing used 223/224 before those slots became queue-wait and egress IPs.
+  // Rehome by exact name, then replay the canonical files (all additive).
+  { version: "223", name: "proxy_logs_attempt_timing" },
+  { version: "224", name: "proxy_logs_attempt_timing" },
 ] as const;
 
 export const SUPERSEDED_DUPLICATE_MIGRATIONS = [

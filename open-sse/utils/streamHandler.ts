@@ -1,5 +1,5 @@
 import { getEmptyTurnDiagnostics, hasTrustedEmptyTurn } from "./emptyTurnPolicy.ts";
-import { formatStreamStatus } from "./streamStatusColor.ts";
+import { formatStreamLogLine } from "./streamStatusColor.ts";
 import { createCompletionDrain } from "./streamCompletionDrain.ts";
 import { createClientTerminalWatcher } from "./streamTerminal.ts";
 import type { StreamControllerOptions } from "./streamControllerTypes.ts";
@@ -267,7 +267,10 @@ export function createStreamController({
     const duration = Date.now() - startTime;
     const p = provider?.toUpperCase() || "UNKNOWN";
     console.log(
-      `[${getTimeString()}] 🌊 [STREAM] ${p} | ${model || "unknown"} | ${duration}ms | ${formatStreamStatus(status)}`
+      formatStreamLogLine(
+        `[${getTimeString()}] 🌊 [STREAM] ${p} | ${model || "unknown"} | ${duration}ms | `,
+        status
+      )
     );
   };
 
@@ -493,6 +496,32 @@ export function createStreamController({
   return controller;
 }
 
+/** Google SSE error frame for Cloud Code clients, without the OpenAI [DONE]. */
+/** Google RPC status names for the HTTP codes a Cloud Code client distinguishes. */
+const ANTIGRAVITY_RPC_STATUS_BY_HTTP: Record<number, string> = {
+  400: "INVALID_ARGUMENT",
+  401: "UNAUTHENTICATED",
+  403: "PERMISSION_DENIED",
+  429: "RESOURCE_EXHAUSTED",
+  502: "UNAVAILABLE",
+  503: "UNAVAILABLE",
+  504: "DEADLINE_EXCEEDED",
+};
+
+function buildAntigravityStreamErrorChunks(
+  statusCode: number,
+  publicErrorMessage: string
+): Uint8Array[] {
+  const rpcStatus = ANTIGRAVITY_RPC_STATUS_BY_HTTP[statusCode] ?? "INTERNAL";
+  return encodeSseEvent({
+    error: {
+      code: statusCode,
+      message: publicErrorMessage,
+      status: rpcStatus,
+    },
+  });
+}
+
 export function buildStreamErrorChunks(
   errorMsg: string,
   statusCode: number,
@@ -547,6 +576,15 @@ export function buildStreamErrorChunks(
       ...encodeSseEvent(errorEvent, { event: "error" }),
       ...encodeSseEvent({ type: "message_stop" }, { event: "message_stop" }),
     ];
+  }
+
+  // A Cloud Code client parses each `data:` payload as protobuf-JSON and ends
+  // the turn on its own last candidate. The OpenAI fallback below is
+  // unparseable for it and its trailing `data: [DONE]` is fatal (proto: syntax
+  // error (line 1:1): unexpected token [), so the IDE drops the turn instead of
+  // surfacing the real error. Frame it the way Google's own SSE does.
+  if (clientResponseFormat === FORMATS.ANTIGRAVITY) {
+    return buildAntigravityStreamErrorChunks(statusCode, publicErrorMessage);
   }
 
   const errorEvent = {

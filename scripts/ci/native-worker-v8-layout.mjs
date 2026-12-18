@@ -12,6 +12,8 @@ const nativeModuleRoots = ["bin", "scripts"].map((directory) =>
 const nativeSources = new Set(
   [
     "src/lib/usage/callLogArtifactWorker.ts",
+    "src/lib/db/conversationCountWorker.ts",
+    "src/lib/db/multiTurnConversationSql.ts",
     "src/lib/usage/callLogArtifacts.ts",
     "src/lib/usage/callLogTailMessages.ts", // fork-hook(#91 messagesTail): callLogArtifacts.ts imports it at runtime
     "src/lib/usage/callLogFullKeys.ts", // fork-hook(#219 callLogFullKeys): callLogArtifacts.ts imports it at runtime

@@ -450,8 +450,7 @@ for (const [name, details, expected] of CACHE_READ_CASES) {
       FORMATS.CLAUDE
     );
     // The JSON response has no streaming state to carry the full prompt total on
-    // (iid 265 keeps it on state.usage only), so it matches the client wire shape.
-    assert.deepEqual(response.usage, clientUsage, "JSON");
+    // (iid 265 keeps it on state.usage only), so it matches the client wire shape.    assert.deepEqual(response.usage, clientUsage, "JSON");
     assert.deepEqual(state.usage, usage, "SSE state");
     assert.deepEqual(
       events.find((event) => event.type === "message_delta")?.usage,
@@ -491,8 +490,7 @@ test("shared cache-read evidence preserves wire-specific clamping", () => {
   const state = createState();
   collectEvents([{ choices: [], usage }], state);
   // prompt_tokens is the fork's accounting total (iid 265): the full input count
-  // (uncached + cache read + cache creation) lives on the shared state only.
-  assert.deepEqual(state.usage, {
+  // (uncached + cache read + cache creation) lives on the shared state only.  assert.deepEqual(state.usage, {
     prompt_tokens: 101,
     input_tokens: 0,
     output_tokens: 7,

@@ -10,6 +10,7 @@ import type {
  * through deps.
  */
 import { markEmptyTurnExecution, inheritEmptyTurnPolicy } from "../../utils/emptyTurnPolicy.ts";
+import { canDispatchQueuedAccount } from "../../services/combo/accountQueue.ts";
 import { noteUpstreamDispatch } from "../../utils/proxyFetch.ts";
 
 import type { BaseExecutor } from "../../executors/base.ts";
@@ -66,12 +67,13 @@ import {
   computeStreamingExecutionExpirationMs,
   computeNonStreamExecutionExpirationMs,
 } from "../../services/rateLimitManager.ts";
+import { acquireAccountQueueGates as acquireConcurrencyGates } from "../../services/combo/accountQueueTurn.ts";
+import { getAccountQueuePolicy } from "../../services/accountQueuePolicy.ts";
 import {
   resolveDirectHeadersTimeoutMs,
   resolveNonStreamTotalBudgetMs,
   serializeBodyForDeadlineTier,
 } from "../../utils/directResponseStartTimeout.ts";
-import { acquireMany as acquireConcurrencyGates } from "../../services/accountSemaphore.ts";
 import {
   resolveConnectionConcurrencyCap,
   recordAdaptiveConnectionResponse,
@@ -148,6 +150,7 @@ type ChatLog =
   | undefined;
 
 export type ExecuteProviderRequestDeps = {
+  trustedComboLiveTest?: boolean;
   cachePrincipalId?: string | null;
   agentGoalPolicy: AgentGoalPolicy;
   assertManagedLeaseFence: (attemptConnectionId: string | null | undefined) => void;
@@ -386,7 +389,8 @@ export async function executeProviderRequest(
             typeof attemptConnectionId === "string" && isRateLimitEnabled(attemptConnectionId);
           const configuredAccountConcurrency = resolveAccountSemaphoreMaxConcurrency(
             execCreds,
-            rateLimitProtectionEnabled
+            rateLimitProtectionEnabled,
+            provider
           );
           const accountSemaphoreKey = resolveAccountSemaphoreKey({
             provider,
@@ -432,11 +436,16 @@ export async function executeProviderRequest(
               stage: "waiting_account_slot",
             });
           }
-          const maxWaitMs = resolveRequestQueueMaxWaitMs(
+          const configuredWait = resolveRequestQueueMaxWaitMs(
             provider,
             undefined,
             attemptConnectionId ?? undefined
           );
+          const accountQueuePolicy = getAccountQueuePolicy(provider);
+          const maxWaitMs =
+            accountQueuePolicy && configuredWait === 0
+              ? accountQueuePolicy.maxWaitMs
+              : configuredWait;
           // nnd.49 ⑤ (iid 250): per-seat queue clamp——排队预算钳制。饱和席位的
           // admission 门与 limiter 队列不得吃满组合死线：钳到
           // OMNIROUTE_SEAT_QUEUE_SWAP_MS（默认 30s；总闸 =0 回到 nnd.48 行为），
@@ -444,7 +453,25 @@ export async function executeProviderRequest(
           // comboAttemptLoop 按瞬态换席轮转——池语义：哪里有资源去哪排。
           const seatMaxWaitMs = resolveSeatQueueSwapBudgetMs(maxWaitMs);
           const seatClampBinding = seatMaxWaitMs < maxWaitMs;
-          const gateStartedAt = Date.now();
+          const accountDispatchQueue = (startedAt: number) => {
+            if (!accountQueuePolicy || typeof attemptConnectionId !== "string") {
+              return undefined;
+            }
+            return {
+              deadline: startedAt + (maxWaitMs || accountQueuePolicy.maxWaitMs),
+              maxQueueSize:
+                resilienceSettings.requestQueue.maxQueueDepth || accountQueuePolicy.maxDepth,
+              onDispatch: noteUpstreamDispatch,
+              canDispatch: () => {
+                assertManagedLeaseFence(attemptConnectionId);
+                return canDispatchQueuedAccount(
+                  attemptConnectionId,
+                  modelToCall,
+                  deps.trustedComboLiveTest === true
+                );
+              },
+            };
+          };          const gateStartedAt = Date.now();
           const releaseAccountSemaphore = await acquireConcurrencyGates(
             [
               {
@@ -466,9 +493,12 @@ export async function executeProviderRequest(
             ],
             {
               timeoutMs: seatMaxWaitMs,
-              maxQueueSize: resilienceSettings.requestQueue.maxQueueDepth,
+              maxQueueSize:
+                resilienceSettings.requestQueue.maxQueueDepth ||
+                (accountQueuePolicy?.maxDepth ?? 0),
               signal: streamController.signal,
-            }
+            },
+            accountSemaphoreKey
           ).catch((error: unknown) => rethrowAdmissionError(error, seatClampBinding));
           const remainingAfterGate = remainingQueueBudgetMs(seatMaxWaitMs, gateStartedAt);
           trace("post_semaphore", { maxWaitMs, seatMaxWaitMs, remainingAfterGate });
@@ -504,8 +534,10 @@ export async function executeProviderRequest(
                   log,
                   execute: (signal) =>
                     runWithCapture(providerRequestCapture, () => {
-                      noteUpstreamDispatch();
+                      const accountQueue = accountDispatchQueue(gateStartedAt);
+                      if (!accountQueue) noteUpstreamDispatch();
                       return executor.execute({
+                        ...(accountQueue && { accountQueue }),
                         model: modelToCall,
                         body: bodyToSend,
                         stream: upstreamStream,
@@ -774,8 +806,10 @@ export async function executeProviderRequest(
                     log,
                     execute: (signal) =>
                       runWithCapture(providerRequestCapture, () => {
-                        noteUpstreamDispatch();
+                        const accountQueue = accountDispatchQueue(Date.now());
+                        if (!accountQueue) noteUpstreamDispatch();
                         return executor.execute({
+                          ...(accountQueue && { accountQueue }),
                           model: modelToCall,
                           body,
                           stream: upstreamStream,

@@ -14,8 +14,7 @@
  * wire matches the body (iid 241 GAP1 — `looksClaudeShaped`), so the fallback
  * assertion needs an unambiguously OpenAI-shaped body (string `system`), and a
  * claude-wire body pins the other legitimate outcome: the honest 502, never an
- * empty stream. Upstream twin: PR #21512 (same file minus this fork delta).
- */
+ * empty stream. Upstream twin: PR #21512 (same file minus this fork delta). */
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { Socket } from "node:net";
@@ -51,7 +50,8 @@ mockAgent.disableNetConnect();
 setGlobalDispatcher(mockAgent);
 
 const { resetDbInstance } = await import("../../src/lib/db/core.ts");
-const { GlmExecutor } = await import("../../open-sse/executors/glm.ts");
+const { GlmExecutor } = await import("../../  glmNeedsReadinessVerdict,
+");
 
 const originalFetch = globalThis.fetch;
 
@@ -161,8 +161,7 @@ test("a JSON body on the Anthropic transport fails the verdict and falls back, n
     model: "glm-4.6",
     // String `system` = OpenAI wire: without it the fork's wire check (iid 241
     // GAP1) reads the body as claude-shaped and skips the OpenAI fallback door.
-    body: { system: "You are terse.", messages: [{ role: "user", content: "hi" }], stream: true },
-    stream: true,
+    body: { system: "You are terse.", messages: [{ role: "user", content: "hi" }], stream: true },    stream: true,
     credentials: {
       apiKey: "synthetic-glm-key",
       providerSpecificData: { primaryTransport: "anthropic" },
@@ -208,7 +207,6 @@ test("a claude-wire body keeps the honest verdict failure — no fallback door, 
     "the client sees the typed readiness failure, not an empty 200 stream"
   );
 });
-
 test("a silent event-stream response still hits the readiness verdict", async () => {
   globalThis.fetch = async () => stalledEventStream();
   const result = await new GlmExecutor().execute({
