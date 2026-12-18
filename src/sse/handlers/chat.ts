@@ -50,7 +50,8 @@ import {
 import { resolveClientApiKey } from "../services/clientApiKeyResolver";
 import {
   getRuntimeProviderProfile,
-  clearModelLock,  clearModelLockExemptingUpstreamResets,
+  clearModelLock,
+  clearModelLockExemptingUpstreamResets,
   lockModel,
   recordModelLockoutFailure,
   isDailyQuotaExhausted,
@@ -75,8 +76,8 @@ import { trustedInternalTestMark } from "@omniroute/open-sse/utils/selfHop.ts";
 import { isInternalAdmissionBypass } from "@/shared/middleware/chatAdmissionIdentity.ts";
 import { ASSESSMENT_PROBE_MARK, refuseUnisolatedChatProbe } from "@/lib/providers/chatProbePolicy";
 import { acceptHeaderForcesStream } from "@omniroute/open-sse/utils/aiSdkCompat.ts";
-import { normalizeVisionImagesInBody } from "@omniroute/open-sse/utils/visionImageNormalization.ts";
-import { translateOllamaChatRequest } from "@omniroute/open-sse/utils/ollamaRequest.ts";import {
+import { translateOllamaChatRequest } from "@omniroute/open-sse/utils/ollamaRequest.ts";
+import {
   isAntigravityRefusalReplay,
   usesAntigravity429Budget,
 } from "@omniroute/open-sse/services/antigravity429Guard.ts";
@@ -3023,7 +3024,8 @@ async function handleSingleModelChat(
           if (provider === "codex" && forceLiveComboTest === true) {
             const owner = readCodexQuotaOwner(servedConnectionId);
             if (owner) armCodexQuotaRecovery(servedConnectionId, owner.epoch);
-          }        }
+          }
+        }
         // Acquired probes were settled inside execute(); other successes settle here or in combo.
         if (
           !wasProviderProbe &&

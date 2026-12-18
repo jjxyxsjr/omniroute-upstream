@@ -114,8 +114,15 @@ export async function selectLastResortTarget(
       ? getModelLockoutInfo(provider, connectionId, rawModel)
       : scanTransientModelLock(provider, rawModel);
 
-    // Note 1 — ISO / upstreamReset walls are the no-try floor.
-    if (lock && lock.remainingMs > 0 && lock.upstreamReset === true) continue;
+    // Note 1 — ISO / upstreamReset walls are the no-try floor. CrossKeyModelCooldownInfo
+    // carries no stamp (v3.8.56 union shape) — the `in` guard narrows it out.
+    if (
+      lock &&
+      lock.remainingMs > 0 &&
+      "upstreamReset" in lock &&
+      lock.upstreamReset === true
+    )
+      continue;
 
     if (target.connectionId) {
       let connection: Record<string, unknown> | null | undefined;

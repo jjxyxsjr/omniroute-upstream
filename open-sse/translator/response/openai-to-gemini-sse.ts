@@ -390,7 +390,8 @@ export function transformOpenAISSEToGeminiSSE(upstreamResponse: Response, model:
   const headers = copyGeminiResponseHeaders(upstreamResponse.headers);
   headers.set("Content-Type", "text/event-stream");
   headers.set("Cache-Control", "no-cache");
-  return new Response(upstreamResponse.body.pipeThrough(transform), { status: 200, headers });}
+  return new Response(upstreamResponse.body.pipeThrough(transform), { status: 200, headers });
+}
 
 interface OpenAIToolCall {
   id?: string;

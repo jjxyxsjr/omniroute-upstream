@@ -245,6 +245,7 @@ export async function runAutoDisabledRevalidation(
       try {
         const outcome = await test(connection.id);
         result.tested += 1;
+        if (outcome && "debounced" in outcome) return; // debounced replay: no fresh evidence
         if (await isActiveNow(connection.id)) {
           result.reactivated.push(connection);
           logger.info?.(`${LOG_PREFIX} ♻️ ${label} retest passed; switched back on`);

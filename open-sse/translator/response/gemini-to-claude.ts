@@ -499,7 +499,8 @@ export function geminiToClaudeResponse(chunk, state) {
 
     state.usage = {
       // Accounting total: Gemini's promptTokenCount already includes cached content.
-      // input_tokens below is the cache-exclusive Anthropic client projection (iid 265).      prompt_tokens: inputTokens,
+      // input_tokens below is the cache-exclusive Anthropic client projection (iid 265).
+      prompt_tokens: inputTokens,
       input_tokens: Math.max(
         0,
         inputTokens - (typeof effectiveCachedTokens === "number" ? effectiveCachedTokens : 0)

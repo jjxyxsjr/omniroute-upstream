@@ -194,6 +194,9 @@ async function testConnection(
     // forceRefresh: the hourly health sweep is the canonical prober (017 keeps
     // it intact) — only dashboard-initiated loops go through the debounce.
     const result = await testSingleConnection(connectionId, undefined, { forceRefresh: true });
+    // Upstream debounced replay carries no fresh probe evidence: leave health
+    // state untouched this sweep (fork narrowing — the debounce feature is kept).
+    if (result && "debounced" in result) return;
 
     // Deliberate skips never rewrite credential health or failure state.
     // Unsupported validation capability is stable enough to honor the

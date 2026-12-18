@@ -726,7 +726,6 @@ export async function registerNodejs(): Promise<void> {
     const msg = err instanceof Error ? err.message : String(err);
     console.warn("[STARTUP] Could not restore quota-wall lockouts (non-fatal):", msg);
   }
-  }
 
   await scanComboModelNameCollisionsAtBoot();
   try {

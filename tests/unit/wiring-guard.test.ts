@@ -481,7 +481,7 @@ const EXACTLY: ReadonlyArray<[host: string, pattern: RegExp, expected: number]> 
   [H.glm, /dispatchGlmRequest\(/g, 1],
   [H.glm, /isGlmClaudePassthroughBody\(/g, 1],
   [H.glm, /resolveGlmEffortTierTransport\(/g, 1],
-  [H.glm, /glmNeedsReadinessVerdict\(/g, 1],
+  // glmNeedsReadinessVerdict row retired: absorbed upstream in v3.8.56 (content-type-scoped verdict in glm.ts; #208)
   [H.glm, /glmFallbackWireMatchesBody\(/g, 1],
   [H.glm, /warnGlmVariantLeakOnce\(/g, 1],
   // 1 处定义＋壳里 1 处调用：有人绕过前缀剥离壳直接调裸表即红
@@ -608,7 +608,7 @@ const FORK_MODULES: ReadonlyArray<{
     header: /fork-module\(#37 claudeDoor\)/,
     host: H.glm,
     importLine:
-      /import \{\s*glmFallbackWireMatchesBody,\s*glmNeedsReadinessVerdict,\s*isGlmClaudePassthroughBody,\s*resolveGlmEffortTierTransport,\s*warnGlmVariantLeakOnce,\s*\} from "\.\/glm\/claudeDoor\.ts";/,
+      /import \{\s*glmFallbackWireMatchesBody,\s*isGlmClaudePassthroughBody,\s*resolveGlmEffortTierTransport,\s*warnGlmVariantLeakOnce,\s*\} from "\.\/glm\/claudeDoor\.ts";/,
   },
   {
     file: H.boundedDispatch,

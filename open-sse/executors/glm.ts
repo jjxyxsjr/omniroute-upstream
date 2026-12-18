@@ -25,7 +25,6 @@ import { isDirectResponseStartTimeout } from "../utils/directResponseStartTimeou
 import { dispatchGlmRequest } from "./glm/boundedDispatch.ts";
 import {
   glmFallbackWireMatchesBody,
-  glmNeedsReadinessVerdict,
   isGlmClaudePassthroughBody,
   resolveGlmEffortTierTransport,
   warnGlmVariantLeakOnce,

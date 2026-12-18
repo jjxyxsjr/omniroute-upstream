@@ -384,7 +384,8 @@ function trackUsageFromChunk(chunk, state) {
   const creationFields = mergeCacheCreationFields(state.usage, chunk.usage);
   // A partial follow-up snapshot may omit the cache-creation total while the state
   // retains it from an earlier chunk. mergeCacheCreationFields only preserves a total
-  // that arrived with tier buckets, so carry the retained plain total explicitly.  const previousCreation =
+  // that arrived with tier buckets, so carry the retained plain total explicitly.
+  const previousCreation =
     typeof state.usage?.cache_creation_input_tokens === "number"
       ? state.usage.cache_creation_input_tokens
       : 0;

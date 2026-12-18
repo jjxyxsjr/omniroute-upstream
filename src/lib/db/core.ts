@@ -28,7 +28,6 @@ import { createManagedDbBackup as writeManagedDbBackup } from "./managedBackup";
 import { DB_SECRET_DIR_MODE, hardenDbFilePermissions } from "./filePermissions";
 import { createDbHealthCoordinator, runDbHealthInChild } from "./healthCheckRunner";
 import { resetAllDbModuleState } from "./stateReset";
-import { getServerLifecyclePhase } from "@/lib/serverLifecycle";
 import { parseStoredPayload } from "../usage/parseStoredPayload";
 import { DEFAULT_DATABASE_SETTINGS, type DatabaseSettings } from "@/types/databaseSettings";
 import {
@@ -1074,7 +1073,8 @@ export function getDbInstance(): SqliteDatabase {
     console.warn(
       "[DB] Reopen attempt during shutdown rejected — the connection was closed by graceful shutdown (#218)."
     );
-    throw new DbClosedDuringShutdownError();  }
+    throw new DbClosedDuringShutdownError();
+  }
 
   if (isCloud || isBuildPhase) {
     if (isBuildPhase) {

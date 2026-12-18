@@ -819,7 +819,7 @@ async function runStreamingResponseInner(deps: StreamingDeps) {
       if (isHedgeCancelledSignal(refreshSignal)) {
         streamController.handleError(createSafeAbortError());
         return {
-          response: createErrorResult(599, "Superseded by hedge sibling", null, "hedge_cancelled"),
+          response: createErrorResult(599, HEDGE_SUPERSEDED_MESSAGE, null, "hedge_cancelled"),
           carry,
         };
       }

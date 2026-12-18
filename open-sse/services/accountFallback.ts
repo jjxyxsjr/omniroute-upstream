@@ -1287,29 +1287,6 @@ export function clearObservedQuotaFamilyLock(lock: ModelLockoutInfo): boolean {
   return exactModelLock.clearMultiKeyLock(modelLockouts, modelFailureState, [key]);
 }
 
-/**
- * nnd.43 #188-A (iid 224 root fix): success-path clearModelLock that keeps a
- * wall lock alive. A request succeeding does not mean the quota wall is gone —
- * upstream walls let small/test requests through while still rejecting real
- * traffic — so lockouts stamped `upstreamReset` (prose wall reset, Retry-After
- * header, RetryInfo) stay until their declared instant; every other lock
- * clears exactly as before. Same spirit as the connection-test route's
- * future-rate_limited_until rule: a 429 handler's forward statement is not
- * overruled by a poller or a single 200.
- */
-export function clearModelLockExemptingUpstreamResets(
-  provider: string,
-  connectionId: string,
-  model: string | null | undefined
-): boolean {
-  if (!model) return false;
-  return exactModelLock.clearMultiKeyLockExemptingUpstreamResets(
-    modelLockouts,
-    modelFailureState,
-    getModelLockKeys(provider, connectionId, model)
-  );
-}
-
 function isPassthroughCreditScope(provider: string | null | undefined): boolean {
   const canonicalId = resolveProviderId(provider ?? "");
   return isCompatibleProvider(canonicalId) || isRegistryPassthroughProvider(canonicalId);

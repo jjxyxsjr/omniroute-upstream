@@ -1001,37 +1001,6 @@ async function testApiKeyConnection(connection: any, allowLocalSpawn = true) {
   return apiKeyTestResult.buildApiKeyConnectionTestResult(result, error, diagnosis);
 }
 
-/**
- * Core test logic — reusable by test-batch without HTTP self-calls.
- * @param {string} connectionId
- * @param {string} validationModelId Optional custom model ID to test connection with
- * @returns {Promise<object>} Test result (same shape as the JSON response)
- */
-async function runConnectionTest(
-  connectionId: string,
-  validationModelId?: string,
-  options: ConnectionTestOptions = {}
-) {
-  try {
-    return await runConnectionTest(connectionId, validationModelId, options);
-  } catch (error) {
-    if (!(error instanceof DeferredKimiValidation)) throw error;
-    const deferredMessage = sanitizeErrorMessage(error.message);
-    return {
-      valid: false,
-      skipped: true,
-      error: deferredMessage,
-      latencyMs: 0,
-      diagnosis: makeDiagnosis(
-        "inconclusive",
-        error.code === "provider_busy" ? "upstream" : "local",
-        deferredMessage,
-        error.code
-      ),
-    };
-  }
-}
-
 // Health writes read the raw row, where the key is encrypted; the other checks read it decrypted.
 function storedApiKey(row: Record<string, unknown>): unknown {
   return typeof row.apiKey === "string"
@@ -1439,7 +1408,28 @@ export async function testSingleConnection(
   if (cached) {
     return { ...(cached.result as Record<string, unknown>), debounced: true };
   }
-  const result = await runConnectionTest(connectionId, validationModelId, options);
+  let result: Awaited<ReturnType<typeof runConnectionTest>>;
+  try {
+    result = await runConnectionTest(connectionId, validationModelId, options);
+  } catch (error) {
+    // Upstream v3.8.56 wraps the core test with the deferred-Kimi catch here (it sat in a
+    // standalone wrapper the merge could not assemble) — restored around the fork's
+    // debounce/#98 post-processing so both features compose.
+    if (!(error instanceof DeferredKimiValidation)) throw error;
+    const deferredMessage = sanitizeErrorMessage(error.message);
+    result = {
+      valid: false,
+      skipped: true,
+      error: deferredMessage,
+      latencyMs: 0,
+      diagnosis: makeDiagnosis(
+        "inconclusive",
+        error.code === "provider_busy" ? "upstream" : "local",
+        deferredMessage,
+        error.code
+      ),
+    };
+  }
   if (result && typeof result === "object" && (result as { testedAt?: unknown }).testedAt) {
     // fork-hook(#98 inconclusiveNotCached): an inconclusive probe reports valid:true
     // without proving the credential. Recorded, it would be replayed as a success for
@@ -1479,7 +1469,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       allowLocalSpawn: getRequestPeerLocality(request) !== "remote",
     });
 
-    if (data.error === "Connection not found") {
+    if (!("debounced" in data) && data.error === "Connection not found") {
       return NextResponse.json({ error: "Connection not found" }, { status: 404 });
     }
 

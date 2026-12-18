@@ -756,7 +756,10 @@ describe("switch on: conversion shape", () => {
       message.role === "system" ? "system" : message.role
     );
     // index 0 keeps its role; the three mid-conversation reminders become user turns;
-    // the array keeps its length and order (no merge, no hoist, no drop).
+    // order preserved (no merge, no hoist). Upstream 5e4fa366a9 (v3.8.56) drops a
+    // repeated tool result for the same tool call, so the second call_1 tool message
+    // no longer passes through — E′'s own invariant (adjacent users never merge,
+    // reminders ride as independent user turns) is unaffected.
     assert.deepEqual(roles, [
       "system",
       "user",
@@ -765,13 +768,12 @@ describe("switch on: conversion shape", () => {
       "user",
       "assistant",
       "tool",
-      "tool",
       "user",
       "assistant",
       "tool",
       "user",
     ]);
-    assert.equal(roles.length, expected.length);
+    assert.equal(roles.length, expected.length - 1);
     assert.equal(reminderBlockCount(out), 3);
   });
 
