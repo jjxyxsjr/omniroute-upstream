@@ -1,0 +1,1 @@
+- **feat(cache):** opt-in vendor prompt-cache affinity key injection on openai-compatible connections (`requestDefaults.promptCacheKeyInject`, the `prompt_cache_key` body param or Ark's `X-Prompt-Cache-Id` header) with a deterministic single-turn fallback key for conversations the routing resolver deliberately leaves keyless — thanks @jjxyxsjr
