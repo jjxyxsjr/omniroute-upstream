@@ -64,6 +64,22 @@ export function normalizeCodexReasoningEffort(value: unknown): CodexReasoningEff
 
 export type CodexServiceTier = "default" | "priority" | "flex" | "ultrafast";
 
+/**
+ * Vendor prompt-cache affinity key injection, opted in per connection.
+ *   - "body":   OpenAI-style `prompt_cache_key` body param (Ctyun TokenHub)
+ *   - "header": Volcengine Ark's `X-Prompt-Cache-Id` header
+ * Wire-form semantics live in open-sse/executors/default/promptCacheKeyInject.ts.
+ */
+const PROMPT_CACHE_KEY_INJECT_VALUES = ["body", "header"] as const;
+
+export type PromptCacheKeyInjectMode = (typeof PROMPT_CACHE_KEY_INJECT_VALUES)[number];
+
+export function normalizePromptCacheKeyInject(
+  value: unknown
+): PromptCacheKeyInjectMode | undefined {
+  return value === "body" || value === "header" ? value : undefined;
+}
+
 export function normalizeCodexServiceTier(value: unknown): CodexServiceTier | undefined {
   const normalized = normalizeString(value);
   if (!normalized) return undefined;
@@ -93,6 +109,16 @@ export function normalizeRequestDefaults(
   if (Object.keys(record).length === 0) return undefined;
 
   const normalized: JsonRecord = { ...record };
+
+  // Vendor prompt-cache affinity injection opt-in: only the two documented wire
+  // forms survive normalization; anything else is dropped like other invalid
+  // per-connection flags.
+  const promptCacheKeyInject = normalizePromptCacheKeyInject(record.promptCacheKeyInject);
+  if (promptCacheKeyInject) {
+    normalized.promptCacheKeyInject = promptCacheKeyInject;
+  } else {
+    delete normalized.promptCacheKeyInject;
+  }
 
   if (provider === "codex") {
     const reasoningEffort = normalizeCodexReasoningEffort(record.reasoningEffort);
@@ -486,6 +512,15 @@ export function getProviderRequestDefaults(
   providerSpecificData: unknown
 ): JsonRecord {
   return normalizeRequestDefaults(provider, asRecord(providerSpecificData).requestDefaults) || {};
+}
+
+/** Vendor prompt-cache affinity injection opt-in for this connection (off when absent). */
+export function getPromptCacheKeyInject(
+  providerSpecificData: unknown
+): PromptCacheKeyInjectMode | undefined {
+  return normalizePromptCacheKeyInject(
+    getProviderRequestDefaults(null, providerSpecificData).promptCacheKeyInject
+  );
 }
 
 export function getCodexRequestDefaults(providerSpecificData: unknown): {

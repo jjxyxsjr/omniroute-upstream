@@ -68,6 +68,10 @@ import {
 } from "@/lib/providers/validation/urlHelpers";
 import { forwardOpencodeClientHeaders } from "../utils/opencodeHeaders.ts";
 import { floorMuseOutputTokens } from "./default/museCode.ts";
+import {
+  applyPromptCacheKeyHeader,
+  injectPromptCacheKeyParam,
+} from "./default/promptCacheKeyInject.ts";
 import { defaultPerplexityAgentMaxOutputTokens } from "./default/perplexityAgentDefaults.ts";
 import { resolveZaiUrl, usesZaiStandardApi } from "./default/zaiFormatOverride.ts";
 import { normalizePoolConfig, rejectStrictPool } from "./default/poolConfig.ts";
@@ -695,6 +699,10 @@ export class DefaultExecutor extends BaseExecutor {
       applyCustomHeaders(headers, credentials.providerSpecificData?.customHeaders);
     }
 
+    // Ark-style cache-affinity header for opt-in
+    // connections — after customHeaders so an operator-configured header always wins.
+    applyPromptCacheKeyHeader(headers, body, credentials?.providerSpecificData);
+
     if (clientHeaders) {
       // #3974: merge the client's negotiated anthropic-beta (allowlisted) into the
       // outbound set. The registry's static ANTHROPIC_BETA_CLAUDE_OAUTH lacks
@@ -846,6 +854,9 @@ export class DefaultExecutor extends BaseExecutor {
   transformRequest(model, body, stream, credentials) {
     const cleanedBody = super.transformRequest(model, body, stream, credentials);
     let withDefaults = applyProviderRequestDefaults(cleanedBody, this.config.requestDefaults);
+    // Before stripUnsupportedParams so a provider
+    // denylist (e.g. nvidia's prompt_cache_key rule) stays authoritative over injection.
+    withDefaults = injectPromptCacheKeyParam(withDefaults, credentials?.providerSpecificData);
 
     // ponytail: backfill missing tool message names for strict OpenAI-compatible providers.
     // Kimi K3 and some BYOK endpoints reject tool messages whose `name` field was stripped
