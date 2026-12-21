@@ -749,11 +749,12 @@ export function prepareClaudeRequest(
   const supportsPromptCaching = acceptsClaudeCacheBreakpoints(provider);
   // Marker placement only. glm stays out of supportsPromptCaching: that also picks the
   // redacted_thinking replay, which Z.ai cannot validate.
-  // fork-hook(#216 glmCnCacheMarkers): glm-cn (and detected glm marker targets) join
-  // MARKER PLACEMENT only via addsCacheMarkers — never the redacted_thinking allowlist.
+  // fork-hook(#216 glmCnCacheMarkers): glm-cn joins MARKER PLACEMENT only through
+  // the measured rollout list (isGlmCacheMarkerTarget) — never the redacted_thinking
+  // allowlist. No bare provider term: that would mark every glm-cn model and erase
+  // the #340 before/after control (the v3.8.56 merge briefly carried one).
   const addsCacheMarkers =
     supportsPromptCaching ||
-    provider === "glm-cn" ||
     isGlmCacheMarkerTarget(provider, model) ||
     glmCacheMarkersEnabled(provider);
   const isKimiCoding = provider === "kimi-coding" || provider === "kimi-coding-apikey";
