@@ -8,8 +8,8 @@
 
 ## 生产线
 
-- 生产 VPS 172.16.90.229，容器 `omniroute`，端口 20128。现役版本以 `docker ps` 实测为准——现役 **nnd.63**，回滚锚 nnd.62。
-- 切换脚本现行 `ops-gateways/omniroute/scripts/nnd63-switch.sh`。
+- 生产 VPS 172.16.90.229，容器 `omniroute`，端口 20128。现役版本以 `docker ps` 实测为准——现役 **nnd.64**（64B＝#224 修闸＋#225 A′，2026-12-21 22:29 上线），回滚锚 nnd.63。
+- 切换脚本现行 `ops-gateways/omniroute/scripts/nnd64b-switch.sh`。
 
 ## Skill 体系
 
