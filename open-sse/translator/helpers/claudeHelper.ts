@@ -553,12 +553,10 @@ export function createDefaultClaudeCacheControl(provider?: string | null): {
   type: string;
   ttl?: string;
 } {
-  return (
-    provider === "vertex" ||
+  return provider === "vertex" ||
     provider === "vertex-partner" ||
     provider === "glm-cn" ||
     glmCacheMarkersEnabled(provider)
-  )
     ? { type: "ephemeral" }
     : { type: "ephemeral", ttl: "1h" };
 }
@@ -693,15 +691,20 @@ function acceptsClaudeCacheBreakpoints(provider: string | null): boolean {
 
 /**
  * fork-hook(#216 glmCnCacheMarkers): glm-cn cache-marker rollout gate (#340):
- * during the measured rollout only glm-5.4 is marked — its implicit-cache relay
- * loss (23% translated vs 0% native-marked, same account/model) is the target,
- * and 5.3/flash stay unmarked until the before/after reads out. The emitted
- * marker shape is the no-ttl minimal one (see createDefaultClaudeCacheControl).
+ * the measured rollout marks glm-5.4 and (since the 2026-12-21 A′ read, #340)
+ * glm-5.3 — both lose relay pairs to implicit-cache reads (5.4: 23% translated
+ * vs 0% native-marked; 5.3 max line: 13.94% clean-relay collapse after E′, all
+ * seven read-out pools ≥8%). flash stays unmarked: 1.8% collapse, no target.
+ * The emitted marker shape is the no-ttl minimal one (see
+ * createDefaultClaudeCacheControl).
  */
 // Anchored on purpose: only the bare id and its effort variants (the #194
-// stamping, e.g. glm-5.4-high) join the rollout; a future sibling id
-// (glm-5.4-flash, glm-5.4x) stays unmarked until it is measured on its own.
-const GLM_CACHE_MARKER_MODEL = /(^|\/)glm-5\.4(?:-(?:xhigh|high|medium|low|max))?$/i;
+// stamping, e.g. glm-5.4-high) join the rollout; a sibling id and its stamped
+// variants (glm-5.3-flash, glm-5.3-flash-high, glm-5.4x) stay unmarked until
+// they are measured on their own. 5.3's effort set is high|low|max — it has no
+// xhigh/medium tier.
+const GLM_CACHE_MARKER_MODEL =
+  /(^|\/)glm-5\.(?:4(?:-(?:xhigh|high|medium|low|max))?|3(?:-(?:high|low|max))?)$/i;
 function isGlmCacheMarkerTarget(provider: string | null, model?: string | null): boolean {
   return provider === "glm-cn" && !!model && GLM_CACHE_MARKER_MODEL.test(model);
 }
