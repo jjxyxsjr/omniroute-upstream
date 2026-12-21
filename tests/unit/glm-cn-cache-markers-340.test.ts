@@ -2,14 +2,16 @@
  * glm-cn cache-marker rollout (#340).
  *
  * Zhipu's Anthropic-compatible door takes OmniRoute-managed cache breakpoints
- * for glm-5.4 only during the measured rollout: translated (openai→claude)
- * glm-5.4 requests lose 23% of relay pairs to implicit-cache reads while
- * marker-carrying native requests on the same account lose 0% (measured
- * 2026-12-16, #339 note 40580). The emitted marker shape is the minimal
- * no-ttl `{ type: "ephemeral" }` — the only shape with production precedent
- * on this door (native caching clients); `ttl: "1h"` is an Anthropic
- * extension never sent to it. glm-5.3 / flash stay unmarked until the
- * before/after reads out.
+ * for glm-5.4 and glm-5.3 during the measured rollout: translated
+ * (openai→claude) glm-5.4 requests lose 23% of relay pairs to implicit-cache
+ * reads while marker-carrying native requests on the same account lose 0%
+ * (measured 2026-12-16, #339 note 40580); the glm-5.3 max line still collapses
+ * 13.94% of clean relay pairs after E′ (A′ read 2026-12-21, #340 — all seven
+ * read-out pools ≥8%), so 5.3 joins the list. The emitted marker shape is the
+ * minimal no-ttl `{ type: "ephemeral" }` — the only shape with production
+ * precedent on this door (native caching clients); `ttl: "1h"` is an Anthropic
+ * extension never sent to it. flash stays unmarked (1.8% collapse, no target)
+ * — bare id and its effort-stamped variants alike.
  */
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
@@ -87,9 +89,12 @@ describe("glm-cn cache markers (#340 rollout gate)", () => {
     for (const m of markers) assert.deepEqual(m, NO_TTL);
   });
 
-  test("glm-cn + glm-5.3 stays unmarked during the rollout", () => {
+  test("glm-cn + glm-5.3 gets breakpoints like 5.4 (A′), every one without a ttl field", () => {
     const out = prepareClaudeRequest(threeTurnBody(), "glm-cn", false, "glm-cn/glm-5.3");
-    assert.deepEqual(allMarkers(out), []);
+    const markers = allMarkers(out);
+    assert.ok(markers.length >= 3, `expected ≥3 markers, got ${markers.length}`);
+    assert.ok(markers.length <= 4, `hard cap is 4 breakpoints, got ${markers.length}`);
+    for (const m of markers) assert.deepEqual(m, NO_TTL);
   });
 
   test("glm-cn + flash model stays unmarked during the rollout", () => {
@@ -130,7 +135,7 @@ describe("glm-cn cache markers (#340 rollout gate)", () => {
     for (const m of markers) assert.deepEqual(m, NO_TTL);
   });
 
-  test("full translator path: openai→claude for glm-5.3 ships zero breakpoints", () => {
+  test("full translator path: openai→claude for glm-5.3 ships breakpoints (A′)", () => {
     const openaiBody = {
       model: "glm-cn/glm-5.3",
       messages: [
@@ -146,7 +151,9 @@ describe("glm-cn cache markers (#340 rollout gate)", () => {
     const out = prepareClaudeRequest(translated, "glm-cn", false, "glm-cn/glm-5.3", {
       fallbackToHeuristicWhenNoMarkers: true,
     });
-    assert.deepEqual(allMarkers(out), []);
+    const markers = allMarkers(out);
+    assert.ok(markers.length >= 2, `expected breakpoints on the shipped body, got none`);
+    for (const m of markers) assert.deepEqual(m, NO_TTL);
   });
 
   test("variant suffixes join the rollout; sibling ids and other providers do not", () => {
@@ -158,6 +165,29 @@ describe("glm-cn cache markers (#340 rollout gate)", () => {
     );
     assert.deepEqual(
       allMarkers(prepareClaudeRequest(threeTurnBody(), "glm-cn", false, "glm-cn/glm-5.4x")),
+      []
+    );
+    // A′: 5.3 joins with its own effort set (high|low|max — no xhigh/medium tier).
+    for (const suffix of ["low", "high", "max"]) {
+      const v = prepareClaudeRequest(threeTurnBody(), "glm-cn", false, `glm-cn/glm-5.3-${suffix}`);
+      assert.ok(allMarkers(v).length >= 3, `glm-5.3-${suffix} should be marked`);
+    }
+    // …but the flash sibling keeps itself AND its effort-stamped variants out.
+    for (const id of [
+      "glm-5.3-flash",
+      "glm-5.3-flash-low",
+      "glm-5.3-flash-high",
+      "glm-5.3-flash-max",
+    ]) {
+      assert.deepEqual(
+        allMarkers(prepareClaudeRequest(threeTurnBody(), "glm-cn", false, `glm-cn/${id}`)),
+        [],
+        id
+      );
+    }
+    // Out-of-scope older tier: 5.2 stays unmarked (own retirement decision).
+    assert.deepEqual(
+      allMarkers(prepareClaudeRequest(threeTurnBody(), "glm-cn", false, "glm-cn/glm-5.2-max")),
       []
     );
     // Same model name behind another provider: the gate is provider-scoped.
@@ -271,5 +301,24 @@ describe("glm-cn cache markers (#340 rollout gate)", () => {
     assert.ok(allMarkers(on).length >= 3, "gate on: markers expected");
     assert.deepEqual(allMarkers(off), [], "gate off: no markers");
     assert.deepEqual(withoutMarkers(on), withoutMarkers(off));
+    // A′ entrant: same B1-class check across the 5.3 boundary — the new list
+    // member (glm-5.3) vs its unmarked sibling (flash) differ by markers alone.
+    const on53 = prepareClaudeRequest(
+      structuredClone(body),
+      "glm-cn",
+      false,
+      "glm-cn/glm-5.3",
+      opts
+    );
+    const off53 = prepareClaudeRequest(
+      structuredClone(body),
+      "glm-cn",
+      false,
+      "glm-cn/glm-5.3-flash",
+      opts
+    );
+    assert.ok(allMarkers(on53).length >= 3, "A′ gate on (5.3): markers expected");
+    assert.deepEqual(allMarkers(off53), [], "A′ gate off (flash): no markers");
+    assert.deepEqual(withoutMarkers(on53), withoutMarkers(off53));
   });
 });
