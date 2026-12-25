@@ -8,8 +8,8 @@
 
 ## 生产线
 
-- 生产 VPS 172.16.90.229，容器 `omniroute`，端口 20128。现役版本以 `docker ps` 实测为准——现役 **nnd.65**（＝#226 rerank 动态节点显式端点 URL 守卫，2026-12-25 13:47 白天窗上线），回滚锚 nnd.64。
-- 切换脚本现行 `ops-gateways/omniroute/scripts/nnd65_switch.py`。
+- 生产 VPS 172.16.90.229，容器 `omniroute`，端口 20128。现役版本以 `docker ps` 实测为准——现役 **nnd.66**（＝#227 受限 key 白名单 403 改 request-scoped 不喂全局锁＋#228 rerank usage 落账，2026-12-26 00:07 晚间窗上线，READY 50s；随车 env OMNIROUTE_CALL_LOG_FULL_RETENTION_DAYS=0＝app 线全量 I/O 工件永久层），回滚锚 nnd.65。
+- 切换脚本现行 `ops-gateways/omniroute/scripts/nnd66_switch.py`。
 
 ## Skill 体系
 
