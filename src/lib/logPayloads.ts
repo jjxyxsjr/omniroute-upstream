@@ -48,6 +48,12 @@ const SENSITIVE_CHALLENGE_KEYS = new Set([
   "prooftoken",
   "resumetoken",
   "preparetoken",
+  // The aha bridge's client JWT rides the "acl-token" header (and body fields
+  // spelled acl_token/aclToken): normalized ("acltoken") it matched neither
+  // SENSITIVE_KEYS nor this set, so it reached call-log artifacts with only
+  // the header pass's partial middle-mask — first 10 + last 5 chars of the
+  // JWT verbatim on disk. Full "[REDACTED]" like authorization.
+  "acltoken",
 ]);
 
 function isSensitivePayloadKey(key: string): boolean {
