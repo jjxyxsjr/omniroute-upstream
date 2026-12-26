@@ -47,11 +47,6 @@ const SAFE_PUBLIC_ERROR_IDENTIFIERS = new Set([
   "blackbox_auth_required",
   "blackbox_rate_limit",
   "blackbox_subscription_required",
-  // fork-module(#227 blockedKeyPolicy403): the key-scope-emptied pool
-  // refusal (handleNoCredentials / keyScopeBlockedResponse) — carries the
-  // caller-guidance message plus this structured code so combo executors can
-  // classify it request-scoped (REQUEST_SCOPED_UPSTREAM_ERROR_CODES).
-  "blocked_by_key_policy",
   // fork-module(#234 cooldownEchoRequestScope): credentialCooldownResponse's
   // stored-state echo (no upstream dial) carries this code so resilience
   // consumers classify it request-scoped instead of re-feeding the model
