@@ -99,9 +99,16 @@ test("PII lookups answer from the runtime snapshot and leave the DB unopened", (
   assert.equal(fs.existsSync(core.SQLITE_FILE), false);
   assert.equal(fs.existsSync(path.join(TEST_DATA_DIR, "storage.sqlite")), false);
 
-  // Control: outside a snapshot the lookup is live and opens the DB.
-  isPiiSanitizationEnabled();
-  assert.equal(fs.existsSync(core.SQLITE_FILE), true);
+  // Control: outside a snapshot the lookup resolves live. It answers from the
+  // env layer and — under upstream's v3.8.57 lazy-DB contract (a bare read no
+  // longer materializes the DB file; this fork control was adapted at the
+  // v3.8.57 merge) — still without creating it. The value flip proves the
+  // chain is not pinned to the snapshot.
+  process.env.PII_RESPONSE_SANITIZATION = "1";
+  assert.equal(isPiiSanitizationEnabled(), true);
+  delete process.env.PII_RESPONSE_SANITIZATION;
+  assert.equal(isPiiSanitizationEnabled(), false);
+  assert.equal(fs.existsSync(core.SQLITE_FILE), false);
 });
 
 function buildArtifact(id: string) {
@@ -236,10 +243,26 @@ test("worker with a PII snapshot sanitizes without opening the DB; without one i
     });
     assert.equal(fs.existsSync(path.join(disabled.dataDir, "storage.sqlite")), false);
 
-    // Control (pre-patch behaviour): no snapshot → the chain resolves the
-    // switches itself and boots the DB in the worker isolate.
+    // Control: no snapshot → the chain resolves the switches itself. The env
+    // flag proves self-resolution (the child masks the built-in email rule;
+    // the custom TICKET rule only rides the snapshot settings), and resolving
+    // the rule config boots the DB in the worker isolate — the pre-merge
+    // control behaviour, kept: under upstream v3.8.57 only a bare flag read is
+    // lazy, a rule-config read still opens the DB. Control adapted at the
+    // v3.8.57 merge.
+    process.env.PII_RESPONSE_SANITIZATION = "1";
     const without = run({ id: 3, artifact: buildArtifact("no-snapshot"), environment: {} });
+    delete process.env.PII_RESPONSE_SANITIZATION;
     assert.ok(without.reply.result);
+    const noSnapshotBody = JSON.parse(
+      fs.readFileSync(
+        path.join(without.dataDir, "call_logs", without.reply.result.relPath),
+        "utf8"
+      )
+    ).requestBody;
+    assert.deepEqual(noSnapshotBody, {
+      messages: [{ role: "user", content: "mail [EMAIL_REDACTED] about TICKET-42" }],
+    });
     assert.equal(fs.existsSync(path.join(without.dataDir, "storage.sqlite")), true);
   } finally {
     fs.rmSync(layoutRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

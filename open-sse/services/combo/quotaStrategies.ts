@@ -36,7 +36,7 @@ import { getCircuitBreaker } from "../../../src/shared/utils/circuitBreaker";
 import { getCachedProviderPoolConnections } from "../providerConnectionPool.ts";
 import { getCachedProviderConnections } from "../../../src/lib/db/readCache";
 import { isAccountSemaphoreFull } from "../accountSemaphore.ts";
-import { MAX_RR_COUNTERS, rrCounters } from "./rrState.ts";
+import { advanceRrCounter, MAX_RR_COUNTERS, rrCounters } from "./rrState.ts";
 import type { PreDispatchExclusion } from "./pinRecovery.ts";
 import {
   combineOpenPoolVerdicts,
@@ -645,7 +645,7 @@ function rotateLeadingTies<T extends { target: ResolvedComboTarget }>(
       const oldest = rrCounters.keys().next().value;
       if (oldest !== undefined) rrCounters.delete(oldest);
     }
-    rrCounters.set(key, counter + 1);
+    advanceRrCounter(key, counter + 1);
     const startIndex = counter % tiedTargets.length;
     orderedTiedTargets = [...tiedTargets.slice(startIndex), ...tiedTargets.slice(0, startIndex)];
   }

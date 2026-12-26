@@ -425,7 +425,6 @@ const FORK_HOOKS: ReadonlyArray<{ id: number; slug: string; host: string; min?: 
   { id: 194, slug: "glmVariantPrefix", host: H.glm },
   { id: 37, slug: "glmPassthroughBody", host: H.glm },
   { id: 194, slug: "glmDoorLog", host: H.glm },
-  { id: 208, slug: "glmReadinessVerdict", host: H.glm },
   { id: 37, slug: "glmPassthroughResponse", host: H.glm },
   { id: 194, slug: "glmFallbackWire", host: H.glm, min: 3 },
   { id: 194, slug: "variantTripwire", host: H.glm },
@@ -447,8 +446,6 @@ const FORK_HOOKS: ReadonlyArray<{ id: number; slug: string; host: string; min?: 
   { id: 118, slug: "piiSnapshot", host: H.piiSettings, min: 2 },
   { id: 118, slug: "piiSnapshotJob", host: H.artifactWorker, min: 2 },
   { id: 118, slug: "piiSnapshotJob", host: H.artifactWriter, min: 2 },
-  // src/lib/db/core.ts：#218 停机闸（GitLab #341）——错误类定义＋getDbInstance 拒绝重开两处注释锚
-  { id: 218, slug: "shutdownReopenGuard", host: "../../src/lib/db/core.ts", min: 2 },
   // #212 分家逐出（随 rotation 成为在册宿主补登记）：入口＋行帽计数＋rotate 内逐出三处
   { id: 212, slug: "callLogArtifactRetention", host: H.rotation, min: 3 },
   // #219 callLogFullKeys（GitLab #338）：key 级全量收集——env 名单解析进四个上游链路：

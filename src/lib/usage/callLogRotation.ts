@@ -30,9 +30,11 @@ import {
   resolveInsideBase,
   type CallLogDetailState,
 } from "./callLogArtifacts";
+import { cleanupCallLogArtifactsOverByteBudget } from "./callLogByteBudget";
 import {
   getCallLogArtifactRetentionDays,
   getCallLogMaxEntries,
+  getCallLogMaxTotalBytes,
   getCallLogsTableMaxRows,
 } from "../logEnv";
 // fork-hook(#219 callLogFullKeys): flagged-key retention clock + cap-page exclusion fragment
@@ -237,7 +239,13 @@ type OrphanScanBatch = {
 
 let orphanScanCursor: OrphanScanCursor | null = null;
 
-function closeOrphanScanCursor(): void {
+/**
+ * Close the resumable orphan scan. A bounded pass that stops inside the scan keeps the cursor,
+ * so up to two directory handles (the base directory and the current day directory) stay open
+ * until the next pass resumes or the scan is exhausted. Shutdown calls this so those handles do
+ * not outlive the process cleanup.
+ */
+export function closeOrphanScanCursor(): void {
   try {
     orphanScanCursor?.day?.closeSync();
   } catch {}
@@ -471,6 +479,26 @@ function trimCallLogArtifactsToMaxRows(maxRows: number, maxDeletes: number): Del
   return { deletedRows: 0, deletedArtifacts };
 }
 
+/** Delete the oldest call_logs rows over `maxRows`, at most `limit` of them. */
+function trimOldestCallLogs(maxRows: number, limit: number): DeleteResult {
+  const db = getDbInstance();
+  // fork-hook(#219 callLogFullKeys): counts and evictions cover non-flagged rows only —
+  // flagged keys neither consume cap space nor get evicted by it (same ruling as the
+  // split-mode cap; upstream's v3.8.57 batch trim shares this helper, so the exclusion
+  // must live here rather than only in the legacy loop).
+  const exclusion = buildFullKeyExclusionSql();
+  const { cnt } = db
+    .prepare(`SELECT COUNT(*) AS cnt FROM call_logs WHERE 1=1${exclusion.sql}`)
+    .get(...exclusion.params) as { cnt: number };
+  if (cnt <= maxRows) return { deletedRows: 0, deletedArtifacts: 0 };
+
+  const ids = db
+    .prepare(`SELECT id FROM call_logs WHERE 1=1${exclusion.sql} ORDER BY timestamp ASC LIMIT ?`)
+    .all(...exclusion.params, Math.min(cnt - maxRows, limit))
+    .map((row) => String((row as { id: string }).id));
+  return deleteCallLogRowsByIds(ids);
+}
+
 export function trimCallLogsToMaxRows(
   maxRows = getCallLogsTableMaxRows(),
   maxDeletes = Number.POSITIVE_INFINITY
@@ -487,32 +515,38 @@ export function trimCallLogsToMaxRows(
     return trimCallLogArtifactsToMaxRows(maxRows, maxDeletes);
   }
 
-  const db = getDbInstance();
   let deletedRows = 0;
   let deletedArtifacts = 0;
-  // fork-hook(#219 callLogFullKeys): legacy cap counts and evicts non-flagged rows only
-  const exclusion = buildFullKeyExclusionSql();
 
   while (deletedRows < maxDeletes) {
-    const currentCount = db
-      .prepare(`SELECT COUNT(*) AS cnt FROM call_logs WHERE 1=1${exclusion.sql}`)
-      .get(...exclusion.params) as {
-      cnt: number;
-    };
-    if (currentCount.cnt <= maxRows) break;
-
-    const toDelete = Math.min(currentCount.cnt - maxRows, 5000, maxDeletes - deletedRows);
-    const ids = db
-      .prepare(`SELECT id FROM call_logs WHERE 1=1${exclusion.sql} ORDER BY timestamp ASC LIMIT ?`)
-      .all(...exclusion.params, toDelete)
-      .map((row) => String((row as { id: string }).id));
-    const result = deleteCallLogRowsByIds(ids);
+    // fork-hook(#219 callLogFullKeys): the exclusion lives inside trimOldestCallLogs —
+    // the batch trim (boot pass) shares this helper and must stay exclusion-aware too.
+    const result = trimOldestCallLogs(maxRows, Math.min(5000, maxDeletes - deletedRows));
     deletedRows += result.deletedRows;
     deletedArtifacts += result.deletedArtifacts;
     if (result.deletedRows === 0) break;
   }
 
   return { deletedRows, deletedArtifacts };
+}
+
+/**
+ * Remove the same rows as trimCallLogsToMaxRows(), one small batch per event-loop turn. The
+ * boot retention pass uses this one: it runs while the server is answering requests.
+ */
+export async function trimCallLogsToMaxRowsInBatches(
+  maxRows = getCallLogsTableMaxRows()
+): Promise<DeleteResult> {
+  const total: DeleteResult = { deletedRows: 0, deletedArtifacts: 0 };
+  if (!Number.isInteger(maxRows) || maxRows < 1) return total;
+
+  while (true) {
+    const batch = trimOldestCallLogs(maxRows, DELETE_ID_CHUNK_SIZE);
+    if (batch.deletedRows === 0) return total;
+    total.deletedRows += batch.deletedRows;
+    total.deletedArtifacts += batch.deletedArtifacts;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
 }
 
 let callLogRotatePaused = false;
@@ -577,6 +611,11 @@ export function rotateCallLogs() {
     }
     trimCallLogsToMaxRows(getCallLogsTableMaxRows(), CALL_LOG_ROTATE_BATCH_SIZE);
     cleanupOverflowCallLogFiles(logsDir, getCallLogMaxEntries(), CALL_LOG_ROTATE_BATCH_SIZE);
+    cleanupCallLogArtifactsOverByteBudget(
+      logsDir,
+      getCallLogMaxTotalBytes(),
+      CALL_LOG_ROTATE_BATCH_SIZE
+    );
     cleanupOrphanCallLogFiles(logsDir, {
       maxCandidates: CALL_LOG_ROTATE_BATCH_SIZE,
       maxScanEntries: CALL_LOG_ROTATE_BATCH_SIZE,

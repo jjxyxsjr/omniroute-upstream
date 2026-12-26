@@ -25,6 +25,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { buildSync } from "esbuild";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { runBuildTool } from "./buildToolRunner.mjs";
@@ -44,11 +45,14 @@ export function resolveStandaloneDir(env = process.env, root = ROOT) {
 }
 const STANDALONE = resolveStandaloneDir();
 
+const CALL_LOG_ARTIFACT_WORKER = "src/lib/usage/callLogArtifactWorker.js";
+
 export const REQUIRED_STANDALONE_WORKERS = [
   "src/lib/db/healthCheckWorker.js",
-  "src/lib/db/conversationCountWorker.js",
+  "src/lib/db/readQueryWorker.js",
+  "src/lib/db/exportCopyWorker.js",
   "src/lib/db/cleanup/vacuumSnapshotWorker.js",
-  "src/lib/usage/callLogArtifactWorker.js",
+  CALL_LOG_ARTIFACT_WORKER,
   "src/lib/logExport/exportChild.js",
   "open-sse/services/compression/compressionWorker.js",
 ];
@@ -131,6 +135,47 @@ export function writeEsmWorkerScopes(workerDirs) {
   return written;
 }
 
+/**
+ * Bundle the required artifact writer for both standalone and npm layouts.
+ * @param {string} dest
+ */
+export function bundleCallLogArtifactWorker(dest) {
+  const source = join(ROOT, CALL_LOG_ARTIFACT_WORKER.replace(/\.js$/, ".ts"));
+  if (!existsSync(source)) throw new Error("Required call-log artifact worker source is missing");
+
+  // This worker starts without Next's package trace. Keep it autonomous and
+  // preserve the full license of its sole bundled package.
+  const zodDir = realpathSync(join(ROOT, "node_modules", "zod"));
+  const packageJson = JSON.parse(readFileSync(join(zodDir, "package.json"), "utf8"));
+  const notice = readFileSync(join(zodDir, "LICENSE"), "utf8").trim();
+  if (packageJson.license !== "MIT" || !notice.startsWith("MIT License") || notice.includes("*/")) {
+    throw new Error("Expected a complete MIT notice for the bundled call-log worker dependency");
+  }
+  const result = buildSync({
+    absWorkingDir: ROOT,
+    entryPoints: [source],
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    banner: { js: `/*! Bundled Zod\n${notice}\n*/` },
+    outfile: dest,
+    write: false,
+    metafile: true,
+    // fork-hook(#212 artifactWorkerProtect): the fork worker protects bodies in-worker
+    // (nnd.42 DR), so its bundle carries the logPayloads protect chain, whose static
+    // graph reaches the DB/cache/proxy subtree (piiRuleConfig → db/core → … → proxyFetch
+    // → socks). The worker never EXECUTES that subtree (it is DB-free: the parent's
+    // resolved PII switches ride the job, piiRuntimeSnapshot), but the static imports
+    // still land in the bundle, so the fork keeps the pre-merge posture: third-party
+    // packages stay external and resolve from the sibling node_modules of a real
+    // standalone deployment (the test mirrors that with a node_modules symlink).
+    // Upstream's worker receives pre-protected payloads and can inline zod instead.
+    packages: "external",
+  });
+  mkdirSync(dirname(dest), { recursive: true });
+  writeFileSync(dest, result.outputFiles[0].contents);
+}
+
 function main() {
   const hasOptionals = existsSync(
     join(ROOT, "node_modules", "@atjsh", "llmlingua-2", "package.json")
@@ -145,6 +190,10 @@ function main() {
   const workerDirs = REQUIRED_STANDALONE_WORKERS.map((relativePath) => {
     const dest = join(STANDALONE, relativePath);
     mkdirSync(dirname(dest), { recursive: true });
+    if (relativePath === CALL_LOG_ARTIFACT_WORKER) {
+      bundleCallLogArtifactWorker(dest);
+      return dirname(dest);
+    }
     runBuildTool(
       "esbuild",
       "esbuild",

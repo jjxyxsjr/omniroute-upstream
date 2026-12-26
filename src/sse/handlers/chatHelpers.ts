@@ -61,6 +61,7 @@ import { inheritTrustedLocalRateLimitResponse } from "@omniroute/open-sse/servic
 import { isRequestScopedUpstreamFailure } from "./comboFailureLogging";
 import { evictAffinityAfterStreamFailure } from "./chat/streamFailureAffinity";
 import { isUpstreamTransportCutMessage } from "@omniroute/open-sse/utils/streamFailureFinalization.ts";
+import { isChatGPTSubscriptionSharingQuotaCode } from "@omniroute/open-sse/services/accountFallback/chatgptSubscriptionQuota.ts";
 import { markCredentialRefreshRejected } from "./chat/revokedCredentialFailover";
 import { isCodexNativeResponsesRequest } from "./requestShapeGuards";
 import { resolveClaudeCodeAutoCombo } from "./claudeCodeAuto";
@@ -71,9 +72,12 @@ import { isReservedComboName } from "@/lib/combos/autoNames";
 import { resolveStoredAutoCombo } from "@/lib/combos/storedAutoCombo";
 import {
   createVirtualAutoCombo,
+  emptyAutoRouteResponse,
   resolveAutoRoutingState,
   unknownAutoComboResponse,
 } from "./autoRouting";
+import { isEmptyClosedRoute } from "@omniroute/open-sse/services/autoCombo/failClosedPool.ts";
+import type { VirtualAutoCombo } from "@omniroute/open-sse/services/autoCombo/virtualFactory.ts";
 import { getCachedProviderNodes } from "@/lib/db/readCache";
 import {
   runWithProxyContext,
@@ -136,6 +140,8 @@ type ExecuteChatWithBreakerOptions = {
   request?: Request | null;
   requestPriority?: RequestPriorityClass;
   trafficType?: TrafficType;
+  /** Connections marked failover-only earlier in this request; never replay them (#23766). */
+  usedConnectionIds?: ReadonlySet<string> | null;
   [key: string]: any;
 };
 
@@ -162,7 +168,8 @@ export async function resolveModelOrError(
   modelStr: string,
   body: any,
   endpointPath: string = "",
-  requestHeaders: Record<string, unknown> | null | undefined = null
+  requestHeaders: Record<string, unknown> | null | undefined = null,
+  resolveAutoAlias?: ((suffix: string) => Promise<VirtualAutoCombo | Response | null>) | null
 ) {
   const isReservedModel = isReservedComboName(modelStr);
   if (isReservedModel && !isBuiltInAutoRoute(modelStr)) {
@@ -185,7 +192,9 @@ export async function resolveModelOrError(
     if (combo?.models?.length)
       return { combo, provider: "auto", model: "", isVirtualAutoCombo: true };
     return {
-      error: errorResponse(HTTP_STATUS.SERVICE_UNAVAILABLE, "No connected providers match 'auto'."),
+      error: combo
+        ? emptyAutoRouteResponse(modelStr, combo)
+        : errorResponse(HTTP_STATUS.SERVICE_UNAVAILABLE, "No connected providers match 'auto'."),
     };
   }
 
@@ -264,6 +273,9 @@ export async function resolveModelOrError(
     if (!isReservedModel) {
       const combo = await getComboForModel(modelStr);
       if (combo) return { combo, provider: "auto", model: suffix, isVirtualAutoCombo: false };
+      const route = await resolveAutoAlias?.(suffix);
+      if (route instanceof Response) return { error: route };
+      if (route) return { combo: route, provider: "auto", model: suffix, isVirtualAutoCombo: true };
     }
 
     // One pool preparation shared by the attempt below and the fuzzy fallbacks,
@@ -288,11 +300,7 @@ export async function resolveModelOrError(
       // the category/tier filter (e.g. auto/coding:pro, auto/reasoning) matches
       // zero connected candidates. An empty virtual combo has no targets to
       // dispatch to, so downstream combo routing stalls on an empty set.
-      if (poolSize === 0) {
-        const msg = `No connected providers match '${modelStr}'. Connect a provider whose models satisfy this category/tier, or use a different auto combo.`;
-        log.warn("AUTO", msg, { model: modelStr });
-        return { error: errorResponse(HTTP_STATUS.SERVICE_UNAVAILABLE, msg) };
-      }
+      if (poolSize === 0) return { error: emptyAutoRouteResponse(modelStr, virtualCombo) };
       return { combo: virtualCombo, provider: "auto", model: suffix, isVirtualAutoCombo: true };
     } catch (err) {
       log.warn("CHAT", `Failed to create built-in auto combo "${modelStr}"`, { err });
@@ -310,6 +318,9 @@ export async function resolveModelOrError(
           "AUTO",
           `"auto/${suffix}" → built-in virtual combo "${candidate}" (fuzzy, ${virtualCombo.candidatePool?.length || 0} candidates)`
         );
+        if (isEmptyClosedRoute(virtualCombo)) {
+          return { error: emptyAutoRouteResponse(modelStr, virtualCombo) };
+        }
         return { combo: virtualCombo, provider: "auto", model: suffix, isVirtualAutoCombo: true };
       } catch {
         /* Try next fuzzy candidate */
@@ -598,6 +609,7 @@ export async function executeChatWithBreaker({
   providerProfile,
   cachedSettings,
   skipUpstreamRetry = false,
+  accountFailoverAvailable = false,
   trafficType = "production",
   correlationId = null,
   conversationId = null,
@@ -618,6 +630,7 @@ export async function executeChatWithBreaker({
   // optional resume flag from a rehydrated previous_response_id —
   // forwarded to handleChatCore, which notes it under the attempt store.
   previousResponseResumed = undefined,
+  usedConnectionIds = null,
 }: ExecuteChatWithBreakerOptions): Promise<ExecuteChatWithBreakerResult> {
   const normalizedTrafficType: TrafficType =
     typeof trafficType === "string" && trafficType.trim().toLowerCase() === "shadow"
@@ -691,6 +704,7 @@ export async function executeChatWithBreaker({
       comboExecutionKey,
       cachedSettings,
       skipUpstreamRetry,
+      accountFailoverAvailable,
       trafficType: normalizedTrafficType,
       correlationId,
       conversationId,
@@ -707,6 +721,7 @@ export async function executeChatWithBreaker({
       requestUpstreamStartTimeoutMs,
       forcedConnectionId,
       allowedConnections,
+      usedConnectionIds,
       trustedComboLiveTest,
       skipResourcePressureGuard: true,
       onCredentialRefreshRejected: () => {
@@ -782,10 +797,12 @@ export async function executeChatWithBreaker({
         // A 200 stream cut without an upstream status is a transport event, not an
         // account refusal: a real refusal carries its own status/code and keeps cooling.
         // A missing terminal found after the stream was recorded as served (#22014) is
-        // the same kind of upstream drop, so it only moves the session pin.
+        // the same kind of upstream drop, so it only moves the session pin. The passthrough
+        // stream reports that verdict itself (stream_early_eof): same rule.
         if (
           failure?.afterCompletion === true ||
           failure?.code === "stream_idle_timeout" ||
+          failure?.code === "stream_early_eof" ||
           (failure?.code === "stream_terminated" &&
             Number(failure?.status) === HTTP_STATUS.BAD_GATEWAY) ||
           // Post-commit transport cut. The pipeline codes are only ever stamped by
@@ -834,6 +851,11 @@ export async function executeChatWithBreaker({
             isCombo,
             streamOutputEmitted,
             callerHeaders: clientRawRequest?.headers ?? null,
+            // #23854: preserve the typed ChatGPT quota code for account fallback;
+            // the message alone carries the wording on prose-only relays.
+            structuredError: isChatGPTSubscriptionSharingQuotaCode(failure?.code)
+              ? { code: failure?.code ?? null, type: failure?.type ?? null }
+              : undefined,
           })
         );
       },
@@ -1061,7 +1083,14 @@ export function handleNoCredentials(
       `[${provider}] ${count} connection(s) exist but are excluded by ` +
       `${describeConnectionRestriction(credentials.connectionRestrictionSources)} — review the connection routing constraints in the dashboard`;
     log.warn("AUTH", message);
-    return errorResponse(HTTP_STATUS.FORBIDDEN, message);
+    // The refusal is decided here, before any upstream call — tagging the body
+    // with this public code lets the combo executor classify it request-scoped
+    // (REQUEST_SCOPED_UPSTREAM_ERROR_CODES, the quota_share_blocked #17132
+    // channel). A bare 403 feeds the global model lockout (403 is in
+    // modelLockoutSettings.errorCodes), so one request from a
+    // connection-restricted key parks the (provider, connection, model) lane
+    // for every OTHER key until the cooldown expires.
+    return errorResponse(HTTP_STATUS.FORBIDDEN, message, { code: "blocked_by_key_policy" });
   }
   if (!excludeConnectionId) {
     // Ported from upstream decolua/9router#336 (Ibrahim Ryan): surface as 404

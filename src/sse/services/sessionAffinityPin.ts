@@ -45,6 +45,7 @@ import {
   isModelLocked,
   isPlannedBlackoutRateLimitedUntil,
 } from "@omniroute/open-sse/services/accountFallback.ts";
+import { isChatGPTQuotaPause } from "@omniroute/open-sse/services/accountFallback/chatgptSubscriptionQuota.ts";
 import * as log from "../utils/logger";
 import { readHeaderValue } from "./headerReader.ts";
 
@@ -254,7 +255,9 @@ export function extractSessionAffinityKey(
 /** Minimal structural view of a provider connection this module reads. */
 export interface AffinityPinConnection {
   id: string;
+  provider?: string | null;
   testStatus?: string | null;
+  lastErrorType?: string | null;
   rateLimitedUntil?: string | null;
   providerSpecificData?: unknown;
 }
@@ -281,7 +284,10 @@ export function formatSessionKeyForLog(sessionKey: string): string {
   return `${sessionKey.slice(0, 18)}...`;
 }
 
-function compareLruConnections(a: SessionAffinityConnection, b: SessionAffinityConnection): number {
+export function compareLruConnections(
+  a: SessionAffinityConnection,
+  b: SessionAffinityConnection
+): number {
   if (!a.lastUsedAt && !b.lastUsedAt) return (a.priority || 999) - (b.priority || 999);
   if (!a.lastUsedAt) return -1;
   if (!b.lastUsedAt) return 1;
@@ -579,6 +585,11 @@ export interface ApplySessionAffinityPinParams extends AffinityPinPredicates {
   excludedConnectionIds: Set<string>;
 }
 
+/** `reopen`: a combo may use an account that is cooling down, but not one whose plan is spent. */
+export function isPauseBlocking(row: AffinityPinConnection, reopen: boolean): boolean {
+  return (!reopen || isChatGPTQuotaPause(row)) && isAccountUnavailable(row.rateLimitedUntil);
+}
+
 /**
  * Mirrors the eligibility predicates applied later in getProviderCredentials
  * (availableConnections filter + quota policy + quota exhaustion) but scoped to
@@ -601,9 +612,12 @@ function isConnectionEligibleForAffinityPin(
   if (!allowSuppressed) {
     // nnd.44 ①b: planned blackouts (ISO encoding) refuse the transient
     // exemption; real-429 numeric cooldowns keep it (see auth.ts filter).
+    // Upstream's isPauseBlocking adds the ChatGPT-quota-pause carve-out;
+    // both deliberate behaviors union here.
     if (
-      isAccountUnavailable(connection.rateLimitedUntil) &&
-      (!allowRateLimited || isPlannedBlackoutRateLimitedUntil(connection.rateLimitedUntil))
+      isPauseBlocking(connection, allowRateLimited) ||
+      (isAccountUnavailable(connection.rateLimitedUntil) &&
+        isPlannedBlackoutRateLimitedUntil(connection.rateLimitedUntil))
     ) {
       return false;
     }
@@ -656,6 +670,7 @@ export interface ResolveForcedConnectionForPoolParams {
   excludedConnectionIds: ReadonlySet<string>;
   connections: AffinityPinConnection[];
   allowRateLimitedConnections: boolean;
+  allowSuppressedConnections?: boolean; // explicit account test: any paused account may be used
   bypassQuotaPolicy: boolean;
   isQuotaExhausted: (connectionId: string) => boolean;
   isQuotaPolicyBlocked: (connection: AffinityPinConnection) => boolean;
@@ -681,12 +696,15 @@ export function resolveForcedConnectionForCredentialPool(
   if (!forcedConn) return null;
 
   if (
-    isAccountUnavailable(forcedConn.rateLimitedUntil) &&
+    !params.allowSuppressedConnections &&
     // nnd.44 ①b: ISO-encoded (planned blackout / operator manual) cooldowns
     // refuse the transient exemption even when it is flagged on — numeric
     // epoch cooldowns (real 429s) keep it. Same ruling as the auth.ts filter.
-    (!params.allowRateLimitedConnections ||
-      isPlannedBlackoutRateLimitedUntil(forcedConn.rateLimitedUntil))
+    // Upstream's isPauseBlocking adds the ChatGPT-quota-pause carve-out;
+    // both deliberate behaviors union here.
+    (isPauseBlocking(forcedConn, params.allowRateLimitedConnections) ||
+      (isAccountUnavailable(forcedConn.rateLimitedUntil) &&
+        isPlannedBlackoutRateLimitedUntil(forcedConn.rateLimitedUntil)))
   ) {
     return null;
   }

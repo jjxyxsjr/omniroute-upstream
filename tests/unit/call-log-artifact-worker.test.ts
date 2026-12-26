@@ -4,8 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { buildSync } from "esbuild";
+import { bundleCallLogArtifactWorker } from "../../scripts/build/colocate-standalone.mjs";
 
 const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-call-log-worker-"));
 process.env.DATA_DIR = TEST_DATA_DIR;
@@ -172,26 +171,15 @@ test("worker resolution covers npm, standalone, source, and missing layouts", ()
 test("packaged JS bundles execute from standalone and scoped node_modules layouts", () => {
   const layoutRoot = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-worker-bundle-"));
   try {
-    // nnd.48 DR: the fork worker sanitizes bodies in-worker (nnd.42 ① #212),
-    // so its packaged bundle externals include `safe-regex` (via logPayloads
-    // → pii rules) on top of node builtins. A real standalone deployment
-    // ships node_modules next to the bundle; mirror that for the bare test
-    // layout so the external resolves from both worker locations below.
-    const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
-    fs.mkdirSync(path.join(layoutRoot, "node_modules"), { recursive: true });
-    fs.symlinkSync(
-      path.join(repoRoot, "node_modules", "safe-regex"),
-      path.join(layoutRoot, "node_modules", "safe-regex"),
-      "dir"
-    );
-    const bundle = buildSync({
-      entryPoints: ["src/lib/usage/callLogArtifactWorker.ts"],
-      bundle: true,
-      platform: "node",
-      packages: "external",
-      format: "esm",
-      write: false,
-    }).outputFiles[0].text;
+    const mitNotice = fs.readFileSync("node_modules/zod/LICENSE", "utf8").trim();
+
+    // fork-hook(#212 artifactWorkerProtect): the fork worker bundle keeps third-party
+    // packages external (its protect chain drags the DB-free-but-statically-imported
+    // subtree), so the layouts must ship a sibling node_modules — exactly what a real
+    // standalone deployment does. One symlink at layoutRoot/node_modules serves both
+    // layouts: the standalone root directly, the scoped root via Node's walk-up.
+    const repoRoot = path.resolve(".");
+    fs.symlinkSync(path.join(repoRoot, "node_modules"), path.join(layoutRoot, "node_modules"), "dir");
 
     for (const scoped of [false, true]) {
       const runtimeRoot = scoped
@@ -199,7 +187,8 @@ test("packaged JS bundles execute from standalone and scoped node_modules layout
         : path.join(layoutRoot, "standalone");
       const workerFile = path.join(runtimeRoot, "src/lib/usage/callLogArtifactWorker.js");
       fs.mkdirSync(path.dirname(workerFile), { recursive: true });
-      fs.writeFileSync(workerFile, bundle);
+      bundleCallLogArtifactWorker(workerFile);
+      assert.ok(fs.readFileSync(workerFile, "utf8").includes(mitNotice));
       if (scoped) {
         fs.writeFileSync(path.join(runtimeRoot, "package.json"), '{"type":"module"}');
       }
@@ -226,23 +215,40 @@ test("packaged JS bundles execute from standalone and scoped node_modules layout
         entryFile,
       });
       assert.deepEqual(resolved, { workerFile, execArgv: [] });
-      const artifact = buildArtifact(scoped ? "scoped-bundle" : "standalone-bundle");
-      const result = spawnSync(process.execPath, [entryFile, resolved.workerFile, runtimeRoot], {
-        input: JSON.stringify(artifact),
-        encoding: "utf8",
-        timeout: 20_000,
-      });
-      assert.equal(result.status, 0, result.stderr);
-      const reply = JSON.parse(result.stdout);
-      assert.equal(reply.id, 1);
-      assert.ok(reply.result);
-      const serialized = fs.readFileSync(
-        path.join(runtimeRoot, "call_logs", reply.result.relPath),
-        "utf8"
-      );
-      assert.deepEqual(JSON.parse(serialized), artifact);
-      assert.equal(reply.result.sizeBytes, Buffer.byteLength(serialized));
-      assert.match(reply.result.sha256, /^[0-9a-f]{8}$/);
+      const validShape = {
+        messages: 2,
+        tools: 0,
+        outputLimit: true,
+        streamOptions: false,
+        reasoningOptions: false,
+      };
+      for (const accepted of [true, false]) {
+        const layout = scoped ? "scoped" : "standalone";
+        const base = buildArtifact(`${layout}-bundle-${accepted}`);
+        const artifact = {
+          ...base,
+          summary: { ...base.summary, status: 422 },
+          outboundRequestShape: accepted ? validShape : { ...validShape, extra: "fixture" },
+        };
+        const result = spawnSync(process.execPath, [entryFile, resolved.workerFile, runtimeRoot], {
+          input: JSON.stringify(artifact),
+          encoding: "utf8",
+          timeout: 20_000,
+        });
+        assert.equal(result.status, 0, result.stderr);
+        const reply = JSON.parse(result.stdout);
+        assert.equal(reply.id, 1);
+        assert.ok(reply.result);
+        const serialized = fs.readFileSync(
+          path.join(runtimeRoot, "call_logs", reply.result.relPath),
+          "utf8"
+        );
+        const { outboundRequestShape, ...withoutShape } = artifact;
+        const expected = accepted ? { ...withoutShape, outboundRequestShape } : withoutShape;
+        assert.deepEqual(JSON.parse(serialized), expected);
+        assert.equal(reply.result.sizeBytes, Buffer.byteLength(serialized));
+        assert.match(reply.result.sha256, /^[0-9a-f]{8}$/);
+      }
     }
   } finally {
     fs.rmSync(layoutRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
