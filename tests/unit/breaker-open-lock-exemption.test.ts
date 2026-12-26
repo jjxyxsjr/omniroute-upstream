@@ -14,10 +14,11 @@ import assert from "node:assert/strict";
 // model stayed pinned far past the breaker's recovery point.
 //
 // The fix makes the lock gate symmetric: shouldSkipConnDisable also exempts
-// breaker-open refusals (both the header and the structured-code channel), so
-// no account cooldown and no model lock is recorded from the breaker's own
-// voice. A REAL upstream 503 (no breaker header/code) keeps cooling and
-// locking exactly as before — the sensitivity control below pins that.
+// breaker-open refusals, recognized by the header OmniRoute sets, so no account
+// cooldown and no model lock is recorded from the breaker's own voice. The error
+// text does not count here, because a provider can write anything in it. A REAL
+// upstream 503 (no breaker header) keeps cooling and locking exactly as before —
+// the sensitivity control below pins that.
 
 import { providerCircuitOpenResponse, errorResponse } from "../../open-sse/utils/error.ts";
 import { HTTP_STATUS } from "../../open-sse/config/constants.ts";
@@ -45,27 +46,20 @@ test("a breaker-open 503 refusal skips the account cooldown / model lock (symmet
   );
 });
 
-test("the code-only channel (header lost in a response clone) is still exempted", async () => {
-  const cloned = new Response(
-    JSON.stringify({
-      error: { code: "provider_circuit_open", message: "circuit breaker is open" },
-    }),
-    { status: HTTP_STATUS.SERVICE_UNAVAILABLE, headers: { "Content-Type": "application/json" } }
-  );
-  assert.equal(cloned.headers.get("x-omniroute-provider-breaker"), null);
-  assert.equal(
-    shouldSkipConnDisable(
-      {
-        status: HTTP_STATUS.SERVICE_UNAVAILABLE,
-        response: cloned,
-        rawMessage: "provider_circuit_open",
-      },
+test("a provider error that quotes the breaker code still counts against the account", () => {
+  for (const status of [401, 403, 429, 503]) {
+    const rawMessage = "account refused: provider_circuit_open";
+    assert.equal(
+      shouldSkipConnDisable(
+        { status, response: errorResponse(status, rawMessage), rawMessage },
+        false,
+        false,
+        "glm"
+      ),
       false,
-      false,
-      "glm"
-    ),
-    true
-  );
+      `status ${status}: only OmniRoute's own header marks a breaker refusal`
+    );
+  }
 });
 
 test("a real upstream 503 keeps its existing classification — sensitivity stays", async () => {
