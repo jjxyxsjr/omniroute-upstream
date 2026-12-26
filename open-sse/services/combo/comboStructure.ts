@@ -603,7 +603,8 @@ export function checkRequestMediaGuardrails(
       code: "too_many_images",
       message:
         `This request carries ${imageCount} images, exceeding the per-request limit of ` +
-        `${maxImages} — please reduce the number of inline images.`,
+        // fork-module(#236 tooManyImagesSplitHint): actionable tail per #394 note 52237
+        `${maxImages} — please split the work into multiple requests of at most ${maxImages} images each.`,
     };
   }
   return null;
