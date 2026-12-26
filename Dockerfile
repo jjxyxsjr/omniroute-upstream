@@ -285,8 +285,20 @@ WORKDIR /app
 # apk.cgr.dev refused every package download for about two minutes on 2026-12-09 ("Permission
 # denied", an HTTP 403, with the index already loaded; Publish to Docker Hub run 48321531517), so
 # the upgrade and the install retry up to three times before the build fails.
+# APK_PROXY (fork build-channel patch): optional proxy for the apk fetches in the pure-apk RUNs
+# (this stage, runner-cli-core's git/openssh step, runner-cli's docker step). Custom ARG name on
+# purpose: it never reaches Docker's pre-defined proxy build-args, so no Node stage ever sees an
+# http_proxy env — the nnd.57 node-gyp "invalid onError method" crash path stays unreachable
+# (fork #215 has the same contract for NPM_PROXY). The export below is step-scoped: the proxy env
+# lives only inside this RUN (wolfi, no Node), and an unset APK_PROXY short-circuits to the exact
+# previous behaviour. apk-tools reads http_proxy/https_proxy (verified: apk update via proxy
+# 2.89s vs a dead-direct window on 2026-12-25). The runner-web apk+chromium step is deliberately
+# NOT proxied here — it also downloads chromium from Playwright's CDN in the same RUN, and
+# proxying that download is a separate, undeclared behaviour change.
+ARG APK_PROXY=
 RUN sed -i 's/[=<>~].*$//' /etc/apk/world \
-  && for attempt in 1 2 3; do \
+  && if [ -n "${APK_PROXY:-}" ]; then export http_proxy="$APK_PROXY" https_proxy="$APK_PROXY"; fi \
+   && for attempt in 1 2 3; do \
        apk upgrade --no-cache \
          && apk add --no-cache nodejs-26 npm-12 libsecret libstdc++ ca-certificates-bundle tzdata \
          && break; \
@@ -484,6 +496,11 @@ USER root
 # proxy never touches that code path. Either ARG left unset = no behaviour change.
 ARG NPM_REGISTRY=
 ARG NPM_PROXY=
+# APK_PROXY (fork build-channel patch): proxy for the pure-apk RUNs below (git/openssh,
+# docker-cli/compose). Same per-step contract as runtime-os: custom ARG name (never a
+# pre-defined proxy build-arg), export scoped inside those RUNs only — the npm-global
+# install RUNs in this stage run Node and must never see an http_proxy env.
+ARG APK_PROXY=
 RUN if [ -n "${NPM_REGISTRY}" ]; then npm config set registry "${NPM_REGISTRY}"; fi \
   && if [ -n "${NPM_PROXY}" ]; then npm config set proxy "${NPM_PROXY}" && npm config set https-proxy "${NPM_PROXY}"; fi
 
@@ -493,7 +510,8 @@ COPY --from=builder /app/node_modules/playwright-core ./node_modules/playwright-
 COPY --from=builder /app/node_modules/playwright ./node_modules/playwright
 
 # Install system dependencies required by openclaw (git+ssh references).
-RUN apk add --no-cache git openssh-client \
+RUN if [ -n "${APK_PROXY:-}" ]; then export http_proxy="$APK_PROXY" https_proxy="$APK_PROXY"; fi \
+  && apk add --no-cache git openssh-client \
   && git config --system url."https://github.com/".insteadOf "ssh://git@github.com/"
 
 # Install CLI tools globally. Separate layer from apt for better cache reuse.
@@ -541,6 +559,8 @@ FROM runner-cli-core AS runner-cli
 
 USER root
 
-RUN apk add --no-cache docker-cli docker-compose
+# APK_PROXY export is step-scoped again (pure apk RUN, wolfi, no Node); unset = direct.
+RUN if [ -n "${APK_PROXY:-}" ]; then export http_proxy="$APK_PROXY" https_proxy="$APK_PROXY"; fi \
+  && apk add --no-cache docker-cli docker-compose
 
 USER node
