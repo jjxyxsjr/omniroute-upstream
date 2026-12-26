@@ -671,6 +671,22 @@ function isProviderWideUnsupported400(
 }
 
 /**
+ * A provider circuit-breaker-open refusal (providerCircuitOpenResponse: 503 +
+ * provider_circuit_open / the X-OmniRoute-Provider-Breaker header) is the breaker
+ * speaking about itself — no upstream was dialled, so it is not account or provider
+ * evidence. The breaker feed already exempts it (shouldTripProviderBreakerForResult,
+ * shouldRecordProviderBreakerFailure and the executeTargetAttempt / roundRobinCombo
+ * intercepts); the account-cooldown / model-lock gate must stay symmetric, so the
+ * refusal cannot reach markAccountUnavailable and lock the exact model for up to
+ * maxCooldownMs while the breaker itself self-heals in 30-60s.
+ */
+function isBreakerOpenRefusalResult(result: { response?: Response }, errorText: string): boolean {
+  const { response } = result;
+  if (!response) return false;
+  return isProviderCircuitOpenResult(response, errorText);
+}
+
+/**
  * #7177: whether handleSingleModelChat should skip the connection-level cooldown
  * (markAccountUnavailable) for a failed attempt — client disconnects, a 401 when the
  * connection has extra keys to rotate through, a known request-scoped upstream failure
@@ -729,6 +745,8 @@ export function shouldSkipConnDisable(
     // Local turn deduplication is not an account or provider failure.
     (result.status === 409 &&
       (result.errorCode === "turn_in_progress" || result.errorType === "turn_in_progress")) ||
+    // A breaker-open refusal is the breaker's own voice — never account evidence.
+    isBreakerOpenRefusalResult(result, errorText) ||
     result.status === 499 ||
     result.errorCode === "client_disconnected" ||
     result.errorType === "client_disconnected" ||
