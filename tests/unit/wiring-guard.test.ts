@@ -429,6 +429,9 @@ const FORK_HOOKS: ReadonlyArray<{ id: number; slug: string; host: string; min?: 
   { id: 194, slug: "glmFallbackWire", host: H.glm, min: 3 },
   { id: 194, slug: "variantTripwire", host: H.glm },
   { id: 193, slug: "tierDoor", host: H.glm },
+  // #208 glmReadinessVerdict 退役痕迹（nnd.69 手术 v2）：锚已随上游 v3.8.56 原生收编退役，
+  // EOF 痕迹行＝退役作者身份留痕，非活性钩子；登记以免 §14「未登记触点」误红（同批五笔同款）。
+  { id: 208, slug: "glmReadinessVerdict", host: H.glm },
   // open-sse/executors/default.ts
   { id: 80, slug: "claudeBodyStream", host: H.def, min: 2 },
   { id: 193, slug: "claudeVariantDefaults", host: H.def, min: 2 },
