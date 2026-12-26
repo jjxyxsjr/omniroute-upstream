@@ -221,3 +221,4 @@ export function buildReasoningProbeTruncatedResponse(opts: {
     headers: { "content-type": "application/json" },
   });
 }
+// fork-hook(#232 reasoningBudgetFloor): retired - absorbed upstream via PR #21810 (release/v3.8.57)
