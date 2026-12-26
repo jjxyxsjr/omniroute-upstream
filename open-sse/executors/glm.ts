@@ -627,10 +627,6 @@ export class GlmExecutor extends DefaultExecutor {
       `[DOOR] provider=${this.provider} transport=${transport} status=${response.status} model=${input.model}`
     );
 
-    // fork-hook(#208 glmReadinessVerdict): absorbed upstream in v3.8.56 — the exemption is
-    // content-type-scoped natively (an event-stream body or the Anthropic transport takes
-    // the verdict; a JSON answer to stream:true passes through on the OpenAI door — the
-    // #196② fork semantics). glmNeedsReadinessVerdict retired with the absorption.
     // The readiness verdict is defined in SSE terms ("no non-ping SSE event"),
     // so it can only judge a response that actually IS an event stream. Some
     // OpenAI-compatible upstreams ignore the `stream` flag and answer a
@@ -813,3 +809,4 @@ export class GlmExecutor extends DefaultExecutor {
 }
 
 export default GlmExecutor;
+// fork-hook(#208 glmReadinessVerdict): retired - absorbed upstream natively in release/v3.8.57
