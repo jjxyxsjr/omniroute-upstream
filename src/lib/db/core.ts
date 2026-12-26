@@ -988,27 +988,6 @@ export class DbRestoreInProgressError extends Error {
   }
 }
 
-// fork-hook(#218 shutdownReopenGuard): a lazy reopen after graceful shutdown froze
-// the process until SIGKILL. After closeDbInstance() runs (end of the shutdown
-// cleanup), delayed follow-ups still call getDbInstance() — the in-flight request's
-// call-log save (buildCallLogRow binds before any await), timers that fired between
-// cleanup awaits — and the lazy init silently reopened the database. That reopen's
-// synchronous init (schema healers, migration check) can run for minutes on a
-// multi-GB database, and while the main thread is parked in it NO timer can fire —
-// including the standalone server's force-exit timer (scripts/dev/standalone-server-
-// ws.mjs). The process then just sits there until `docker stop -t 120` SIGKILLs it
-// (nnd.59 switch 2026-12-16: 123 of the 143 s interruption; dockerd logged
-// "Container failed to exit within 2m0s of signal 15 - using the force"). The guard
-// turns that reopen into a rejected call: callers already handle a failed write
-// (they log and drop — call-logs always did), and a reopen during "stopping" can
-// never be useful — the process is on its way out.
-export class DbClosedDuringShutdownError extends Error {
-  constructor() {
-    super("Database connection was closed during shutdown and will not be reopened.");
-    this.name = "DbClosedDuringShutdownError";
-  }
-}
-
 export async function swapDbFileForRestore(swapFile: () => Promise<void>): Promise<SqliteDatabase> {
   if (globalThis.__omnirouteDbSwapInProgress) throw new DbRestoreInProgressError();
   globalThis.__omnirouteDbSwapInProgress = true;
@@ -1063,17 +1042,9 @@ export function getDbInstance(): SqliteDatabase {
   const existing = getDb();
   if (existing) return existing;
 
-  // fork-hook(#218 shutdownReopenGuard): no lazy reopen once the server is stopping
-  // and the singleton is gone (closed by the shutdown cleanup). Drain-time saves while
-  // the handle is still open hit `existing` above and are unaffected; a reopen during
-  // "stopping" can only come from a post-close follow-up and is never useful. The
-  // phase flag (markServerStopping) is set only by graceful shutdown — backup restore
-  // and tests run in other phases and reopen freely.
+  // Late callbacks must not restart SQLite initialization after shutdown closes the handle.
   if (getServerLifecyclePhase() === "stopping") {
-    console.warn(
-      "[DB] Reopen attempt during shutdown rejected — the connection was closed by graceful shutdown (#218)."
-    );
-    throw new DbClosedDuringShutdownError();
+    throw new Error("Database is closed during shutdown");
   }
 
   if (isCloud || isBuildPhase) {
@@ -1916,3 +1887,4 @@ export function setPageSize(pageSize: number): void {
 export function setCacheSize(cacheSizeKb: number): void {
   setCacheSizeForDb(getDbInstance(), cacheSizeKb);
 }
+// fork-hook(#218 shutdownReopenGuard): retired - absorbed upstream natively in release/v3.8.57
