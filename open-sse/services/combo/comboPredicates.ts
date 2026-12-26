@@ -719,6 +719,24 @@ export function shouldSkipConnDisable(
     // Local turn deduplication is not an account or provider failure.
     (result.status === 409 &&
       (result.errorCode === "turn_in_progress" || result.errorType === "turn_in_progress")) ||
+    // fork-module(#235 breakerOpenLockExemption): a provider circuit-breaker-open
+    // refusal (providerCircuitOpenResponse: 503 + provider_circuit_open code /
+    // X-OmniRoute-Provider-Breaker header) is the breaker speaking about itself.
+    // The breaker feed already exempts it (shouldTripProviderBreakerForResult /
+    // shouldRecordProviderBreakerFailure), but the model-lock gate did not: the
+    // 503 reached markAccountUnavailable and locked the exact model for up to
+    // maxCooldownMs (~30min) while the breaker self-heals in 30-60s. Symmetric
+    // exemption: no account cooldown, no model lock from the breaker's own voice.
+    (result.response
+      ? isProviderCircuitOpenResult(
+          result.response,
+          typeof result.rawMessage === "string"
+            ? result.rawMessage
+            : typeof result.error === "string"
+              ? result.error
+              : ""
+        )
+      : false) ||
     result.status === 499 ||
     result.errorCode === "client_disconnected" ||
     result.errorType === "client_disconnected" ||
