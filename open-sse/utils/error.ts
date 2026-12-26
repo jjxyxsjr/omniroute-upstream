@@ -843,7 +843,12 @@ export function unavailableResponse(
   statusCode: number,
   message: string,
   retryAfter?: string | number | Date | null,
-  retryAfterHuman?: string
+  retryAfterHuman?: string,
+  // fork-module(#234 cooldownEchoRequestScope): optional structured code so a
+  // SYNTHESIZED answer (e.g. credentialCooldownResponse's stored-state echo)
+  // can carry the public request-scoped marker. Callers that don't pass one
+  // keep the established bare envelope byte-for-byte.
+  code?: string
 ) {
   // #13672 (opt-in): only a concrete future retry time earns a Retry-After header, and the
   // body says whether one existed. Off: legacy header, always present and clamped to >= 1s.
@@ -860,10 +865,11 @@ export function unavailableResponse(
   const retryFields = resolveRetryAfterInstant(retryAfter);
   const error: {
     message: string;
+    code?: string;
     retry_after?: number;
     reset_at?: string;
     retry_after_provenance?: "none" | "signal";
-  } = { message: msg, ...retryFields };
+  } = { message: msg, ...(typeof code === "string" && code.length > 0 ? { code } : {}), ...retryFields };
   if (provenance) error.retry_after_provenance = retryAfterSec === null ? "none" : "signal";
   const effectiveRetryAfterSec = retryFields?.retry_after ?? retryAfterSec;
   return new Response(JSON.stringify({ error }), {

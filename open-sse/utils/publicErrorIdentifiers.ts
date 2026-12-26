@@ -52,6 +52,11 @@ const SAFE_PUBLIC_ERROR_IDENTIFIERS = new Set([
   // caller-guidance message plus this structured code so combo executors can
   // classify it request-scoped (REQUEST_SCOPED_UPSTREAM_ERROR_CODES).
   "blocked_by_key_policy",
+  // fork-module(#234 cooldownEchoRequestScope): credentialCooldownResponse's
+  // stored-state echo (no upstream dial) carries this code so resilience
+  // consumers classify it request-scoped instead of re-feeding the model
+  // lockout / provider breaker with synthesized evidence.
+  "credentials_cooldown",
   "body_exceeds_budget",
   "browser_stream_inconsistent",
   "budget_allowance_exceeded",

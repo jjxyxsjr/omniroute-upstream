@@ -80,11 +80,19 @@ export function credentialCooldownResponse(
   }
 
   log.warn("CHAT", `[${provider}/${model}] ${errorMsg} (${credentials.retryAfterHuman})`);
+  // fork-module(#234 cooldownEchoRequestScope): this answer is synthesized
+  // from STORED cooldown state (lastStatus||503) — no upstream was dialled, so
+  // it is not upstream evidence. The bare 503/502 used to be re-fed into the
+  // model lockout (escalation ladder) and the provider breaker on every client
+  // retry, stretching the incident past the cooldown TTL. Tag it with the
+  // public request-scoped code (REQUEST_SCOPED_UPSTREAM_ERROR_CODES, the #227
+  // channel) so the combo only skips this target and the gates stay shut.
   return unavailableResponse(
     status,
     `[${provider}/${model}] ${errorMsg}`,
     credentials.retryAfter,
-    credentials.retryAfterHuman
+    credentials.retryAfterHuman,
+    "credentials_cooldown"
   );
 }
 

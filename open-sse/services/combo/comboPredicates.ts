@@ -452,6 +452,16 @@ const REQUEST_SCOPED_UPSTREAM_ERROR_CODES: Record<string, true> = {
   // restricted key then parked the lane for every unrestricted key during a
   // quota-wall window. Request-scoped: the combo only skips this one target.
   blocked_by_key_policy: true,
+  // fork-module(#234 cooldownEchoRequestScope): credentialCooldownResponse's
+  // stored-state echo (all connections cooling → synthesized 503/502 from
+  // lastStatus, zero upstream dials). As a bare 5xx it landed in
+  // modelLockoutSettings.errorCodes and re-ratcheted the model lockout plus
+  // the provider breaker on every client retry during the cooldown — a
+  // self-excitation loop that stretched the incident past the cooldown TTL.
+  // The echo carries no new upstream facts, so request-scoped: the combo only
+  // skips this one target; a REAL upstream 5xx (no such code) still feeds the
+  // gates exactly as before.
+  credentials_cooldown: true,
   // #18019: missing/unsafe local executor config (see LOCAL_CONFIGURATION_ERROR_CODES).
   ...Object.fromEntries([...LOCAL_CONFIGURATION_ERROR_CODES].map((code) => [code, true])),
 };
