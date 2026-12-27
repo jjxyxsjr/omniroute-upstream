@@ -694,9 +694,12 @@ function acceptsClaudeCacheBreakpoints(provider: string | null): boolean {
  * the measured rollout marks glm-5.4 and (since the 2026-12-21 A′ read, #340)
  * glm-5.3 — both lose relay pairs to implicit-cache reads (5.4: 23% translated
  * vs 0% native-marked; 5.3 max line: 13.94% clean-relay collapse after E′, all
- * seven read-out pools ≥8%). flash stays unmarked: 1.8% collapse, no target.
- * The emitted marker shape is the no-ttl minimal one (see
- * createDefaultClaudeCacheControl).
+ * seven read-out pools ≥8%). flash's own lesion is not relay collapse (clean
+ * loss 0.4%) but climb + async-window white loss (287M tok/5d, #340 note
+ * 53164) — the form the tail breakpoint anchors, so the A″ #238 gate admits
+ * the bare id behind OMNIROUTE_GLM53_FLASH_CACHE_MARKERS (default off) while
+ * its 48h window measures. The emitted marker shape is the no-ttl minimal one
+ * (see createDefaultClaudeCacheControl).
  */
 // Anchored on purpose: only the bare id and its effort variants (the #194
 // stamping, e.g. glm-5.4-high) join the rollout; a sibling id and its stamped
@@ -705,8 +708,25 @@ function acceptsClaudeCacheBreakpoints(provider: string | null): boolean {
 // xhigh/medium tier.
 const GLM_CACHE_MARKER_MODEL =
   /(^|\/)glm-5\.(?:4(?:-(?:xhigh|high|medium|low|max))?|3(?:-(?:high|low|max))?)$/i;
+
+// fork-module(#238 glmFlashCacheMarkers): the flash sibling joins behind the
+// env switch, not the list — flipping the env on is the measured rollout's
+// arm, off is the control (rollback = flip the env, no rebuild). Bare id only:
+// glm-5.3-flash-{low,high,max} carry no measurement of their own, so the S1
+// sibling-exclusion principle keeps them out even under the gate (#224's
+// lesson: a gate must never exceed the measured list).
+const GLM_FLASH_CACHE_MARKER_MODEL = /(^|\/)glm-5\.3-flash$/i;
+function glmFlashCacheMarkersEnabled(): boolean {
+  const value = (process.env.OMNIROUTE_GLM53_FLASH_CACHE_MARKERS ?? "").trim().toLowerCase();
+  return value === "1" || value === "true" || value === "yes" || value === "on";
+}
 function isGlmCacheMarkerTarget(provider: string | null, model?: string | null): boolean {
-  return provider === "glm-cn" && !!model && GLM_CACHE_MARKER_MODEL.test(model);
+  return (
+    provider === "glm-cn" &&
+    !!model &&
+    (GLM_CACHE_MARKER_MODEL.test(model) ||
+      (glmFlashCacheMarkersEnabled() && GLM_FLASH_CACHE_MARKER_MODEL.test(model)))
+  );
 }
 
 // Prepare request for Claude format endpoints
