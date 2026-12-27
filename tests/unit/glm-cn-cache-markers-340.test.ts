@@ -322,3 +322,178 @@ describe("glm-cn cache markers (#340 rollout gate)", () => {
     assert.deepEqual(withoutMarkers(on53), withoutMarkers(off53));
   });
 });
+
+/**
+ * fork-module(#238 glmFlashCacheMarkers) — A″: the flash sibling joins behind
+ * OMNIROUTE_GLM53_FLASH_CACHE_MARKERS (default off). The 2026-12-27 read
+ * (#340 note 53164) found flash's own measured lesion: climb + async-window
+ * white loss (287M tok/5d; the gap<15s slice alone is 160M) — the exact form
+ * the system-tail breakpoint anchors. Only the bare id joins: its stamped
+ * variants (glm-5.3-flash-{low,high,max}) have no measurement of their own,
+ * so the S1 sibling-exclusion discipline keeps them out (the #224 lesson:
+ * a gate must never exceed the measured list).
+ */
+describe("glm-5.3-flash gated rollout (A″ #238)", () => {
+  const GATE_ENV = "OMNIROUTE_GLM53_FLASH_CACHE_MARKERS";
+
+  /** Set/clear the gate env around `fn`, always restoring the prior value. */
+  function withFlashGate<T>(value: string | null, fn: () => T): T {
+    const saved = process.env[GATE_ENV];
+    try {
+      if (value === null) delete process.env[GATE_ENV];
+      else process.env[GATE_ENV] = value;
+      return fn();
+    } finally {
+      if (saved === undefined) delete process.env[GATE_ENV];
+      else process.env[GATE_ENV] = saved;
+    }
+  }
+
+  test("default-off: bare flash stays unmarked with the env unset", () => {
+    const out = withFlashGate(null, () =>
+      prepareClaudeRequest(threeTurnBody(), "glm-cn", false, "glm-cn/glm-5.3-flash")
+    );
+    assert.deepEqual(allMarkers(out), []);
+  });
+
+  test("gate keeps strict truthy semantics: 0/false/empty/garbage stay off", () => {
+    for (const value of ["0", "false", "", "sure"]) {
+      const out = withFlashGate(value, () =>
+        prepareClaudeRequest(threeTurnBody(), "glm-cn", false, "glm-cn/glm-5.3-flash")
+      );
+      assert.deepEqual(allMarkers(out), [], `value ${JSON.stringify(value)} must stay off`);
+    }
+  });
+
+  test("gate on: bare glm-5.3-flash gets the same no-ttl breakpoints as 5.3", () => {
+    const out = withFlashGate("1", () =>
+      prepareClaudeRequest(threeTurnBody(), "glm-cn", false, "glm-cn/glm-5.3-flash")
+    );
+    const markers = allMarkers(out);
+    assert.ok(markers.length >= 3, `expected ≥3 markers, got ${markers.length}`);
+    assert.ok(markers.length <= 4, `hard cap is 4 breakpoints, got ${markers.length}`);
+    for (const m of markers) assert.deepEqual(m, NO_TTL);
+  });
+
+  test("gate on: the marker lands on the system tail block", () => {
+    const out = withFlashGate("true", () =>
+      prepareClaudeRequest(threeTurnBody(), "glm-cn", false, "glm-cn/glm-5.3-flash")
+    );
+    const system = out.system as Block[];
+    assert.ok(Array.isArray(system) && system.length >= 1);
+    const marked = system.filter((b) => b.cache_control);
+    assert.equal(marked.length, 1, "exactly one system block carries the marker");
+    assert.equal(system.indexOf(marked[0]), system.length - 1, "the marker is on the tail block");
+    assert.deepEqual(marked[0].cache_control, NO_TTL);
+  });
+
+  test("gate on: the flash sibling's stamped variants stay out (no own measurement)", () => {
+    for (const id of ["glm-5.3-flash-low", "glm-5.3-flash-high", "glm-5.3-flash-max"]) {
+      const out = withFlashGate("1", () =>
+        prepareClaudeRequest(threeTurnBody(), "glm-cn", false, `glm-cn/${id}`)
+      );
+      assert.deepEqual(allMarkers(out), [], id);
+    }
+  });
+
+  test("gate on: full translator path openai→claude for flash ships breakpoints", () => {
+    const openaiBody = {
+      model: "glm-cn/glm-5.3-flash",
+      messages: [
+        { role: "system", content: "Be brief." },
+        { role: "user", content: "Hello" },
+        { role: "assistant", content: "Hi there" },
+        { role: "user", content: "How are you?" },
+      ],
+    };
+    const out = withFlashGate("1", () => {
+      const translated = openaiToClaudeRequest("glm-cn/glm-5.3-flash", openaiBody, false, {
+        _provider: "glm-cn",
+      }) as Record<string, unknown>;
+      return prepareClaudeRequest(translated, "glm-cn", false, "glm-cn/glm-5.3-flash", {
+        fallbackToHeuristicWhenNoMarkers: true,
+      });
+    });
+    const markers = allMarkers(out);
+    assert.ok(markers.length >= 2, `expected breakpoints on the shipped body, got none`);
+    for (const m of markers) assert.deepEqual(m, NO_TTL);
+  });
+
+  test("gate on: claude-source preserve mode stays byte-untouched (relay path)", () => {
+    const body = threeTurnBody();
+    const messages = body.messages as Message[];
+    messages[4].content[0].cache_control = { type: "ephemeral" };
+    (body.system as Block[])[0].cache_control = { type: "ephemeral" };
+    const before = JSON.stringify(body);
+    const out = withFlashGate("1", () =>
+      prepareClaudeRequest(body, "glm-cn", true, "glm-cn/glm-5.3-flash")
+    );
+    assert.equal(JSON.stringify(out), JSON.stringify(JSON.parse(before)));
+    assert.equal(allMarkers(out).length, 2);
+  });
+
+  test("the env gate is the only switch: flash on-vs-off differs by markers alone", () => {
+    const body: Record<string, unknown> = {
+      model: "glm-cn/glm-5.3-flash",
+      thinking: { type: "enabled", budget_tokens: 2048 },
+      system: [{ type: "text", text: "You are a helpful assistant." }],
+      tools: [
+        {
+          name: "get_weather",
+          description: "Weather lookup",
+          input_schema: { type: "object", properties: {} },
+        },
+      ],
+      messages: [
+        { role: "user", content: [{ type: "text", text: "What is the weather in Paris?" }] },
+        {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "The user asks about Paris weather.", signature: "" },
+            { type: "tool_use", id: "toolu_01", name: "get_weather", input: { city: "Paris" } },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_01",
+              content: [{ type: "text", text: "18C, cloudy" }],
+            },
+          ],
+        },
+        { role: "assistant", content: [{ type: "text", text: "It is 18C and cloudy." }] },
+        { role: "user", content: [{ type: "text", text: "And tomorrow?" }] },
+      ],
+      max_tokens: 512,
+    };
+    const opts = { fallbackToHeuristicWhenNoMarkers: true };
+    const on = withFlashGate("1", () =>
+      prepareClaudeRequest(structuredClone(body), "glm-cn", false, "glm-cn/glm-5.3-flash", opts)
+    );
+    const off = withFlashGate(null, () =>
+      prepareClaudeRequest(structuredClone(body), "glm-cn", false, "glm-cn/glm-5.3-flash", opts)
+    );
+    assert.ok(allMarkers(on).length >= 3, "gate on: markers expected");
+    assert.deepEqual(allMarkers(off), [], "gate off: no markers");
+    assert.deepEqual(withoutMarkers(on), withoutMarkers(off));
+    // …and the flash gate does not leak into the redacted-thinking contract
+    // (review B1 decoupling): plain thinking replay survives on both sides.
+    const blocks = (on.messages as Message[]).flatMap((m) =>
+      Array.isArray(m.content) ? m.content : []
+    );
+    for (const b of blocks) {
+      if (b.type === "thinking" || b.type === "redacted_thinking") {
+        assert.equal(b.type, "thinking", "flash gate must not imply redacted_thinking");
+      }
+    }
+  });
+
+  test("gate on: other providers never inherit the flash line", () => {
+    const out = withFlashGate("1", () =>
+      prepareClaudeRequest(threeTurnBody(), "zai", false, "glm-5.3-flash")
+    );
+    assert.deepEqual(allMarkers(out), []);
+  });
+});
