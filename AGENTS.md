@@ -8,8 +8,8 @@
 
 ## 生产线
 
-- 生产 VPS 172.16.90.229，容器 `omniroute`，端口 20128。现役版本以 `docker ps` 实测为准——现役 **nnd.69**（＝上游 release/v3.8.57 全量同步班车：合并本体＋六笔退役（#218/#227/#228/#232/#208/#229 已上游化或原生吸收）＋三韧性补丁 patch-id 同款重落，2026-12-27 11:30 白天窗上线 READY 109s·操作员 11:2x 原话「nnd69 切」；随车 env OMNIROUTE_CALL_LOG_FULL_RETENTION_DAYS=0＝app 线全量 I/O 工件永久层＋UPSTREAM_RESET_LOCKOUT_GUARD_ENABLED=true，env 断言正源七键在册），回滚锚 nnd.68。
-- 切换脚本现行 `ops-gateways/omniroute/scripts/nnd69_switch.py`。
+- 生产 VPS 172.16.90.229，容器 `omniroute`，端口 20128。现役版本以 `docker ps` 实测为准——现役 **nnd.70**（＝#238 A″ glm-5.3-flash 裸 id 凭 env 闸进 #216 缓存断点标记名单，2026-12-27 23:26 晚间窗上线 READY 16s·操作员 22:0x 原话「做好了赶紧切」；随车 env OMNIROUTE_GLM53_FLASH_CACHE_MARKERS=1＝flash 缓存断点闸开（回退杆＝关开关重建容器，不回版）＋OMNIROUTE_CALL_LOG_FULL_RETENTION_DAYS=0＝app 线全量 I/O 工件永久层＋UPSTREAM_RESET_LOCKOUT_GUARD_ENABLED=true，env 断言正源十键在册），回滚锚 nnd.69。
+- 切换脚本现行 `ops-gateways/omniroute/scripts/nnd70_switch.py`。
 
 ## Skill 体系
 
