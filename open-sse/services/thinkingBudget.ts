@@ -561,6 +561,16 @@ export function applyThinkingBudget(
       return setCustomBudget(processed, cfg.customBudget ?? DEFAULT_THINKING_CONFIG.customBudget);
 
     case ThinkingMode.ADAPTIVE:
+      // fork-module(#241 thinkingRespect): a client-sent thinking object (any
+      // shape — disabled / enabled with its own budget) is the client's own
+      // thinking decision, so adaptive must not flip it. Return the original
+      // body — not the normalized copy: normalizeThinkingLevel would overwrite
+      // a coexisting thinking spec from a level string (and an inherited-key
+      // level corrupts it to budget NaN). Scaling only requests that left
+      // thinking to the gateway keeps AUTO's #19862 philosophy (explicit opt-outs
+      // are never rewritten) consistent across both modes; effort hints keep
+      // their existing exemption.
+      if (hasExplicitThinkingObject(bodyRecord)) return bodyRecord;
       return hasExplicitReasoningEffort(body) ? processed : applyAdaptiveBudget(processed, cfg);
 
     default:
@@ -707,6 +717,17 @@ function setCustomBudget(body: unknown, budget: number) {
   }
 
   return result;
+}
+
+/**
+ * True when the request carries its own thinking spec (body.thinking as a plain
+ * object). Checked on the ORIGINAL body, before normalization, so a level the
+ * normalizer would fold into a thinking object still routes through the effort
+ * exemption instead of this one.
+ */
+function hasExplicitThinkingObject(body: JsonRecord): boolean {
+  const thinking = body.thinking;
+  return thinking !== null && typeof thinking === "object" && !Array.isArray(thinking);
 }
 
 // Inspect original carriers before normalizeThinkingLevel converts discrete levels
