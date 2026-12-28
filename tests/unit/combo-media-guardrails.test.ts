@@ -41,6 +41,31 @@ test("2f over-limit image count fails fast (default 10)", () => {
   assert.ok(v.message.includes("11"));
 });
 
+// fork-module(#236 tooManyImagesSplitHint): the too_many_images tail must stay
+// actionable — ppt-master-style batches have the images AS the deliverable, so
+// "reduce the number of images" gives no way out; the tail must tell the caller
+// to split by the per-request budget instead (#394 note 52237).
+test("2f too_many_images tail tells the caller how to split the work", () => {
+  const parts = Array.from({ length: 11 }, (_, i) => img(i));
+  const v = checkRequestMediaGuardrails(body(parts));
+  assert.ok(v && v.code === "too_many_images");
+  assert.match(
+    v.message,
+    /split the work into multiple requests of at most 10 images each/
+  );
+  assert.ok(!/reduce the number/i.test(v.message));
+});
+
+test("2f split-hint tail echoes the configured budget, not the default", () => {
+  const parts = Array.from({ length: 31 }, (_, i) => img(i));
+  const v = checkRequestMediaGuardrails(body(parts), 30);
+  assert.ok(v && v.code === "too_many_images");
+  assert.match(
+    v.message,
+    /split the work into multiple requests of at most 30 images each/
+  );
+});
+
 test("2f exactly at the limit passes", () => {
   const parts = Array.from({ length: 10 }, (_, i) => img(i));
   assert.equal(checkRequestMediaGuardrails(body(parts)), null);
