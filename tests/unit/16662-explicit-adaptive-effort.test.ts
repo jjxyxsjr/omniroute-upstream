@@ -214,7 +214,7 @@ test("adaptive honors explicit native Claude effort without reallocating its bud
   assert.deepEqual(body, before);
 });
 
-test("adaptive scales native numeric budgets when no discrete effort was requested", () => {
+test("adaptive keeps native numeric budgets when no discrete effort was requested", () => {
   const result = applyThinkingBudget(
     {
       ...request(true),
@@ -223,7 +223,7 @@ test("adaptive scales native numeric budgets when no discrete effort was request
     },
     { mode: ThinkingMode.ADAPTIVE, effortLevel: "high" }
   );
-  assert.ok(result.thinking.budget_tokens > 1024);
+  assert.deepEqual(result.thinking, { type: "enabled", budget_tokens: 1024 });
 });
 
 for (const scenario of [
@@ -288,7 +288,9 @@ for (const scenario of [
   { name: "inherited constructor key", hint: { thinkingLevel: "constructor" } },
   { name: "inherited prototype key", hint: { thinkingLevel: "__proto__" } },
 ]) {
-  test(`malformed native ${scenario.name} does not bypass automatic allocation`, () => {
+  // #427: the explicit thinking object itself is the client's decision — a
+  // malformed effort hint cannot strip its protection, only fail to add more.
+  test(`malformed native ${scenario.name} does not un-protect an explicit thinking object`, () => {
     const result = applyThinkingBudget(
       {
         ...request(true),
@@ -298,7 +300,6 @@ for (const scenario of [
       },
       { mode: ThinkingMode.ADAPTIVE, effortLevel: "high" }
     );
-    assert.ok(Number.isFinite(result.thinking.budget_tokens));
-    assert.ok(result.thinking.budget_tokens > 1024);
+    assert.deepEqual(result.thinking, { type: "enabled", budget_tokens: 1024 });
   });
 }

@@ -264,12 +264,14 @@ test("ADAPTIVE: Opus 4.7 budget capped within Anthropic-allowed range", () => {
 
 // ─── ADAPTIVE Mode ──────────────────────────────────────────────────────────
 
+// #427: the scaling scenarios drop the client thinking object — an explicit one
+// is the client's own decision and adaptive keeps it verbatim (see
+// thinking-adaptive-respects-explicit-object-427.test.ts).
 test("ADAPTIVE: simple request gets base budget", () => {
   setThinkingBudgetConfig({ mode: ThinkingMode.ADAPTIVE, effortLevel: "medium" });
   const body = {
     model: "claude-sonnet-4-20250514",
     messages: [{ role: "user", content: "hello" }],
-    thinking: { type: "enabled", budget_tokens: 8192 },
   };
   const result = applyThinkingBudget(body);
   assert.equal(result.thinking.budget_tokens, EFFORT_BUDGETS.medium);
@@ -287,11 +289,22 @@ test("ADAPTIVE: complex request (many messages + tools) gets higher budget", () 
     model: "claude-sonnet-4-20250514",
     messages,
     tools,
-    thinking: { type: "enabled", budget_tokens: 1000 },
   };
   const result = applyThinkingBudget(body);
   // multiplier = 1.0 + 0.5 (msgs>10) + 0.5 (tools>3) + 0.3 (lastMsg>2000) = 2.3
   assert.ok(result.thinking.budget_tokens > EFFORT_BUDGETS.medium);
+  setThinkingBudgetConfig(DEFAULT_THINKING_CONFIG);
+});
+
+test("ADAPTIVE: client thinking object is kept verbatim (no rescale)", () => {
+  setThinkingBudgetConfig({ mode: ThinkingMode.ADAPTIVE, effortLevel: "medium" });
+  const body = {
+    model: "claude-sonnet-4-20250514",
+    messages: [{ role: "user", content: "hello" }],
+    thinking: { type: "enabled", budget_tokens: 8192 },
+  };
+  const result = applyThinkingBudget(body);
+  assert.deepEqual(result.thinking, { type: "enabled", budget_tokens: 8192 });
   setThinkingBudgetConfig(DEFAULT_THINKING_CONFIG);
 });
 
