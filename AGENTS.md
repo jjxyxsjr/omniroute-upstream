@@ -8,8 +8,8 @@
 
 ## 生产线
 
-- 生产 VPS 172.16.90.229，容器 `omniroute`，端口 20128。现役版本以 `docker ps` 实测为准——现役 **nnd.71**（＝上游 v3.8.57 增量 83 提交＋#235 退役（上游 #24231 吸收）＋#240 reset-aware 粘性尊重模型牌组，2026-12-28 20:54 晚间窗上线 READY 73s·操作员 15:4x 原话「切」（条件式预放：八门全绿即切，已达成）＋19:4x 令提前开工「我们就提前开始吧…今天晚上的时间就很足够来开发」；随车 env OMNIROUTE_GLM53_FLASH_CACHE_MARKERS=1（#238 闸续开）＋OMNIROUTE_CALL_LOG_FULL_RETENTION_DAYS=0＝app 线全量 I/O 工件永久层＋UPSTREAM_RESET_LOCKOUT_GUARD_ENABLED=true，env 断言正源十键在册；切后四组合临时开关 disableSessionStickiness 已还原为删除（#240 正式补丁在产，GLM 内部账号粘性恢复），回滚锚 nnd.70）。
-- 切换脚本现行 `ops-gateways/omniroute/scripts/nnd71_switch.py`。
+- 生产 VPS 172.16.90.229，容器 `omniroute`，端口 20128。现役版本以 `docker ps` 实测为准——现役 **nnd.72**（＝#241 thinking 透传尊重客户端显式 thinking 对象＋#429 combo 安全地板拆双轨（nnd.23 启动预算不再强杀在途·504 首字死线方向），2026-12-28 22:09 晚间窗上线 READY 19s·主会话加速令（21:3x）＋操作员晚间窗预放在案；随车 env OMNIROUTE_GLM53_FLASH_CACHE_MARKERS=1（#238 闸续开）＋OMNIROUTE_CALL_LOG_FULL_RETENTION_DAYS=0＝app 线全量 I/O 工件永久层＋UPSTREAM_RESET_LOCKOUT_GUARD_ENABLED=true，env 断言正源十键在册；#240 粘性在产（nnd.71 起，无临时开关），回滚锚 nnd.71）。
+- 切换脚本现行 `ops-gateways/omniroute/scripts/nnd72_switch.py`。
 
 ## Skill 体系
 
