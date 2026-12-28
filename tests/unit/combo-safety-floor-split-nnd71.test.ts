@@ -42,6 +42,15 @@ const { handleComboChat } = await import("../../open-sse/services/combo.ts");
 const { createComboContext } = await import("../../open-sse/services/combo/context.ts");
 const { phaseComboSetup } = await import("../../open-sse/services/combo/comboSetup.ts");
 const { clearAllModelLockouts } = await import("../../open-sse/services/accountFallback.ts");
+const { dispatchWithCooldownRetry } = await import(
+  "../../open-sse/services/combo/comboAttemptLoop.ts"
+);
+import type {
+  AttemptLoopDeps,
+  AttemptLoopState,
+  GateDecision,
+} from "../../open-sse/services/combo/attemptLoopTypes.ts";
+import type { ResolvedComboTarget } from "../../open-sse/services/combo/types.ts";
 
 function silentLog() {
   return { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
@@ -189,4 +198,119 @@ test.after(() => {
   } catch {
     /* best effort */
   }
+});
+
+// ── behavioral red proof (#429 review 必改 1) ──────────────────────────────
+// A healthy target that lands AFTER the rotation budget must survive the
+// LETHAL timer: extra={comboTimeoutMs:300, comboSafetyTimeoutMs:600000}, the
+// single target settles at 400ms with 200. Baseline (lethal rides
+// comboTimeoutMs=300) cuts the request at 300ms → 504 (this test red); patch
+// tree lets it land → 200 (green). Encodes #429 判据 4 (>budget legitimate
+// generation is not killed) at behavior level, per the combo-zero-dispatch-
+// deadline-18998 hand-rolled-extra precedent.
+function loopTarget(modelStr: string): ResolvedComboTarget {
+  return {
+    kind: "model",
+    stepId: `step-${modelStr}`,
+    executionKey: `key-${modelStr}`,
+    modelStr,
+    provider: modelStr.split("/")[0],
+    providerId: null,
+    connectionId: null,
+    weight: 1,
+    label: null,
+  };
+}
+
+function okJson() {
+  return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+test("behavioral: a 400ms healthy target survives a 300ms rotation budget", async () => {
+  const state: AttemptLoopState = {
+    orderedTargets: [loopTarget("openai/alpha")],
+    fallbackCount: 0,
+    recordedAttempts: 0,
+    comboErrors: [],
+    lastError: null,
+    lastStatus: null,
+    earliestRetryAfter: null,
+    comboExpired: false,
+    exhaustedProviders: new Set<string>(),
+    exhaustedConnections: new Set<string>(),
+    transientRateLimitedProviders: new Set<string>(),
+    abortControllers: new Map(),
+    dispatchedTargets: new Set<string>(),
+    targetFailureTrust: new Map(),
+    comboAttemptOrder: [],
+    skippedForCircuitOpen: false,
+    earliestCircuitOpenRetryMs: 0,
+    globalAttempts: 0,
+    observedFailure: false,
+    allObservedFailuresQuota: true,
+    requestScopedRejectedModelKeys: new Set<string>(),
+    observeFailure() {},
+  };
+  const deps: AttemptLoopDeps = {
+    strategy: "priority",
+    combo: { name: "safety-floor-behavioral", models: [] },
+    config: {},
+    log: silentLog() as never,
+    settings: null,
+    resilienceSettings: {
+      providerCooldown: { enabled: false },
+      comboCooldownWait: { enabled: false, maxWaitMs: 0, maxAttempts: 0, budgetMs: 0 },
+    } as AttemptLoopDeps["resilienceSettings"],
+    sticky: { targets: [], messageHash: null, stuck: false },
+    effectiveSessionId: null,
+    preScreenMap: new Map(),
+    quotaCutoffResetWindowConfig: {} as AttemptLoopDeps["quotaCutoffResetWindowConfig"],
+    maxRetries: 0,
+    traceInvocationId: `inv-safety-floor-behavioral-${Date.now()}`,
+    clientRequestedStream: false,
+    handleSingleModelWithTimeout: async () => okJson(),
+    isModelAvailable: async () => true,
+    body: { messages: [{ role: "user", content: "hi" }] },
+    startTime: Date.now(),
+    releaseStickyPinOnFailure() {},
+    clearStaleLKGP() {},
+  };
+  const started = Date.now();
+  const res = await dispatchWithCooldownRetry({
+    state,
+    deps,
+    extra: {
+      maxSetRetries: 0,
+      setRetryDelayMs: 0,
+      comboTimeoutMs: 300,
+      comboSafetyTimeoutMs: 600_000,
+      comboStartTime: Date.now(),
+      comboCooldownWaitEnabled: false,
+      comboCooldownAttempt: { current: 0 },
+      comboCooldownBudgetLeftMs: { current: 0 },
+      evaluateGates: async (gate: {
+        index: number;
+        state: AttemptLoopState;
+      }): Promise<GateDecision> => ({
+        kind: "proceed",
+        targetForAttempt: gate.state.orderedTargets[gate.index],
+        profile: null,
+        protectedPriorityTarget: false,
+      }),
+      executeAttempt: async () => {
+        await new Promise((r) => setTimeout(r, 400));
+        return { ok: true, response: okJson() };
+      },
+      compatRejectedTargets: [],
+    },
+  });
+  assert.equal(
+    res.status,
+    200,
+    `the 400ms healthy target must land (lethal timer is comboSafetyTimeoutMs=600s, not comboTimeoutMs=300); got ${res.status}: ${(await res.text()).slice(0, 160)}`
+  );
+  assert.ok(Date.now() - started >= 400, "the target must run to completion, not be cut at 300ms");
 });
