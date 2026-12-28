@@ -21,6 +21,7 @@ import { applyComboAgentMiddleware } from "../comboAgentMiddleware.ts";
 import { resolveComboSetupConfig, resolveComboTargetTimeoutMsForCombo } from "../comboConfig.ts";
 import { resolveResilienceSettings } from "../../../src/lib/resilience/settings";
 import { FETCH_TIMEOUT_MS } from "../../config/constants.ts";
+import { COMBO_LOOP_SAFETY_TIMEOUT_MS } from "./comboPredicates.ts";
 import { deriveComboSessionKey } from "./autoStrategy.ts";
 import type { ComboContext } from "./context.ts";
 import { resolveComboStartupBudgetMs } from "./comboPredicates.ts";
@@ -39,6 +40,7 @@ export interface ComboSetup {
   config: ReturnType<typeof resolveComboSetupConfig>;
   comboTargetTimeoutMs: number;
   comboTimeoutMs: number;
+  comboSafetyTimeoutMs: number;
   reasoningTokenBufferEnabled: boolean;
 }
 
@@ -136,7 +138,23 @@ export function phaseComboSetup(ctx: ComboContext): ComboSetup {
   );
   // nnd.23 ①: wake the dormant rotation cutoff with the startup-budget
   // default (per-combo config still wins; see comboPredicates).
-  const comboTimeoutMs = config.comboTimeoutMs || resolveComboStartupBudgetMs();
+  // #429 (504 first-byte, 12-28): the nnd.23 docstring promised the default
+  // wake-up never arms the LETHAL loop-safety timer ("the safety floor stays at
+  // COMBO_LOOP_SAFETY_TIMEOUT_MS via Math.max — in-flight attempts are
+  // untouched"), but the resolved value flowed into the single comboTimeoutMs
+  // field whose force-terminate timer treats any positive value as lethal. A
+  // target stuck in a pre-first-byte executor wait (12-28: 20 member 504s, all
+  // exactly 240s, 0/24 targets attempted) was killed by the startup budget
+  // before any fallback lane could be tried. Split the roles: comboTimeoutMs
+  // stays the rotation cutoff (default wake-up included); the lethal safety
+  // timer uses the explicit operator value only, else the 10-min floor — same
+  // shape roundRobinCombo's G4 safety already has.
+  const explicitComboTimeoutMs = config.comboTimeoutMs || 0;
+  const comboTimeoutMs = explicitComboTimeoutMs || resolveComboStartupBudgetMs();
+  // fork-module(#429 comboSafetyFloorSplit): explicit budget is lethal; the default
+  // floors at COMBO_LOOP_SAFETY_TIMEOUT_MS (round-robin G4 parity).
+  const comboSafetyTimeoutMs =
+    explicitComboTimeoutMs > 0 ? explicitComboTimeoutMs : COMBO_LOOP_SAFETY_TIMEOUT_MS;
   const reasoningTokenBufferEnabled = config.reasoningTokenBufferEnabled !== false;
 
   return {
@@ -152,6 +170,7 @@ export function phaseComboSetup(ctx: ComboContext): ComboSetup {
     config,
     comboTargetTimeoutMs,
     comboTimeoutMs,
+    comboSafetyTimeoutMs,
     reasoningTokenBufferEnabled,
   };
 }

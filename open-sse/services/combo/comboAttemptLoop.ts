@@ -207,6 +207,14 @@ export type DispatchWithCooldownRetryExtra = {
   maxSetRetries: number;
   setRetryDelayMs: number;
   comboTimeoutMs: number;
+  /**
+   * #429 (504 first-byte, 12-28): the LETHAL loop-safety budget — an explicit
+   * operator comboTimeoutMs, or the 10-min blunt floor when the combo rides the
+   * nnd.23 startup-budget default. Optional for backwards compatibility: when
+   * absent the safety timer falls back to today's behavior (comboTimeoutMs,
+   * then COMBO_LOOP_SAFETY_TIMEOUT_MS), which is exactly upstream semantics.
+   */
+  comboSafetyTimeoutMs?: number;
   comboStartTime: number;
   comboCooldownWaitEnabled: boolean;
   comboCooldownAttempt: { current: number };
@@ -340,12 +348,26 @@ export async function dispatchWithCooldownRetry(opts: {
       // returns the aggregated 504.
       // comboTimeoutMs is a wall-clock budget from comboStartTime, like every other deadline
       // check here, so a set retry or cooldown re-dispatch only gets what is left of it.
+      // #429 (504 first-byte, 12-28): the timer above is LETHAL (force-terminates
+      // in-flight work), so it must follow the explicit operator budget only —
+      // extra.comboSafetyTimeoutMs. The nnd.23 startup-budget default that rides
+      // in extra.comboTimeoutMs is a ROTATION cutoff (the comboExpired checks);
+      // feeding it here too made every hung startup phase die at 240s with
+      // "0 targets attempted" instead of failing over via the per-target budget.
+      // Fallback keeps byte-identical upstream semantics for callers that don't
+      // pass the field.
+      // fork-module(#429 comboSafetyFloorSplit): lethal timer follows the explicit
+      // budget only; the nnd.23 startup default stays a rotation cutoff.
       const loopSafetyMs =
-        extra.comboTimeoutMs > 0 ? extra.comboTimeoutMs : COMBO_LOOP_SAFETY_TIMEOUT_MS;
-      const loopSafetyDelayMs =
-        extra.comboTimeoutMs > 0
-          ? Math.max(1, extra.comboStartTime + extra.comboTimeoutMs - Date.now())
-          : COMBO_LOOP_SAFETY_TIMEOUT_MS;
+        typeof extra.comboSafetyTimeoutMs === "number" && extra.comboSafetyTimeoutMs > 0
+          ? extra.comboSafetyTimeoutMs
+          : extra.comboTimeoutMs > 0
+            ? extra.comboTimeoutMs
+            : COMBO_LOOP_SAFETY_TIMEOUT_MS;
+      const loopSafetyDelayMs = Math.max(
+        1,
+        extra.comboStartTime + loopSafetyMs - Date.now()
+      );
       let loopSafetyFired = false;
       let loopSafetyTimer: ReturnType<typeof setTimeout> | null = null;
       const loopSafetyPromise = new Promise<Response>((resolve) => {

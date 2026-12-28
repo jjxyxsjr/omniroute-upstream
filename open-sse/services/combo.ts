@@ -953,6 +953,7 @@ async function handleComboChatInner({
     // fell back to the 10-min blunt cut (deep-hunt P0-2). Take the
     // setup-resolved value instead of recomputing.
     comboTimeoutMs: resolvedComboTimeoutMs,
+    comboSafetyTimeoutMs: resolvedComboSafetyTimeoutMs,
     reasoningTokenBufferEnabled,
   } = phaseComboSetup(comboCtx);
   body = comboCtx.body;
@@ -1431,6 +1432,9 @@ async function handleComboChatInner({
     // truncation re-slept; loopSafety fell back to the 10-min blunt cut;
     // deep-hunt P0-2).
     const comboTimeoutMs = resolvedComboTimeoutMs;
+    // #429: lethal safety timer value (explicit combo budget, else the 10-min
+    // floor) — kept separate from the rotation cutoff above.
+    const comboSafetyTimeoutMs = resolvedComboSafetyTimeoutMs;
     const comboStartTime = Date.now();
 
     const state: AttemptLoopState = {
@@ -1508,6 +1512,7 @@ async function handleComboChatInner({
       maxSetRetries,
       setRetryDelayMs,
       comboTimeoutMs,
+      comboSafetyTimeoutMs,
       comboStartTime,
       comboCooldownWaitEnabled,
       comboCooldownAttempt,
