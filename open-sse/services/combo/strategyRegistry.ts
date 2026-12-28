@@ -63,7 +63,8 @@ export interface StrategyTraits {
   /**
    * The strategy chooses the model for this turn — a deck that promises consecutive requests
    * different models, or a quota rank that is the operator's fallback ladder. A session pin
-   * must not undo that choice, so it may only reorder accounts inside the chosen model.
+   * must not undo that choice, so it may only reorder accounts inside the chosen model, except
+   * while a quota rank still keeps the pinned model within the strategy's leading tie band.
    */
   stickinessRespectsModelDeck: boolean;
   /** Parallel provider-profile / availability pre-screen before the attempt loop. */
@@ -170,9 +171,10 @@ const STRATEGY_TRAIT_OVERRIDES: Record<AnyRoutingStrategyValue, StrategyTraitOve
     ordering: "reset-aware",
     promptCacheAffinityScope: "model",
     // The rank is a model choice too. A session that rode out a quota exhaustion on the
-    // fallback is pinned to a fallback account; once the ranked model recovers, that pin
-    // must not keep the session on the fallback. It still chooses the account inside the
-    // ranked model.
+    // fallback is pinned to a fallback account; once the ranked model recovers beyond the
+    // tie band, that pin must not keep the session on the fallback. While the served model
+    // is still within the leading tie band the pin stays on that model; otherwise it may
+    // only reorder accounts inside the ranked model.
     stickinessRespectsModelDeck: true,
   },
   "reset-window": { ordering: "reset-window", promptCacheAffinityScope: "model" },

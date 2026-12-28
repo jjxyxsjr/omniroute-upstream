@@ -757,6 +757,22 @@ export async function preScreenTargets(
   return map;
 }
 
+// The leading tie band travels beside the returned list (only session stickiness needs
+// it), keeping the ordering signature a plain target list.
+const resetAwareTieBandModels = new WeakMap<ResolvedComboTarget[], ReadonlySet<string>>();
+
+/**
+ * Models whose targets scored within the reset-aware tie band of the leader in this
+ * ordering (the leading group `rotateLeadingTies` rotates). A session pin on one of
+ * these models stays on its served model through the rotation; a model ranked below
+ * the band yields to the leader.
+ */
+export function getResetAwareTieBandModels(
+  orderedTargets: ResolvedComboTarget[]
+): ReadonlySet<string> | null {
+  return resetAwareTieBandModels.get(orderedTargets) ?? null;
+}
+
 export async function orderTargetsByResetAwareQuota(
   targets: ResolvedComboTarget[],
   comboName: string,
@@ -796,9 +812,16 @@ export async function orderTargetsByResetAwareQuota(
 
   const bestScore = scoredTargets[0]?.score ?? 0;
   const tiedTargets = scoredTargets.filter((entry) => bestScore - entry.score <= config.tieBand);
-  return rotateLeadingTies(scoredTargets, tiedTargets, `reset-aware:${comboName}`).map(
-    (entry) => entry.target
+  const orderedTargets = rotateLeadingTies(
+    scoredTargets,
+    tiedTargets,
+    `reset-aware:${comboName}`
+  ).map((entry) => entry.target);
+  resetAwareTieBandModels.set(
+    orderedTargets,
+    new Set(tiedTargets.map((entry) => entry.target.modelStr))
   );
+  return orderedTargets;
 }
 
 export async function orderTargetsByResetWindow(

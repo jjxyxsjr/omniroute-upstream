@@ -581,6 +581,12 @@ export interface ApplyStickinessOptions {
    */
   respectModelDeck?: boolean;
   /**
+   * Models still within the strategy's leading tie band (quota-scored strategies). With
+   * `respectModelDeck`, a pin on one of these models stays on its served model through the
+   * leading-tie rotation; a pin on a model ranked below the band yields to the current leader.
+   */
+  leadingTiedModels?: ReadonlySet<string> | null;
+  /**
    * Caller scope (API key id). A first-message fingerprint is shared by anyone whose opening text
    * matches, so folding the caller in keeps one key from reading or extending another's pin.
    */
@@ -800,8 +806,13 @@ export async function applySessionStickiness(
     const existing = loadLiveBinding(messageHash, namespace);
     if (!existing) return keep(messageHash);
 
+    const pinnedModelInTieBand =
+      typeof existing.modelStr === "string" &&
+      options?.leadingTiedModels?.has(existing.modelStr) === true;
     const pin = options?.respectModelDeck
-      ? pinForChosenModel(orderedTargets[0], existing)
+      ? pinnedModelInTieBand
+        ? existing
+        : pinForChosenModel(orderedTargets[0], existing)
       : existing;
     if (!pin) return keep(messageHash);
 

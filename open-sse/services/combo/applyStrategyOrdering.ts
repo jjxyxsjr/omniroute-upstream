@@ -16,6 +16,7 @@ import {
   orderTargetsByResetAwareQuota,
   orderTargetsByResetWindow,
   orderTargetsByExpiryFirst,
+  getResetAwareTieBandModels,
 } from "./quotaStrategies.ts";
 import {
   orderTargetsByPowerOfTwoChoices,
@@ -40,6 +41,12 @@ import type { ComboLike, ComboLogger, ResolvedComboTarget } from "./types.ts";
 export interface ApplyStrategyOrderingResult {
   orderedTargets: ResolvedComboTarget[];
   quotaShareRelease: (() => void) | null;
+  /**
+   * Models whose targets are still within the strategy's leading tie band (quota-scored
+   * strategies only). Session stickiness may keep a pin on one of these models instead
+   * of following the leading-tie rotation to the current first target.
+   */
+  leadingTiedModels?: ReadonlySet<string> | null;
 }
 
 export interface ApplyStrategyOrderingDeps {
@@ -310,7 +317,11 @@ const STRATEGY_ORDERERS: Record<
       exclusions
     );
     log.info("COMBO", `Reset-aware ordering: ${describeFirstTarget(nextTargets)} first`);
-    return orderedOnly(nextTargets);
+    return {
+      orderedTargets: nextTargets,
+      quotaShareRelease: null,
+      leadingTiedModels: getResetAwareTieBandModels(nextTargets),
+    };
   },
   "reset-window": async (
     orderedTargets,

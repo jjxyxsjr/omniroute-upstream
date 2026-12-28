@@ -10,7 +10,8 @@
  * to the paid model with no failed attempt and no reorder in the log.
  *
  * The pipeline reads `stickinessRespectsModelDeck` from the strategy registry, so for this
- * strategy the pin may only reorder accounts inside the model the strategy ranked first.
+ * strategy the pin may only reorder accounts inside the model the strategy ranked first, or
+ * stay on the served model while that model is still within the leading tie band.
  */
 import test from "node:test";
 import assert from "node:assert/strict";

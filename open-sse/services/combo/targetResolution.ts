@@ -509,6 +509,7 @@ async function orderByStrategy(
       quotaShareRelease: (() => void) | null;
       stickyOverride?: ApplyStickinessResult;
       candidateToken?: number;
+      leadingTiedModels?: ReadonlySet<string> | null;
     }
 > {
   const { strategy, body, combo, settings, config, log } = deps;
@@ -548,7 +549,7 @@ async function orderByStrategy(
       stickyOverride: result.sticky,
     };
   }
-  const { orderedTargets, quotaShareRelease } = await applyStrategyOrdering(
+  const { orderedTargets, quotaShareRelease, leadingTiedModels } = await applyStrategyOrdering(
     strategy,
     initialOrderedTargets,
     {
@@ -561,7 +562,7 @@ async function orderByStrategy(
       exclusions,
     }
   );
-  return { orderedTargets, autoUsedExplicitRouter: false, quotaShareRelease };
+  return { orderedTargets, autoUsedExplicitRouter: false, quotaShareRelease, leadingTiedModels };
 }
 
 function preserveJevOrder(
@@ -652,7 +653,8 @@ async function resolveContinuitySticky(
   deps: ResolveComboTargetPipelineDeps,
   initialOrderedTargets: ResolvedComboTarget[],
   disableSessionStickiness: boolean,
-  stickyOverride: ApplyStickinessResult | undefined
+  stickyOverride: ApplyStickinessResult | undefined,
+  leadingTiedModels?: ReadonlySet<string> | null
 ): Promise<ApplyStickinessResult> {
   if (stickyOverride) return stickyOverride;
   if (disableSessionStickiness) {
@@ -671,6 +673,7 @@ async function resolveContinuitySticky(
     {
       respectDeclaredOrder: getStrategyTraits(deps.strategy).stickinessRespectsDeclaredOrder,
       respectModelDeck: getStrategyTraits(deps.strategy).stickinessRespectsModelDeck,
+      leadingTiedModels: leadingTiedModels ?? null,
       callerScope: deps.relayOptions?.apiKeyId ?? null,
       // Scope the pin to one conversation: independent sessions that open with the
       // same message must not share a binding (content-derived keys fall back to
@@ -702,7 +705,8 @@ async function applyContinuityFilters(
   deps: ResolveComboTargetPipelineDeps,
   initialOrderedTargets: ResolvedComboTarget[],
   stickyOverride?: ApplyStickinessResult,
-  isReserveTarget?: CompatFilterOptions["isReserveTarget"]
+  isReserveTarget?: CompatFilterOptions["isReserveTarget"],
+  leadingTiedModels?: ReadonlySet<string> | null
 ): Promise<
   | {
       orderedTargets: ResolvedComboTarget[];
@@ -744,7 +748,8 @@ async function applyContinuityFilters(
     deps,
     initialOrderedTargets,
     disableSessionStickiness,
-    stickyOverride
+    stickyOverride,
+    leadingTiedModels
   );
   let orderedTargets = jevOwnsOrder ? initialOrderedTargets : sticky.targets;
   if (!cacheStrategyAffinityApplied && !jevOwnsOrder) {
@@ -1108,7 +1113,8 @@ export async function resolveComboTargetPipeline(
     deps,
     ordering.orderedTargets,
     ordering.stickyOverride,
-    createZeroWeightReserveCheck(weightedResolution, getWeightedStepKeyForTarget)
+    createZeroWeightReserveCheck(weightedResolution, getWeightedStepKeyForTarget),
+    ordering.leadingTiedModels
   );
   if ("earlyResponse" in continuity) {
     // #11371: selection already reserved the winner's in-flight slot; a hard
