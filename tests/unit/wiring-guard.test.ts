@@ -414,11 +414,12 @@ const FORK_HOOKS: ReadonlyArray<{ id: number; slug: string; host: string; min?: 
   // callLogArtifacts.ts 属于 Node 原生加载闭包（artifact worker／CLI 诊断）：它的每个运行时 import 目标
   // 都必须在 scripts/ci/native-worker-v8-layout.mjs 的 nativeSources 里，且只能用可擦除语法。
   { id: 91, slug: "messagesTail", host: "../../scripts/ci/native-worker-v8-layout.mjs" },
-  // open-sse/services/combo/comboAttemptLoop.ts：#89 受阻池闸门（import＋钩子两处）/ #191 兜底出口 B / #4 留痕日志 ×2
+  // open-sse/services/combo/comboAttemptLoop.ts：#89 受阻池闸门（import＋钩子两处）/ #191 兜底出口 B / #4 留痕日志 ×2 / #429 致死地板
   { id: 89, slug: "poolParkExit", host: H.loop, min: 2 },
   { id: 89, slug: "blockedPoolStatus", host: H.loop },
   { id: 191, slug: "lastResortExit", host: H.loop, min: 2 },
   { id: 4, slug: "noCandidateWarn", host: H.loop, min: 2 },
+  { id: 429, slug: "comboSafetyFloorSplit", host: H.loop },
   // open-sse/executors/glm.ts：Claude 门 / 有界派发 / 就绪判定
   { id: 39, slug: "glmBoundedDispatch", host: H.glm, min: 3 },
   { id: 39, slug: "glmFastFail", host: H.glm },

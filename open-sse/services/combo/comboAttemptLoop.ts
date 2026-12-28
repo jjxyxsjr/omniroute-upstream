@@ -356,7 +356,7 @@ export async function dispatchWithCooldownRetry(opts: {
       // "0 targets attempted" instead of failing over via the per-target budget.
       // Fallback keeps byte-identical upstream semantics for callers that don't
       // pass the field.
-      // fork-module(#429 comboSafetyFloorSplit): lethal timer follows the explicit
+      // fork-hook(#429 comboSafetyFloorSplit): lethal timer follows the explicit
       // budget only; the nnd.23 startup default stays a rotation cutoff.
       const loopSafetyMs =
         typeof extra.comboSafetyTimeoutMs === "number" && extra.comboSafetyTimeoutMs > 0
