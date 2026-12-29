@@ -125,8 +125,11 @@ async function discoverAuggieModels(timeoutMs: number, generation: number): Prom
     return;
   }
   const child = spawn(bin, ["model", "list"], buildAuggieSpawnOptions(["ignore", "pipe", "pipe"]));
+  // fork-module(#434 typecheckStock): "pipe" stdio in the spawn options above makes stdout/
+  // stdin non-null on the returned ChildProcess — assert the invariant at each use.
+  const stdout = child.stdout!;
   const fragments: string[] = [];
-  child.stdout.on("data", (d: Buffer) => fragments.push(d.toString("utf8")));
+  stdout.on("data", (d: Buffer) => fragments.push(d.toString("utf8")));
   const timer = setTimeout(() => {
     if (!child.killed) child.kill("SIGKILL");
     settle(new Set());
@@ -516,6 +519,9 @@ export class AuggieExecutor extends BaseExecutor {
       buildAuggieArgs(model),
       buildAuggieSpawnOptions(["pipe", "pipe", "pipe"])
     );
+    // fork-module(#434 typecheckStock): "pipe" stdio makes stdin non-null — assert the
+    // invariant once for the EPIPE wiring below.
+    const stdin = child.stdin!;
     // EPIPE from a fast-exiting CLI arrives ASYNCHRONOUSLY as an 'error' event on
     // stdin (not a sync throw), so the try/catch below cannot swallow it — without
     // this handler the unhandled stream error crashes the process instead of
@@ -638,10 +644,10 @@ export class AuggieExecutor extends BaseExecutor {
 
         // Async EPIPE lands as an 'error' event on stdin, not a sync throw (see
         // spawnAuggie) — handle it so a fast-exiting CLI can't crash the stream.
-        child.stdin.on("error", () => {});
+        stdin.on("error", () => {});
         try {
-          child.stdin.write(promptText);
-          child.stdin.end();
+          stdin.write(promptText);
+          stdin.end();
         } catch {
           /* ignore — error/close handlers below surface failures */
         }

@@ -1,3 +1,5 @@
+// fork-module(#434 typecheckStock): translators are registered with loosely-typed chunks
+// (parsed SSE payloads); spell the params unknown so hub callers can pipe any record in.
 type RequestTranslator = (
   model: string,
   body: Record<string, unknown>,
@@ -6,7 +8,7 @@ type RequestTranslator = (
 ) => unknown;
 
 type ResponseTranslator = (
-  chunk: Record<string, unknown>,
+  chunk: any,
   state: Record<string, unknown>
 ) => unknown;
 

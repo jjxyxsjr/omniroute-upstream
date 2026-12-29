@@ -1068,17 +1068,22 @@ async function handleAudioSpeech({
       `No speech provider found for model "${body.model}". Use format provider/model. Available: azure-speech, openai, hyperbolic, deepgram, nvidia, elevenlabs, huggingface, inworld, cartesia, fishaudio, playht, kie, aws-polly, xiaomi-mimo, gtts, coqui, tortoise, qwen, vercel-ai-gateway`
     );
   }
+  // fork-module(#434 typecheckStock): the 400s above prove model text exists on both paths
+  // (route-injected pair or body.model parse) — assert so dispatches below take string.
+  const speechModelId = (modelId ?? body.model) as string;
 
   // Skip credential check for local providers (authType: "none") and for UC TTS,
   // whose durable Clerk credential lives in providerSpecificData (no apiKey token).
-  // fork-module(#434 typecheckStock): snapshot — providerConfig/format reads inside the try
-  // block can't keep the `!token` guard's narrowing on a `string | null | undefined` let.
+  // fork-module(#434 typecheckStock): the `=== null` guard below narrows; the two
+  // strict-token TTS dispatches inside the try read `strictToken` (a fresh const the
+  // control-flow analysis keeps narrowed where the reusable `token` binding loses it).
   const token =
     providerConfig.authType === "none" ? null : credentials?.apiKey || credentials?.accessToken;
-  const requiredToken: string | null = token ?? null;
-  if (providerConfig.authType !== "none" && providerConfig.format !== "uc-tts" && !requiredToken) {
+  const strictToken = token ?? null;
+  if (providerConfig.authType !== "none" && providerConfig.format !== "uc-tts" && strictToken === null) {
     return errorResponse(401, `No credentials for speech provider: ${providerConfig.id}`);
   }
+  const strictTokenValue = strictToken as string;
 
   try {
     // Route to provider-specific handler
@@ -1095,7 +1100,7 @@ async function handleAudioSpeech({
       const result = await handleUcTextToSpeech({
         text: typeof body.input === "string" ? body.input : "",
         voice: typeof body.voice === "string" ? body.voice : undefined,
-        model: modelId,
+        model: speechModelId,
         credentials,
       });
       if (!result.ok || !result.audio) {
@@ -1113,7 +1118,7 @@ async function handleAudioSpeech({
       const { audio, contentType } = await vertexGenerateSpeech(
         credentials as unknown as Parameters<typeof vertexGenerateSpeech>[0],
         {
-          model: modelId,
+          model: speechModelId,
           input: body.input,
           voice: body.voice,
           ...googleSpeechStyleOptions(body),
@@ -1126,7 +1131,7 @@ async function handleAudioSpeech({
     }
     if (providerConfig.format === "gemini-tts") {
       return handleGeminiTtsSpeech(credentials as unknown as Parameters<typeof handleGeminiTtsSpeech>[0], {
-        model: modelId,
+        model: speechModelId,
         text: body.input,
         voice: body.voice,
         ...googleSpeechStyleOptions(body),
@@ -1162,11 +1167,11 @@ async function handleAudioSpeech({
     }
 
     if (providerConfig.format === "cartesia") {
-      return handleCartesiaSpeech(providerConfig, body, modelId, token);
+      return handleCartesiaSpeech(providerConfig, body, speechModelId, token);
     }
 
     if (providerConfig.format === "fishaudio") {
-      return handleFishAudioSpeech(providerConfig, body, modelId, requiredToken); // fork-module(#434 typecheckStock)
+      return handleFishAudioSpeech(providerConfig, body, speechModelId, strictTokenValue); // fork-module(#434 typecheckStock)
     }
 
     if (providerConfig.format === "playht") {
@@ -1174,7 +1179,7 @@ async function handleAudioSpeech({
     }
 
     if (providerConfig.format === "kie-audio") {
-      return handleKieAudioSpeech(providerConfig, body, modelId, token);
+      return handleKieAudioSpeech(providerConfig, body, speechModelId, token);
     }
 
     if (providerConfig.format === "aws-polly") {
@@ -1190,7 +1195,7 @@ async function handleAudioSpeech({
     }
 
     if (providerConfig.format === "dashscope-tts") {
-      return handleDashscopeTtsSpeech(providerConfig, body, modelId, requiredToken, credentials); // fork-module(#434 typecheckStock)
+      return handleDashscopeTtsSpeech(providerConfig, body, speechModelId, strictTokenValue, credentials); // fork-module(#434 typecheckStock)
     }
 
     if (providerConfig.format === "vercel-ai-gateway-speech") {
@@ -1215,7 +1220,7 @@ async function handleAudioSpeech({
       return handleRenderhourSpeech({
         providerConfig,
         body,
-        modelId,
+        modelId: speechModelId,
         credentials: credentials as unknown,
       });
     }
@@ -1226,7 +1231,7 @@ async function handleAudioSpeech({
 
     if (providerConfig.format === "syntx-audio") {
       return handleSyntxSpeech({
-        model: modelId,
+        model: speechModelId,
         body,
         credentials,
       });

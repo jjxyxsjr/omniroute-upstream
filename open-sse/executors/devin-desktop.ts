@@ -932,8 +932,11 @@ export class DevinDesktopExecutor extends BaseExecutor {
           if (!sawEndStream) throw new Error("Devin Desktop Connect stream ended without trailers");
           // fork-module(#434 typecheckStock): snapshot — trailerError reassigned in the read
           // loop, so the if can't keep the narrowing for the field reads below.
-          const trailer = trailerError;
+          const trailer = trailerError as ConnectTrailerError | null;
           if (trailer) {
+            // fork-module(#434 typecheckStock): trailer.code/message — tsc's CFA treats the
+            // closure-only assignments above as never-executed and narrows the snapshot to
+            // never; the as-restores-the-declared-type keeps the guard's meaning unchanged.
             const detail = sanitizeErrorMessage(`${trailer.code}: ${trailer.message}`);
             emitError(`Devin Desktop stream error: ${detail}`);
             return;
@@ -959,7 +962,7 @@ export class DevinDesktopExecutor extends BaseExecutor {
           };
           // fork-module(#434 typecheckStock): `usage` is reassigned inside the read loop above,
           // so flow analysis can't keep the `if` narrowing — snapshot the guard result.
-          const finalUsage = usage;
+          const finalUsage = usage as DevinUsage | null;
           if (finalUsage) {
             finalPayload.usage = {
               prompt_tokens: finalUsage.inputTokens,

@@ -417,8 +417,10 @@ export function translateRequest(
   model,
   body,
   stream = true,
-  credentials = null,
-  provider = null,
+  // fork-module(#434 typecheckStock): default-cast — bare `= null` typed credentials/provider
+  // as null, rejecting the real values every executor passes (they're read as records below).
+  credentials = null as Record<string, any> | null,
+  provider = null as string | null,
   // fork-module(#434 typecheckStock): default-cast — bare `= null` typed the logger as `null`,
   // rejecting the real RequestLogger the chat handler passes (only logOpenAIRequest is read).
   reqLogger = null as { logOpenAIRequest?: (result: unknown) => void } | null,
@@ -1195,7 +1197,9 @@ export function translateResponse(targetFormat, sourceFormat, chunk, state) {
   }
 
   let results = [chunk];
-  let openaiResults = null; // Store OpenAI intermediate results
+  // fork-module(#434 typecheckStock): annotate — assigned the Step-1 array below; bare
+  // `= null` locked the holder to null.
+  let openaiResults: any[] | null = null;
 
   // Claude Code WebSearch bridge, record half. A native Responses upstream (Codex)
   // reports a server-side search as `web_search_call` items + `url_citation`

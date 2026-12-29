@@ -426,7 +426,9 @@ export class TraeExecutor extends BaseExecutor {
     }
     // fork-module(#434 typecheckStock): `errorEvent` is reassigned in the parse loop above,
     // so the `if` can't narrow — snapshot the guard result.
-    const err = errorEvent;
+    // fork-module(#434 typecheckStock): as-restores-declared-type — closure-only assignments
+    // make tsc narrow the snapshot to never (same CFA quirk as devin-desktop's trailer).
+    const err = errorEvent as JsonRecord | null;
     if (err) {
       return {
         response: errResponse(502, `trae ${err.code}: ${err.message}`),
@@ -444,7 +446,7 @@ export class TraeExecutor extends BaseExecutor {
       choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
     };
     // fork-module(#434 typecheckStock): snapshot the guard (usage reassigned in the loop above)
-    const finalUsage = usage;
+    const finalUsage = usage as JsonRecord | null;
     if (finalUsage)
       out.usage = {
         prompt_tokens: finalUsage.prompt_tokens || 0,
