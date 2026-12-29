@@ -1242,7 +1242,8 @@ async function transcribeAudio(
   }
 
   if (providerConfig.format === "grok-stt") {
-    return handleGrokTranscription(providerConfig, file, modelId, credentials, formData);
+    // fork-module(#434 typecheckStock): same absence normalization as the token above.
+    return handleGrokTranscription(providerConfig, file, modelId, credentials ?? null, formData);
   }
 
   if (providerConfig.format === "vertex-gemini") {
@@ -1353,7 +1354,8 @@ async function transcribeAudio(
   try {
     const res = await fetch(providerConfig.baseUrl, {
       method: "POST",
-      headers: { ...buildAuthHeaders(providerConfig, token), "Content-Type": multipartCT },
+      // fork-module(#434 typecheckStock): undefined (no-auth) == null (absent header).
+      headers: { ...buildAuthHeaders(providerConfig, token ?? null), "Content-Type": multipartCT },
       body: multipartBody,
     });
 
