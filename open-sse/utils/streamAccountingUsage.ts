@@ -41,7 +41,9 @@ export function resolveStreamAccountingUsage(input: StreamAccountingInput): Usag
 /** Capture the total before translation or estimation rewrites the provider receipt. */
 export function updateReportedChatTotal(
   payload: unknown,
-  upstreamFormat: string,
+  // fork-module(#434 typecheckStock): callers may not know the wire format; anything
+  // non-OPENAI already takes the graceful `previousTotal` early-out below.
+  upstreamFormat: string | null | undefined,
   previousTotal: number | undefined
 ): number | undefined {
   if (upstreamFormat !== FORMATS.OPENAI) return previousTotal;

@@ -9,6 +9,7 @@ import { applyOpenRouterRouting } from "../services/openRouterRouting.ts";
  */
 
 import { getVideoProvider, parseVideoModel } from "../config/videoRegistry.ts";
+import type { PrepareFalInput } from "../fal/compatibility.ts"; // fork-module(#434 typecheckStock)
 import { kieExecutor } from "../executors/kie.ts";
 import { vertexGenerateVideo } from "../executors/vertexMedia.ts";
 import { handleGoogleFlowVideoGeneration } from "./videoGeneration/googleFlowHandler.ts";
@@ -226,7 +227,7 @@ async function handleVideoGeneration({
   resolvedProvider = null as string | null,
   // #16372 — route-injected media sink (owner + public origin) for auth-gated job results.
   mediaSink = undefined,
-  prepareFalInput = null as ((input: Record<string, any>) => Record<string, any>) | null,
+  prepareFalInput = null as PrepareFalInput | null, // fork-module(#434 typecheckStock): real injected shape
   signal = null as AbortSignal | null,
 }) {
   if (signal?.aborted) return abortedVideoResult();
@@ -238,7 +239,10 @@ async function handleVideoGeneration({
       : body.model;
   }
 
-  if (!provider) {
+  // fork-module(#434 typecheckStock): guard model too — parseModelFromRegistry nulls both
+  // fields together, so reaching the dispatch with a provider but no model was unreachable;
+  // the stronger guard makes that invariant visible to the type checker as well.
+  if (!provider || !model) {
     return {
       success: false,
       status: 400,
@@ -1105,7 +1109,7 @@ async function handleRunwayVideoGeneration({
     }
 
     const deadline = Date.now() + timeoutMs;
-    let lastTask = null;
+    let lastTask: Record<string, any> | null = null; // fork-module(#434 typecheckStock): annotate
 
     while (Date.now() < deadline) {
       const taskResponse = await fetch(

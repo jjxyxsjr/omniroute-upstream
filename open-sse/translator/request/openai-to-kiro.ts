@@ -239,7 +239,7 @@ function convertMessages(messages, tools, model) {
   // resent multi-turn request) we need to know it was NOT promoted, and embed
   // the doc text directly onto it instead of letting it get re-glued onto
   // whatever the newest turn happens to be.
-  let toolDocsCarrier = null;
+  let toolDocsCarrier: Record<string, any> | null = null; // fork-module(#434 typecheckStock): annotate
 
   // Claude and Kimi K3 accept images in Kiro. The other non-Claude models
   // (deepseek, minimax, glm, qwen3-coder-next) answer 400 IMAGE_FORMAT_UNSUPPORTED,
@@ -491,7 +491,7 @@ function convertMessages(messages, tools, model) {
     } else if (role === "assistant") {
       // Extract text content and tool uses
       let textContent = "";
-      let toolUses = [];
+      let toolUses: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate
 
       if (Array.isArray(msg.content)) {
         const textBlocks = msg.content.filter((c) => c.type === "text");
@@ -561,7 +561,7 @@ function convertMessages(messages, tools, model) {
   // assistant/tool turn, synthesize a neutral filler ("...") instead of the
   // literal "Continue", which Kiro can read as a real instruction (#5231).
   if (history.length > 0 && history[history.length - 1].userInputMessage) {
-    currentMessage = history.pop();
+    currentMessage = history.pop() ?? null; // fork-module(#434 typecheckStock): guard checked length
   } else {
     currentMessage = {
       userInputMessage: {
@@ -578,10 +578,13 @@ function convertMessages(messages, tools, model) {
   if (!currentMessage?.userInputMessage?.userInputMessageContext?.tools) {
     const carrier = history.find((item) => item?.userInputMessage?.userInputMessageContext?.tools);
     if (carrier?.userInputMessage?.userInputMessageContext?.tools) {
-      if (!currentMessage.userInputMessage.userInputMessageContext) {
-        currentMessage.userInputMessage.userInputMessageContext = {};
+      // fork-module(#434 typecheckStock): the guard above read currentMessage via ?., but the
+      // synthesized filler branch always leaves it non-null — assert for the narrowings below.
+      const cm = currentMessage!;
+      if (!cm.userInputMessage.userInputMessageContext) {
+        cm.userInputMessage.userInputMessageContext = {};
       }
-      currentMessage.userInputMessage.userInputMessageContext.tools =
+      cm.userInputMessage.userInputMessageContext.tools =
         carrier.userInputMessage.userInputMessageContext.tools;
     }
   }

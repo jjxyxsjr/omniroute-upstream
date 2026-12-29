@@ -6,7 +6,9 @@ type ClaudeDeltaState = {
   accumulatedReasoning?: string;
 };
 
-export function collectClaudeDelta(delta: unknown, state?: ClaudeDeltaState) {
+// fork-module(#434 typecheckStock): callers hold a translate-mode state that is null in
+// passthrough; the body already reads it through `state?.`.
+export function collectClaudeDelta(delta: unknown, state?: ClaudeDeltaState | null) {
   const record =
     delta && typeof delta === "object" && !Array.isArray(delta)
       ? (delta as Record<string, unknown>)

@@ -1,4 +1,5 @@
 import { FORMATS } from "./formats.ts";
+import type { UsageLike } from "../utils/usageTracking.ts"; // fork-module(#434 typecheckStock): initState usage annotation
 import { stripRuleEffortFieldsForChat } from "./helpers/reasoningRuleFields.ts";
 import { mapChatResponseFormatToResponsesText } from "./request/openai-responses/toResponses.ts";
 import {
@@ -1285,13 +1286,17 @@ export function initState(sourceFormat) {
     toolCalls: new Map(),
     finishReason: null,
     finishReasonSent: false,
-    usage: null,
+    // fork-module(#434 typecheckStock): annotate — bare `null` locked `usage` to the null type
+    // forever, so SSE usage accumulation `state.usage = extracted` rejected every real usage.
+    usage: null as UsageLike | null,
     contentBlockIndex: -1,
     // Client thinking intent threaded from the request side. The response
     // translator only relays upstream reasoning (thinking blocks) when the
     // client explicitly opted in — otherwise DeepSeek/GLM reasoning_content
     // would leak into the UI as a thinking block it never asked for.
-    requestedThinking: false,
+    // fork-module(#434 typecheckStock): stream.ts overrides this with the raw request flag,
+    // where "absent" must stay absent (no default coercion) — hence the undefined-able type.
+    requestedThinking: false as boolean | undefined,
   };
 
   // Add openai-responses specific fields
