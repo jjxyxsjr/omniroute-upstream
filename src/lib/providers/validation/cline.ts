@@ -38,6 +38,10 @@ export async function validateClineProvider({
   isLocal = false,
   provider = "cline",
 }: ValidateClineProviderOptions = {}) {
+  // fork-module(#434 typecheckStock): the option accepts null (persisted psd) but the
+  // destructuring default only covers undefined — normalize so the reads below (and the
+  // probe) can't crash on an explicit null.
+  providerSpecificData ??= {};
   // providerSpecificData.baseUrl is `unknown` (persisted JSON) — narrow it before
   // handing it to normalizeBaseUrl(string). A malformed stored value (object, number)
   // must fall back to the registry base URL, not crash the probe (#2463 class).

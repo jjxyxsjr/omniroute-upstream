@@ -623,10 +623,13 @@ export async function processVideoPart(
     const resultCacheKey = resultCacheIdentity
       ? buildVideoResultCacheKey(contentFingerprint, resultCacheIdentity, part)
       : null;
-    const cachedResult = resultCacheKey
+    // fork-module(#434 typecheckStock): a non-null resultCacheKey already implies a live
+    // deps.cache (it is built from the identity guarded by `deps.cache &&` above) — keep
+    // the store in the guard so the safe*CacheEntry calls see the non-null store.
+    const cachedResult = resultCacheKey && deps.cache
       ? safeGetCacheEntry(deps.cache, resultCacheKey, context.log)
       : null;
-    if (cachedResult && isVideoResultCacheEntry(cachedResult)) {
+    if (cachedResult && deps.cache && isVideoResultCacheEntry(cachedResult)) {
       const meta = cachedResult.metadata;
       const matchPolicy =
         resultCacheIdentity && matchesVideoResultCacheIdentity(meta, resultCacheIdentity);
@@ -663,8 +666,11 @@ export async function processVideoPart(
           transcriptCuesApplied: meta.transcriptCuesApplied ?? 0,
         };
       }
-      safeDeleteCacheEntry(deps.cache, resultCacheKey, context.log);
-    } else if (cachedResult) {
+      if (deps.cache) safeDeleteCacheEntry(deps.cache, resultCacheKey, context.log);
+      // fork-module(#434 typecheckStock): cachedResult non-null already implies the key
+      // (it is only built — and only produced an entry — from that key); keep it in the
+      // guard so the key argument narrows to string.
+    } else if (cachedResult && resultCacheKey && deps.cache) {
       safeDeleteCacheEntry(deps.cache, resultCacheKey, context.log);
     }
 
@@ -688,7 +694,7 @@ export async function processVideoPart(
           );
       if (processingSignal.aborted) throw videoBridgeAbortError();
       const resultCacheBytes = Buffer.byteLength(described.description, "utf8");
-      if (resultCacheKey && resultCacheIdentity) {
+      if (resultCacheKey && resultCacheIdentity && deps.cache) {
         safeSetCacheEntry(
           deps.cache,
           resultCacheKey,

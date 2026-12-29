@@ -142,7 +142,10 @@ export async function syncToCloud(
   const { version, bundle } = await buildConfigSyncEnvelope();
   const legacyPayload = toLegacyCloudSyncPayload(bundle);
 
-  let response: Response;
+  // fork-module(#434 typecheckStock): the deadline callback assigns response, so the
+  // bare declaration tripped definite-assignment at every later read; nullable init +
+  // one post-try guard (unreachable — the callback always completes with it set).
+  let response: Response | null = null;
   let rawBody: string;
   try {
     rawBody = await withCloudSyncDeadline(CLOUD_SYNC_TIMEOUT_MS, async (signal) => {
@@ -159,15 +162,20 @@ export async function syncToCloud(
     if (response) throw error;
     return { error: "Cloud sync request failed" };
   }
+  if (!response) return { error: "Cloud sync request failed" };
+  // fork-module(#434 typecheckStock): the checker pins the null init across the closure
+  // assignment (same quirk as the executors' closure-assigned usage vars) and reads
+  // `never` past the guard — restore the declared type.
+  const syncResponse = response as Response;
 
-  if (!response.ok) {
+  if (!syncResponse.ok) {
     const truncated = rawBody.length > 200 ? rawBody.slice(0, 200) + "…" : rawBody;
-    console.log("Cloud sync failed", { status: response.status, body: truncated });
+    console.log("Cloud sync failed", { status: syncResponse.status, body: truncated });
     return { error: "Cloud sync failed" };
   }
 
   // Verify the raw body before trusting any JSON-parsed field.
-  const sigHeader = response.headers.get("X-Cloud-Sig");
+  const sigHeader = syncResponse.headers.get("X-Cloud-Sig");
   if (!verifyCloudSignature(rawBody, sigHeader)) {
     return { error: "Cloud sync signature verification failed" };
   }
