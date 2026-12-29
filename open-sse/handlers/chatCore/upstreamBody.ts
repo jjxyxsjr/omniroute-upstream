@@ -583,7 +583,9 @@ function normalizeAttemptBody(opts: PrepareUpstreamBodyOptions): Body {
       ? (translatedBody.chat_template_kwargs as Body)
       : null;
   const hasExplicitTemplateReasoning =
-    provider?.startsWith("openai-compatible-") &&
+    // fork-module(#434 typecheckStock): `provider?.startsWith(...) && ...` chains to
+    // boolean | undefined (null provider); `=== true` keeps the same truthiness as boolean.
+    provider?.startsWith("openai-compatible-") === true &&
     targetFormat === FORMATS.OPENAI &&
     Array.isArray(translatedBody.messages) &&
     translatedBody.input === undefined &&
@@ -629,10 +631,12 @@ function normalizeAttemptBody(opts: PrepareUpstreamBodyOptions): Body {
     );
   }
   if (provider === "xiaomi-mimo") bodyToSend = normalizeMimoThinking(bodyToSend);
-  if (isOpencodeGoProvider(provider)) bodyToSend = stripBooleanReasoning(bodyToSend);
+  // fork-module(#434 typecheckStock): these registry/predicate lookups take `string`;
+  // an absent provider misses every lookup either way, so coerce to "" (A-team buildUrl style).
+  if (isOpencodeGoProvider(provider ?? "")) bodyToSend = stripBooleanReasoning(bodyToSend);
   const { strippedParams } = stripUnsupportedParams(
     bodyToSend,
-    getUnsupportedParams(provider, modelToCall)
+    getUnsupportedParams(provider ?? "", modelToCall)
   );
   if (strippedParams.length > 0) {
     log?.warn?.(
@@ -659,7 +663,9 @@ function applyAttemptModelModifiers(opts: PrepareUpstreamBodyOptions): Body {
   const withTier = applyModelServiceTier(
     translatedBody,
     modelServiceTier,
-    credentials?.providerSpecificData
+    // fork-module(#434 typecheckStock): the param is `... | undefined` — null (no psd)
+    // and undefined (absent psd) are the same no-op at the tier guard.
+    credentials?.providerSpecificData ?? undefined
   );
   if (getForcedReasoningEffort(credentials)) return withTier;
   return applyModelReasoningEffort(withTier, modelServiceTier.effort, targetFormat);

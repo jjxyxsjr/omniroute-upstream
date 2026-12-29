@@ -424,9 +424,13 @@ export class TraeExecutor extends BaseExecutor {
         transformedBody: body,
       };
     }
-    if (errorEvent) {
+    // fork-module(#434 typecheckStock): both vars are assigned inside the SSE-parse closures,
+    // but the checker keeps the `= null` init narrowing on the late reads — restore the
+    // declared union before guarding (same shape as devin-desktop's usage/trailer reads).
+    const finalErrorEvent = errorEvent as JsonRecord | null;
+    if (finalErrorEvent) {
       return {
-        response: errResponse(502, `trae ${errorEvent.code}: ${errorEvent.message}`),
+        response: errResponse(502, `trae ${finalErrorEvent.code}: ${finalErrorEvent.message}`),
         url: this.base(),
         headers,
         transformedBody: body,
@@ -440,11 +444,12 @@ export class TraeExecutor extends BaseExecutor {
       model,
       choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
     };
-    if (usage)
+    const finalUsage = usage as JsonRecord | null;
+    if (finalUsage)
       out.usage = {
-        prompt_tokens: usage.prompt_tokens || 0,
-        completion_tokens: usage.completion_tokens || 0,
-        total_tokens: usage.total_tokens || 0,
+        prompt_tokens: finalUsage.prompt_tokens || 0,
+        completion_tokens: finalUsage.completion_tokens || 0,
+        total_tokens: finalUsage.total_tokens || 0,
       };
     return {
       response: new Response(JSON.stringify(out), {

@@ -705,7 +705,9 @@ export async function executeProviderRequest(
                         skipUpstreamRetry,
                         accountFailoverAvailable,
                         nonReplayableRequest,
-                        contextEditing: { enabled: contextEditingEnabled },
+                        // fork-module(#434 typecheckStock): the ExecuteInput contract wants
+                        // boolean; the flag is only read truthily downstream, so ?? false.
+                        contextEditing: { enabled: contextEditingEnabled ?? false },
                         correlationId,
                       });
                     }),
@@ -737,7 +739,9 @@ export async function executeProviderRequest(
                         )
                       )
                     : computeNonStreamExecutionExpirationMs(
-                        resolveRequestQueueMaxWaitMs(provider, undefined, attemptConnectionId),
+                        // fork-module(#434 typecheckStock): same null→undefined coercion
+                        // as the attemptConnectionId ?? undefined uses above.
+                        resolveRequestQueueMaxWaitMs(provider, undefined, attemptConnectionId ?? undefined),
                         Number(bodyToSend?.max_tokens ?? bodyToSend?.max_output_tokens ?? 0)
                       ),
               }
@@ -981,7 +985,9 @@ export async function executeProviderRequest(
                           // Same-account recovery cannot switch accounts, so a 503 here keeps
                           // the executor's wait-and-retry instead of failing the reopen.
                           accountFailoverAvailable: false,
-                          contextEditing: { enabled: contextEditingEnabled },
+                          // fork-module(#434 typecheckStock): the ExecuteInput contract wants
+                        // boolean; the flag is only read truthily downstream, so ?? false.
+                        contextEditing: { enabled: contextEditingEnabled ?? false },
                           correlationId,
                         });
                       }),
@@ -1108,6 +1114,13 @@ export async function executeProviderRequest(
             throw error;
           }
         }
+        // fork-module(#434 typecheckStock): the retry `continue` only fires while
+        // attempts < maxAttempts - 1, so the loop cannot actually exhaust — but TS can't
+        // prove it and read the implicit fall-through as `undefined` (which would crash
+        // on rawResult.response below). Fail loudly if the invariant ever breaks.
+        throw new Error(
+          `[EXECUTOR] exhausted ${maxAttempts} attempt(s) for ${provider}/${modelToCall} without a response`
+        );
       })();
 
       if (stream) {
