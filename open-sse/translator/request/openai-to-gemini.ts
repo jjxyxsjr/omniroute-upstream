@@ -9,6 +9,9 @@ import {
   generateAntigravityRequestId,
   getAntigravityEnvelopeUserAgent,
   getAntigravityConversationSessionId,
+  // fork-module(#434 typecheckStock): credentials param type — the envelope's projectId
+  // fallback reads providerSpecificData, so the param must be the real credential shape.
+  type AntigravityCredentialsLike,
 } from "../../services/antigravityIdentity.ts";
 import { fixToolPairs } from "../../services/contextManager.ts";
 import {
@@ -282,7 +285,9 @@ function openaiToGeminiBase(
   toolNameOptions: GeminiToolNameOptions = {},
   baseOptions: GeminiBaseOptions = {}
 ) {
-  const result: GeminiRequest = {
+  // fork-module(#434 typecheckStock): contents is always initialized and mutated below; the
+  // optional flag on GeminiRequest voids that narrowing across the message loop, so anchor it.
+  const result: GeminiRequest & { contents: GeminiContent[] } = {
     model: model,
     contents: [],
     generationConfig: {},
@@ -1043,11 +1048,14 @@ function prependClientSystemParts(
   clientParts: GeminiPart[]
 ) {
   if (clientParts.length === 0) return;
-  const first = request.contents?.[0];
+  // fork-module(#434 typecheckStock): alias contents first — TS can't link `first`'s existence
+  // back to `request.contents`, so the unshift branch read as possibly-undefined.
+  const contents = request.contents;
+  const first = contents?.[0];
   if (first && first.role === "user") {
     first.parts.unshift(...clientParts);
-  } else if (first) {
-    request.contents.unshift({ role: "user", parts: [...clientParts] });
+  } else if (contents) {
+    contents.unshift({ role: "user", parts: [...clientParts] });
   } else {
     request.contents = [{ role: "user", parts: [...clientParts] }];
   }
@@ -1088,7 +1096,13 @@ function dropBuiltinNamedDeclarations(
   return cleanedTools.length > 0 ? cleanedTools : undefined;
 }
 
-function wrapInCloudCodeEnvelope(model, cloudCodeRequest, credentials = null) {
+// fork-module(#434 typecheckStock): `credentials = null` inferred the param as null, so the
+// projectId / providerSpecificData reads hit `never`; type it to the credential shape used below.
+function wrapInCloudCodeEnvelope(
+  model,
+  cloudCodeRequest,
+  credentials: AntigravityCredentialsLike | null = null
+) {
   // Fall back to providerSpecificData.projectId — some connections (and post-refresh
   // credentials) store it there rather than at the top level, which otherwise produced a
   // spurious 422 "Missing Google projectId" on the Antigravity /v1beta path (#2480).
@@ -1254,6 +1268,8 @@ register(
     openaiToGeminiRequest(model, body, stream, credentials, {
       signaturelessToolCallMode: "context",
     }),
-  null
+  // fork-module(#434 typecheckStock): responseFn is `ResponseTranslator | undefined`;
+  // undefined == null at the falsy registry check, without breaking the param contract.
+  undefined
 );
-register(FORMATS.OPENAI, FORMATS.ANTIGRAVITY, openaiToAntigravityRequest, null);
+register(FORMATS.OPENAI, FORMATS.ANTIGRAVITY, openaiToAntigravityRequest, undefined);
