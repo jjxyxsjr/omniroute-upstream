@@ -1108,6 +1108,11 @@ export async function executeProviderRequest(
             throw error;
           }
         }
+        // fork-module(#434 typecheckStock): attempts exhausted — an explicit throw (same
+        // invariant the loop's own failure paths raise) closes the implicit-undefined branch.
+        throw new Error(
+          `executeProviderRequest: attempts exhausted without a result (${provider}/${model})`
+        );
       })();
 
       if (stream) {

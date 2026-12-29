@@ -39,7 +39,7 @@ export function openaiToAntigravityResponse(chunk, state) {
   if (!state._responseId) state._responseId = chunk.id || `resp_${Date.now()}`;
   if (!state._modelVersion) state._modelVersion = chunk.model || "";
 
-  const parts = [];
+  const parts: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate Gemini parts
 
   // Thinking/reasoning → thought part. OpenRouter and Groq name the field `reasoning`;
   // reasoning_content wins, and a value that is not a string is not a thought.

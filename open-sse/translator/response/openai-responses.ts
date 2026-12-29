@@ -1446,9 +1446,10 @@ function asFunctionCallItem(item) {
 }
 
 function consumeAnonymousReasoningSnapshot(state, text: string): boolean {
+  // fork-module(#434 typecheckStock): count>0 proves the map exists (count came from it)
   const snapshots: Map<string, number> | undefined = state.anonymousReasoningSnapshots;
   const count = snapshots?.get(text) ?? 0;
-  if (count === 0) return false;
+  if (count === 0 || !snapshots) return false;
   if (count === 1) snapshots.delete(text);
   else snapshots.set(text, count - 1);
   return true;
@@ -1705,7 +1706,9 @@ function openaiResponsesToOpenAIResponseStream(chunk, state) {
     // another call could have used.
     let index: number | null = null;
     if (toolName) {
-      index = state.toolCallIndex ?? 0;
+      // fork-module(#434 typecheckStock): typeof guard instead of ?? — state fields are
+      // loosely typed, and an any-coerced assign would defeat the null narrowing below.
+      index = typeof state.toolCallIndex === "number" ? state.toolCallIndex : 0;
       state.toolCallIndex = index + 1;
     }
 

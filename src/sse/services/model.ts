@@ -106,7 +106,9 @@ function buildWildcardAliasMap(settings: Record<string, unknown>): Record<string
  * are folded in last: they are keyed by pattern string (containing `*`/`?`), which
  * cannot collide with a real model id, so ordering never affects exact-alias lookups.
  */
-export async function getCombinedModelAliases(): Promise<Record<string, unknown>> {
+// fork-module(#434 typecheckStock): ModelAliasMap is the same Record shape — spell it so
+// alias-loader call sites typecheck without a wrapper cast.
+export async function getCombinedModelAliases(): Promise<ModelAliasMap> {
   const [dbAliases, settings, autoAliases] = await Promise.all([
     getModelAliases().catch(() => ({})),
     getCachedSettings().catch(() => ({}) as Record<string, unknown>),
@@ -706,7 +708,9 @@ export async function getModelInfo(modelStr) {
   // Check custom provider nodes first (for both alias and non-alias formats)
   if (parsed.providerAlias || parsed.provider) {
     // Ensure prefixToCheck is always a concise identifier, not a full model string
-    const prefixToCheck = parsed.providerAlias || parsed.provider;
+    // fork-module(#434 typecheckStock): the guard above proved one arm is a string —
+    // assert so the strict `string` params below (strip/reserved-prefix set) accept it.
+    const prefixToCheck = (parsed.providerAlias || parsed.provider) as string;
 
     // New nodes still cannot claim reserved prefixes. Persisted legacy nodes
     // keep a live builtin's prefix only while it has no active configured
@@ -720,9 +724,12 @@ export async function getModelInfo(modelStr) {
       // combo steps), so that combo targets using the internal node id still resolve
       // correctly (#2778).
       const openaiNodes = await getCachedProviderNodes({ type: "openai-compatible" });
+      // fork-module(#434 typecheckStock): find predicate can't prove non-null to the consumer —
+      // the truthiness guard below is the narrowing; retype via the found value.
       const matchedOpenAI = openaiNodes.find(
-        (node) => node.prefix === prefixToCheck || node.id === prefixToCheck
-      );
+        (node): node is Record<string, unknown> =>
+          node != null && (node.prefix === prefixToCheck || node.id === prefixToCheck)
+      ) as Record<string, unknown> | undefined;
       if (matchedOpenAI) {
         const normalizedModel = stripOwnedNodeRoutingSegments(parsed.model as string, [
           matchedOpenAI.prefix,
@@ -742,9 +749,11 @@ export async function getModelInfo(modelStr) {
 
       // Check Anthropic Compatible nodes
       const anthropicNodes = await getCachedProviderNodes({ type: "anthropic-compatible" });
+      // fork-module(#434 typecheckStock): same null-row retype as matchedOpenAI above.
       const matchedAnthropic = anthropicNodes.find(
-        (node) => node.prefix === prefixToCheck || node.id === prefixToCheck
-      );
+        (node): node is Record<string, unknown> =>
+          node != null && (node.prefix === prefixToCheck || node.id === prefixToCheck)
+      ) as Record<string, unknown> | undefined;
       if (matchedAnthropic) {
         const normalizedModel = stripOwnedNodeRoutingSegments(parsed.model as string, [
           matchedAnthropic.prefix,

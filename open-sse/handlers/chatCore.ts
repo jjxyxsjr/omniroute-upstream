@@ -2149,9 +2149,12 @@ async function handleChatCoreInner({
         (adaptiveTelemetry as import("../services/compression/adaptiveCompression/types.ts").AdaptiveTelemetry | null)
           ?.fit === false
       ) {
+        // fork-module(#434 typecheckStock): inside this branch adaptiveTelemetry is non-null
+        // (fit===false proved it) — alias so the template reads keep the narrowing.
+        const t = adaptiveTelemetry as import("../services/compression/adaptiveCompression/types.ts").AdaptiveTelemetry;
         log?.warn?.(
           "COMPRESSION",
-          `adaptive budget-exceeded: target=${adaptiveTelemetry.target} headroomAfter=${adaptiveTelemetry.headroomAfter} stages=${adaptiveTelemetry.stagesApplied.join(",")} (best-effort plan sent, content preserved)`
+          `adaptive budget-exceeded: target=${t.target} headroomAfter=${t.headroomAfter} stages=${t.stagesApplied.join(",")} (best-effort plan sent, content preserved)`
         );
       }
       compressionResponseMeta = formatCompressionMeta(compressionPlan);

@@ -930,8 +930,11 @@ export class DevinDesktopExecutor extends BaseExecutor {
           if (!sawEndStream) drain();
           if (pending.length !== 0) throw new Error("Truncated Devin Desktop Connect frame");
           if (!sawEndStream) throw new Error("Devin Desktop Connect stream ended without trailers");
-          if (trailerError) {
-            const detail = sanitizeErrorMessage(`${trailerError.code}: ${trailerError.message}`);
+          // fork-module(#434 typecheckStock): snapshot — trailerError reassigned in the read
+          // loop, so the if can't keep the narrowing for the field reads below.
+          const trailer = trailerError;
+          if (trailer) {
+            const detail = sanitizeErrorMessage(`${trailer.code}: ${trailer.message}`);
             emitError(`Devin Desktop stream error: ${detail}`);
             return;
           }
