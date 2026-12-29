@@ -1220,6 +1220,12 @@ async function transcribeAudio(
   credentials: TranscriptionCredentials | null | undefined,
   signal: AbortSignal | null
 ): Promise<Response> {
+  // fork-module(#434 typecheckStock): every dispatch below interpolates the id into the
+  // upstream request — a paired provider without a resolved model previously shipped
+  // `model: null` upstream; fail fast instead.
+  if (modelId === null) {
+    return errorResponse(400, "No transcription model resolved for the requested provider");
+  }
   // Route to provider-specific handler
   if (providerConfig.format === "minimax-asr") {
     return handleMiniMaxTranscription(providerConfig, file, modelId, token, formData, signal);
@@ -1309,11 +1315,13 @@ async function transcribeAudio(
   }
 
   if (providerConfig.format === "speechmatics") {
-    return handleSpeechmaticsTranscription(providerConfig, file, modelId, token, formData);
+    // fork-module(#434 typecheckStock): no-auth providers leave token undefined; the
+    // handlers' contract is string | null — same absence, normalized.
+    return handleSpeechmaticsTranscription(providerConfig, file, modelId, token ?? null, formData);
   }
 
   if (providerConfig.format === "openrouter-stt") {
-    return handleOpenRouterTranscription(providerConfig, file, modelId, token, formData);
+    return handleOpenRouterTranscription(providerConfig, file, modelId, token ?? null, formData);
   }
 
   if (providerConfig.format === "syntx-audio") {

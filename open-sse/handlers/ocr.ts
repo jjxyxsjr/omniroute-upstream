@@ -267,15 +267,20 @@ export async function handleOcr({
   if (!baseUrl) {
     return errorResponse(400, `No base URL configured for OCR provider: ${providerId}`);
   }
+  // fork-module(#434 typecheckStock): a live providerConfig implies both ids resolved
+  // (parseOcrModel produced them before the registry lookup) — alias the strings for the
+  // registry calls below, which take the non-null contract.
+  const ocrProviderId = providerId as string;
+  const ocrModelId = modelId as string;
 
   try {
-    const transformation = getOcrTransformation(providerId);
+    const transformation = getOcrTransformation(ocrProviderId);
     const rejectedInput = rejectUnsupportedDocumentInput(
       body.document,
       transformation.documentInputs
     );
     if (rejectedInput) return rejectedInput;
-    const { url, init } = transformation.buildRequest({ baseUrl, token, body, modelId });
+    const { url, init } = transformation.buildRequest({ baseUrl, token, body, modelId: ocrModelId });
     const res = await fetchImpl(url, init);
 
     if (!res.ok) {
@@ -300,8 +305,8 @@ export async function handleOcr({
     const parsed = transformation.parseResponse(data);
     return await buildOcrSuccessResponse({
       parsed,
-      provider: providerId,
-      model: modelId,
+      provider: ocrProviderId,
+      model: ocrModelId,
       startTime,
       onSuccess,
     });

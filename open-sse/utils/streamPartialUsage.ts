@@ -122,15 +122,17 @@ export function resolvePartialStreamUsage({
   if (!(Number(result.prompt_tokens) > 0 || Number(result.completion_tokens) > 0)) return null;
   const partial: PartialStreamUsage = {
     ...cacheCreationFields(result),
-    prompt_tokens: result.prompt_tokens,
-    completion_tokens: result.completion_tokens,
-    total_tokens: result.total_tokens,
+    // fork-module(#434 typecheckStock): finalizeStreamingUsage returns UsageLike (optional
+    // counters); an unreported side is absent upstream and 0 here — the contract wants number.
+    prompt_tokens: result.prompt_tokens ?? 0,
+    completion_tokens: result.completion_tokens ?? 0,
+    total_tokens: result.total_tokens ?? 0,
   };
   for (const key of ["cache_read_input_tokens", "cache_creation_input_tokens"] as const) {
     const value =
       result[key] ?? (key === "cache_read_input_tokens" ? result.cached_tokens : undefined);
     if (typeof value === "number" && Number.isFinite(value) && value >= 0) partial[key] = value;
   }
-  if (result.reasoning_tokens > 0) partial.reasoning_tokens = result.reasoning_tokens;
+  if ((result.reasoning_tokens ?? 0) > 0) partial.reasoning_tokens = result.reasoning_tokens;
   return carryUsageEvidence(result, partial);
 }
