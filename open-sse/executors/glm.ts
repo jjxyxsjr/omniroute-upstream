@@ -469,7 +469,9 @@ export class GlmExecutor extends DefaultExecutor {
 
     // fork-hook(#37 glmPassthroughBody): a claude-shaped body on a claude-pinned connection skips the openai→claude
     // translation (shape-detected: openai-shaped bodies still translate — 2026-09-05 422 incident)
-    if (isGlmClaudePassthroughBody(credentials.providerSpecificData, record)) {
+    // fork-module(#434 typecheckStock): guard record like every sibling block — a non-object
+    // transformed previously crashed the `.thinking` read instead of taking the translate path.
+    if (record && isGlmClaudePassthroughBody(credentials.providerSpecificData, record)) {
       const existingThinking = asRecord(record.thinking);
       if (
         existingThinking &&

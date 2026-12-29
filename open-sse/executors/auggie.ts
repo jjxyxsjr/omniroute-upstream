@@ -126,7 +126,10 @@ async function discoverAuggieModels(timeoutMs: number, generation: number): Prom
   }
   const child = spawn(bin, ["model", "list"], buildAuggieSpawnOptions(["ignore", "pipe", "pipe"]));
   const fragments: string[] = [];
-  child.stdout.on("data", (d: Buffer) => fragments.push(d.toString("utf8")));
+  // fork-module(#434 typecheckStock): stdio pipes stdout above — non-null at runtime,
+  // but ChildProcess types it nullable.
+  const stdout = child.stdout as NonNullable<typeof child.stdout>;
+  stdout.on("data", (d: Buffer) => fragments.push(d.toString("utf8")));
   const timer = setTimeout(() => {
     if (!child.killed) child.kill("SIGKILL");
     settle(new Set());
@@ -638,10 +641,13 @@ export class AuggieExecutor extends BaseExecutor {
 
         // Async EPIPE lands as an 'error' event on stdin, not a sync throw (see
         // spawnAuggie) — handle it so a fast-exiting CLI can't crash the stream.
-        child.stdin.on("error", () => {});
+        // fork-module(#434 typecheckStock): spawnAuggie pipes stdin — non-null at runtime,
+        // but ChildProcess types it nullable.
+        const stdin = child.stdin as NonNullable<typeof child.stdin>;
+        stdin.on("error", () => {});
         try {
-          child.stdin.write(promptText);
-          child.stdin.end();
+          stdin.write(promptText);
+          stdin.end();
         } catch {
           /* ignore — error/close handlers below surface failures */
         }

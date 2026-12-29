@@ -722,11 +722,14 @@ export class GeminiWebExecutor extends BaseExecutor {
     }
 
     let attachments: GeminiWebAttachment[] = [];
+    // fork-module(#434 typecheckStock): the browser helpers take `AbortSignal | undefined`;
+    // null (no cancellation) and undefined (absent) mean the same here.
+    const abortSignal = signal ?? undefined;
     try {
       // Validate every attachment (type, size, video length) before the browser starts.
-      attachments = await resolveGeminiWebAttachments(attachmentSources, { signal });
+      attachments = await resolveGeminiWebAttachments(attachmentSources, { signal: abortSignal });
     } catch (error) {
-      const abortedStatus = abortStatus(signal);
+      const abortedStatus = abortStatus(abortSignal);
       if (abortedStatus) {
         return {
           response: new Response(JSON.stringify({ error: "Request aborted" }), {
@@ -1151,7 +1154,7 @@ export class GeminiWebExecutor extends BaseExecutor {
         transformedBody: body,
       };
     } catch (error) {
-      if (error instanceof GeminiWebAttachmentError && !abortStatus(signal)) {
+      if (error instanceof GeminiWebAttachmentError && !abortStatus(abortSignal)) {
         return attachmentError(error);
       }
       const rawMessage = error instanceof Error ? error.message : "Unknown error";
@@ -1184,7 +1187,7 @@ export class GeminiWebExecutor extends BaseExecutor {
       // the page DOM does not match expectations (e.g. Gemini changed their UI or
       // the session is so expired it lands on a different page). Return 400 so the
       // account-fallback system does NOT retry this request as a transient 5xx.
-      const abortedStatus = abortStatus(signal);
+      const abortedStatus = abortStatus(abortSignal);
       if (abortedStatus || isBrowserClosedError(rawMessage)) {
         return {
           response: new Response(JSON.stringify({ error: sanitizeErrorMessage(rawMessage) }), {

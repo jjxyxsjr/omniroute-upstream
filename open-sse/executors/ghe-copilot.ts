@@ -273,7 +273,9 @@ export class GheCopilotExecutor extends GithubExecutor {
       const params = new URLSearchParams({
         grant_type: "refresh_token",
         refresh_token: refreshToken,
-        client_id: this.config.clientId,
+        // fork-module(#434 typecheckStock): URLSearchParams coerces undefined to the literal
+        // string "undefined" — omit the field when no client id is configured.
+        ...(this.config.clientId !== undefined ? { client_id: this.config.clientId } : {}),
       });
 
       if (this.config.clientSecret) {
@@ -339,14 +341,16 @@ export class GheCopilotExecutor extends GithubExecutor {
   private async refreshViaGitHubToken(credentials: ProviderCredentials, log?: ExecutorLog | null) {
     const githubTokens = await this.refreshGitHubToken(
       credentials.refreshToken as string,
-      log,
+      // fork-module(#434 typecheckStock): the helpers take `... | undefined` — null and
+      // undefined are the same "no logger" here.
+      log ?? undefined,
       credentials
     );
     if (!githubTokens?.accessToken) return null;
 
     const copilotResult = await this.refreshCopilotToken(
       githubTokens.accessToken,
-      log,
+      log ?? undefined,
       credentials
     );
     if (!copilotResult) return githubTokens;
@@ -365,11 +369,11 @@ export class GheCopilotExecutor extends GithubExecutor {
    * buildUrl routes chat/responses traffic to the correct enterprise host.
    */
   override async refreshCredentials(credentials: ProviderCredentials, log?: ExecutorLog | null) {
-    const copilotResult = await this.refreshCopilotToken(
-      credentials?.accessToken,
-      log,
-      credentials
-    );
+    // fork-module(#434 typecheckStock): the exchange needs a token — without one the
+    // exchange fails anyway and the refreshToken fallback below handles that case.
+    const copilotResult = credentials?.accessToken
+      ? await this.refreshCopilotToken(credentials.accessToken, log ?? undefined, credentials)
+      : null;
 
     if (!copilotResult && credentials?.refreshToken) {
       return this.refreshViaGitHubToken(credentials, log);
