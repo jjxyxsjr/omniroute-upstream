@@ -350,10 +350,12 @@ function recoverItem(
   if (!Array.isArray(snapshot.content)) return [];
   const parts = snapshot.content
     .map((part, contentIndex) => ({ part: object(part), contentIndex }))
+    // fork-module(#434 typecheckStock): type-predicate filter — the guard already rejects
+    // null parts, but without it the loop below read `part` as possibly null.
     .filter(
-      ({ part }) =>
-        (part?.type === "output_text" && typeof part.text === "string") ||
-        (part?.type === "refusal" && typeof part.refusal === "string")
+      (entry): entry is { part: Snapshot; contentIndex: number } =>
+        (entry.part?.type === "output_text" && typeof entry.part.text === "string") ||
+        (entry.part?.type === "refusal" && typeof entry.part.refusal === "string")
     );
   const recovered: { text: string; field: "content" | "refusal" }[] = [];
   for (const { part, contentIndex } of parts) {
@@ -398,7 +400,12 @@ export function recoverTextSnapshotsByOutputIndex(
       snapshot: object(value),
       outputIndex: position,
     }))
-    .filter(({ snapshot }) => snapshot?.type === "message" && snapshot.role === "assistant");
+    // fork-module(#434 typecheckStock): type-predicate filter — same null-part guard made
+    // load-bearing for the resolved/loop reads below (snapshot.id, recoverItem's Snapshot).
+    .filter(
+      (entry): entry is { snapshot: Snapshot; outputIndex: number } =>
+        entry.snapshot?.type === "message" && entry.snapshot.role === "assistant"
+    );
   // Bind all identities before recovering anything: an anonymous prefix cannot be
   // assigned to the first of multiple messages merely because it was visited first.
   const resolved = items.map(({ snapshot, outputIndex }) => ({
