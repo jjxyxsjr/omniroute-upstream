@@ -164,7 +164,9 @@ export function describeModelRequestDefaults(
   const names: Partial<Record<ModelRequestParameter, string>> = PARAMETER_NAMES[format] ?? {};
   const unsupported = getUnsupportedParams(provider, model);
   const parameters = modelParameters(provider, model, format).filter((parameter) => {
-    if (unsupported.includes(names[parameter])) return false;
+    // fork-module(#434 typecheckStock): names is Partial — an undefined name can never be
+    // in the unsupported list, so guard before includes().
+    if (names[parameter] !== undefined && unsupported.includes(names[parameter])) return false;
     if (parameter !== "temperature") return true;
     if (/claude-opus-4/i.test(model)) return false;
     return (
@@ -321,6 +323,9 @@ function applyParameters(
     const aliases = CLIENT_NAMES[parameter];
     if (value === undefined || aliases.some((key) => explicit[key] !== undefined)) continue;
     const key = aliases.find((name) => wire[name] !== undefined) ?? names[parameter];
+    // fork-module(#434 typecheckStock): a format with no name for this parameter previously
+    // wrote a garbage `wire["undefined"]` default; skip it instead.
+    if (key === undefined) continue;
     setWireDefault(wire, key, parameter, value, outputLimit);
   }
   if (isGemini && Object.keys(wire).length > 0) body.generationConfig = wire;
