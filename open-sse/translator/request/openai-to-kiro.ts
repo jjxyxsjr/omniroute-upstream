@@ -600,11 +600,14 @@ function convertMessages(messages, tools, model) {
     tools.length > 0 &&
     !currentMessage?.userInputMessage?.userInputMessageContext?.tools
   ) {
-    if (!currentMessage.userInputMessage.userInputMessageContext) {
-      currentMessage.userInputMessage.userInputMessageContext = {};
+    // fork-module(#434 typecheckStock): same non-null invariant as the promotion block above —
+    // assert once for the narrowings here.
+    const cm = currentMessage!;
+    if (!cm.userInputMessage.userInputMessageContext) {
+      cm.userInputMessage.userInputMessageContext = {};
     }
     const built = buildKiroToolSpecs(tools);
-    currentMessage.userInputMessage.userInputMessageContext.tools = built.specs;
+    cm.userInputMessage.userInputMessageContext.tools = built.specs;
     if (built.docs) {
       toolDocs = built.docs;
       toolDocsCarrier = currentMessage;

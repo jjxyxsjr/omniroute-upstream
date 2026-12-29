@@ -968,5 +968,6 @@ export function geminiToOpenAIResponse(chunk, state) {
 }
 
 // Register
-register(FORMATS.GEMINI, FORMATS.OPENAI, null, geminiToOpenAIResponse);
-register(FORMATS.ANTIGRAVITY, FORMATS.OPENAI, null, geminiToOpenAIResponse);
+// fork-module(#434 typecheckStock): the registry slot is RequestTranslator | undefined
+register(FORMATS.GEMINI, FORMATS.OPENAI, undefined, geminiToOpenAIResponse);
+register(FORMATS.ANTIGRAVITY, FORMATS.OPENAI, undefined, geminiToOpenAIResponse);

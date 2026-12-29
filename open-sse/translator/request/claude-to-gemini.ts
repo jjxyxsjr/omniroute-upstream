@@ -396,7 +396,7 @@ export function claudeToGeminiRequest(
                 // (#5100); JSON.stringify would hand Gemini the base64 as text.
                 // Documents follow the same rule — a PDF inside a tool result is
                 // attached as a part, never serialized into the text.
-                const textParts = [];
+                const textParts: string[] = []; // fork-module(#434 typecheckStock): annotate
                 let hasImage = false;
                 let hasDocument = false;
                 for (const c of content) {

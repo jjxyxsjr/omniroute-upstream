@@ -444,4 +444,5 @@ export function convertStopReason(reason) {
 }
 
 // Register
-register(FORMATS.CLAUDE, FORMATS.OPENAI, null, claudeToOpenAIResponse);
+// fork-module(#434 typecheckStock): the registry slot is RequestTranslator | undefined
+register(FORMATS.CLAUDE, FORMATS.OPENAI, undefined, claudeToOpenAIResponse);

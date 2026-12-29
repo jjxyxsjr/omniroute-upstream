@@ -1685,7 +1685,9 @@ export class CursorExecutor extends BaseExecutor {
     const ctx = newStreamCtx(model, () => {});
     ctx.priorReportedUsage = sessionToUse.reportedUsage ?? null;
     try {
-      await this.driveH2(h2, ctx, mcpTools, blobStore, clientPlatform, todoHistory, signal);
+      // fork-module(#434 typecheckStock): both are always assigned by this point (resume branch
+      // or cold path); tsc cannot track it across the early returns above, so assert.
+      await this.driveH2(h2!, ctx, mcpTools, blobStore!, clientPlatform, todoHistory, signal);
     } catch (err) {
       if (
         (isCursorBenignCancelError(err) || isCursorStreamTimeoutError(err)) &&

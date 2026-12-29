@@ -675,7 +675,9 @@ function convertClaudeMessage(
     const toolCalls: Record<string, any>[] = [];
     const toolResults: Record<string, any>[] = [];
     const omittedTypes: string[] = [];
-    let reasoningContent = null;
+    // fork-module(#434 typecheckStock): annotate — noImplicitAny is off, so the null initializer
+    // would pin the variable to type null and reject the string writes below.
+    let reasoningContent: string | null = null;
 
     for (const block of msg.content) {
       switch (block.type) {
