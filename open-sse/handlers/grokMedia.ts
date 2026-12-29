@@ -11,21 +11,11 @@ import { buildXaiImageRequest } from "./imageGeneration/providers/xaiImage.ts";
 // fields but spells them optional-with-null (TranscriptionCredentials) — align so the
 // transcription handler can pass its bag through without a per-site cast.
 type GrokCredentials = {
-<<<<<<< HEAD
-  accessToken?: string;
-  apiKey?: string;
-  refreshToken?: string;
-  // fork-module(#434 typecheckStock): callers store the persisted column shape
-  // (`string | null`); every read here is a truthy check either way.
-  expiresAt?: string | null;
-  connectionId?: string;
-=======
   accessToken?: string | null;
   apiKey?: string | null;
   refreshToken?: string | null;
   expiresAt?: string | null;
   connectionId?: string | null;
->>>>>>> fork/fix/typecheck-core-handlers-434
 };
 
 type GrokProvider = { baseUrl: string };

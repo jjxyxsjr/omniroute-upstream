@@ -930,15 +930,8 @@ export class DevinDesktopExecutor extends BaseExecutor {
           if (!sawEndStream) drain();
           if (pending.length !== 0) throw new Error("Truncated Devin Desktop Connect frame");
           if (!sawEndStream) throw new Error("Devin Desktop Connect stream ended without trailers");
-<<<<<<< HEAD
-          // fork-module(#434 typecheckStock): the vars are assigned inside the read-loop
-          // closures, but the checker keeps the `= null` init narrowing across drain() calls
-          // and reads `never` past the guard (a plain snapshot inherits it) — restore the
-          // declared union before guarding.
-=======
           // fork-module(#434 typecheckStock): snapshot — trailerError reassigned in the read
           // loop, so the if can't keep the narrowing for the field reads below.
->>>>>>> fork/fix/typecheck-core-handlers-434
           const trailer = trailerError as ConnectTrailerError | null;
           if (trailer) {
             // fork-module(#434 typecheckStock): trailer.code/message — tsc's CFA treats the
@@ -967,13 +960,8 @@ export class DevinDesktopExecutor extends BaseExecutor {
               },
             ],
           };
-<<<<<<< HEAD
-          // fork-module(#434 typecheckStock): same closure-assignment init-narrowing as the
-          // trailer above — restore the declared union before guarding.
-=======
           // fork-module(#434 typecheckStock): `usage` is reassigned inside the read loop above,
           // so flow analysis can't keep the `if` narrowing — snapshot the guard result.
->>>>>>> fork/fix/typecheck-core-handlers-434
           const finalUsage = usage as DevinUsage | null;
           if (finalUsage) {
             finalPayload.usage = {

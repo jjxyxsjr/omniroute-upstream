@@ -286,11 +286,7 @@ export async function handleOcr({
       transformation.documentInputs
     );
     if (rejectedInput) return rejectedInput;
-<<<<<<< HEAD
-    const { url, init } = transformation.buildRequest({ baseUrl, token, body, modelId: ocrModelId });
-=======
     const { url, init } = transformation.buildRequest({ baseUrl, token: strictOcrToken, body, modelId: ocrModelId });
->>>>>>> fork/fix/typecheck-core-handlers-434
     const res = await fetchImpl(url, init);
 
     if (!res.ok) {
