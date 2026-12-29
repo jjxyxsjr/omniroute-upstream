@@ -6,7 +6,9 @@
  * otherwise leaves providerSpecificData stale indefinitely. The quota API
  * already returns plan_type; reuse that observation for routing and dashboard.
  */
-interface CodexPlanConnection {
+// fork-module(#434 typecheckStock): exported — the generic constraint is part of the
+// sync contract and providerLimits.ts keys its call site off this exact shape.
+export interface CodexPlanConnection {
   id: string;
   provider?: string;
   providerSpecificData?: unknown;

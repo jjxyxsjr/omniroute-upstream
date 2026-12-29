@@ -1131,7 +1131,9 @@ export async function runNonStreamingProviderLeg(
       if (retryResult?.response?.ok) {
         const retryParsed = await parseNonStreamingResponseBody({
           providerResponse: retryResult.response,
-          upstreamStream: undefined,
+          // fork-module(#434 typecheckStock): this leg is non-streaming — false, same as
+          // every sibling call (undefined read as falsy anyway).
+          upstreamStream: false,
           providerHeaders: new Headers(retryResult.headers),
           finalBody: retryResult.transformedBody as Record<string, unknown> | null,
           targetFormat,
@@ -1206,7 +1208,8 @@ export async function runNonStreamingProviderLeg(
         if (retryResult?.response?.ok) {
           const retryParsed = await parseNonStreamingResponseBody({
             providerResponse: retryResult.response,
-            upstreamStream: undefined,
+            // fork-module(#434 typecheckStock): non-streaming leg — false, same as siblings.
+            upstreamStream: false,
             providerHeaders: new Headers(retryResult.headers),
             finalBody: retryResult.transformedBody as Record<string, unknown> | null,
             targetFormat,

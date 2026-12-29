@@ -304,7 +304,9 @@ export function buildGrokToolRegistry(body: Record<string, unknown>): GrokToolRe
   }
 
   const functionTools: GrokFunctionToolSummary[] = tools
-    .map((tool) => {
+    // fork-module(#434 typecheckStock): annotate the map return — the conditional spread
+    // builds a union the filter predicate can't subtype-match.
+    .map((tool): GrokFunctionToolSummary | null => {
       const fn = tool?.function;
       if (tool?.type !== "function" || !fn || typeof fn !== "object") return null;
       const record = fn as Record<string, unknown>;

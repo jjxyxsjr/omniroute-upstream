@@ -51,7 +51,9 @@ function parseResponse(line: string) {
 }
 
 function toOpenAIUsage(chunk: NativeResponse) {
-  const usage = extractUsage(chunk);
+  // fork-module(#434 typecheckStock): the native response's nullable counters exceed the
+  // usage payload's `number` fields; extractUsage reads them defensively either way.
+  const usage = extractUsage(chunk as Parameters<typeof extractUsage>[0]);
   if (!usage) return undefined;
   const { prompt_tokens, completion_tokens, total_tokens, cached_tokens } = usage;
   const cacheIsSubset = cached_tokens !== undefined && cached_tokens <= (prompt_tokens ?? 0);

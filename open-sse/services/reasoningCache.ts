@@ -153,7 +153,9 @@ type AssistantMessageLike = {
 
 type AssistantMessageCacheContext = {
   scope?: string | null;
-  historyMessages?: AssistantMessageLike[];
+  // fork-module(#434 typecheckStock): the callers recover this from untyped request
+  // bodies; the history only feeds the cache-key digest, so unknown elements are fine.
+  historyMessages?: unknown[];
   videoTranscriptSensitive?: boolean;
 };
 

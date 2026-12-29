@@ -163,7 +163,10 @@ export function selectCursorBridgeTools(
   ) {
     return undefined;
   }
-  return tools?.filter((tool) => tool.name === toolChoice.function.name);
+  // fork-module(#434 typecheckStock): the guard proved function non-null, but TS can't
+  // carry it into the trailing read — alias the guarded record.
+  const fn = toolChoice.function;
+  return tools?.filter((tool) => tool.name === fn.name);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
