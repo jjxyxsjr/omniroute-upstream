@@ -20,6 +20,9 @@ if (typeof _detectedLimitsSweep === "object" && "unref" in _detectedLimitsSweep)
 }
 
 export function getKnownToolLimit(provider: string | null | undefined): number | null {
+  // fork-module(#434 typecheckStock): an absent provider can't match a table row — indexing
+  // with null previously looked up the literal "null"/"undefined" keys.
+  if (!provider) return null;
   const proactiveLimit = PROVIDER_TOOL_LIMITS[provider];
   if (proactiveLimit !== undefined) {
     return proactiveLimit;

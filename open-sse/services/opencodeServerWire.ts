@@ -440,8 +440,11 @@ export function buildParts(turns: Turn[]): OpencodePart[] {
 
 export function normalizeTools(body: Record<string, unknown>): NormalizedTools {
   const list = Array.isArray(body.tools) ? (body.tools as unknown[]) : [];
+  // fork-module(#434 typecheckStock): the predicate must be a subtype of the mapped element
+  // — annotate the map return with NormalizedTools' wire-tool shape so the null filter
+  // typechecks and the result lands on the NormalizedTools.tools contract directly.
   const tools = list
-    .map((entry) => {
+    .map((entry): NormalizedTools["tools"][number] | null => {
       const record = (entry || {}) as Record<string, unknown>;
       const fn = (record.function || record) as Record<string, unknown>;
       if (!fn || typeof fn.name !== "string") return null;
@@ -451,9 +454,7 @@ export function normalizeTools(body: Record<string, unknown>): NormalizedTools {
         parameters: fn.parameters ?? { type: "object", properties: {} },
       };
     })
-    .filter(
-      (tool): tool is { name: string; description: string; parameters: unknown } => tool !== null
-    );
+    .filter((tool): tool is NormalizedTools["tools"][number] => tool !== null);
 
   let choice: unknown = body.tool_choice;
   if (choice && typeof choice === "object") {
@@ -501,7 +502,9 @@ function extractEnvelope(text: string): { tool_calls?: RawToolCall[] } | null {
 
 function toToolCall(call: RawToolCall | null, allowed: Set<string>): ToolCall | null {
   const name = call && typeof call === "object" ? call.name : null;
-  if (!name || (allowed.size > 0 && !allowed.has(name))) return null;
+  // fork-module(#434 typecheckStock): guard the object itself — the name check alone
+  // doesn't tell TS that `call` is non-null for the arguments read below.
+  if (!call || !name || (allowed.size > 0 && !allowed.has(name))) return null;
   const args = call.arguments;
   return {
     id: newId("call_"),

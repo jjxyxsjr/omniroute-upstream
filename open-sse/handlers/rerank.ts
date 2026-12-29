@@ -215,7 +215,8 @@ function rankingDocumentText(options: RerankResponseOptions, ranking): string {
     const returnDocuments = options.return_documents !== false;
     // Reconstruct the index map: the request adapter filtered out exact empty
     // strings, so we replicate that filter here to get original → filtered mapping.
-    const indexMap = [];
+    // fork-module(#434 typecheckStock): bare `[]` degrades the push below to never[].
+    const indexMap: number[] = [];
     documents.forEach((doc, i) => {
       const text = typeof doc === "string" ? doc : doc?.text || "";
       if (text !== "") indexMap.push(i);
@@ -306,7 +307,18 @@ export async function handleRerank({
   apiKeyName = null,
   resolvedProvider = null,
   resolvedModel = null,
-  onPricedCall = null,
+  // fork-module(#434 typecheckStock): default-cast — bare `= null` typed the injected
+  // billing callback as null, so the `?.({...})` call read never.
+  onPricedCall = null as
+    | ((info: {
+        provider: string;
+        model: string;
+        costUsd: number;
+        searchUnits: number;
+        reported: unknown;
+        requestId: string;
+      }) => void | Promise<void>)
+    | null,
   requestedModel = null,
   comboName = null,
 }) {
@@ -359,14 +371,17 @@ export async function handleRerank({
   const proxyInfo = await resolveRerankProxy(connectionId);
 
   const cortecsFetch = cortecsRerankFetchOptions(cortecsUsd);
+  // fork-module(#434 typecheckStock): spreading the union init produced a union object type
+  // fetch() can't take — split the headers out so the merged init is a single shape.
+  const { headers: cortecsHeaders, ...cortecsInit } = cortecsFetch;
   const doFetch = () =>
     fetch(rerankUrl, {
-      ...cortecsFetch,
+      ...cortecsInit,
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         ...buildAuthHeader(providerConfig, token),
-        ...cortecsFetch.headers,
+        ...cortecsHeaders,
       },
       body: JSON.stringify(requestBody),
     });
