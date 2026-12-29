@@ -8,7 +8,9 @@
     "incremental": true,
     "tsBuildInfoFile": ".tsbuildinfo-typecheck-core"
   },
-  "include": [],
+  "include": [
+    "open-sse/handlers/**/*.ts"
+  ],
   "files": [
     "src/app/api/settings/proxy/test/route.ts",
     "src/app/(dashboard)/dashboard/batch/batch-utils.ts",
