@@ -132,7 +132,9 @@ export class AudioBridgeGuardrail extends BaseGuardrail {
       })
     );
 
-    const transcripts = settled.map((result, index): string | null => {
+    // fork-module(#434 typecheckStock): explicit element union — the placeholder writes
+    // below fill the failed slots, so the array is (string | null)[] by contract.
+    const transcripts: Array<string | null> = settled.map((result, index): string | null => {
       if (result.status === "fulfilled") return result.value;
       const message =
         result.reason instanceof Error ? result.reason.message : String(result.reason);
@@ -140,10 +142,12 @@ export class AudioBridgeGuardrail extends BaseGuardrail {
       recordBridgeUse("audio", { failure: true });
       return null;
     });
-    // fork-module(#434 typecheckStock): extract the every() — TS 5.5's inferred predicate
-    // narrows the array to null[] when the call sits in the condition, which then rejects
-    // the placeholder writes below.
-    const allTranscriptsUnavailable = transcripts.every((transcript) => transcript === null);
+    // fork-module(#434 typecheckStock): explicit boolean callback — under TS 6 the
+    // inferred predicate narrows the const array to null[] and the placeholder writes
+    // below fail; boolean kills the predicate, keeping the plain (string | null)[].
+    const allTranscriptsUnavailable = transcripts.every(
+      (transcript): boolean => transcript === null
+    );
     if (capabilities.supportsAudio === false && allTranscriptsUnavailable) {
       for (let index = 0; index < transcripts.length; index++) {
         transcripts[index] = `[Audio ${index + 1}]: (unavailable — no STT provider connected)`;

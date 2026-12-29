@@ -241,9 +241,9 @@ function parseImageRequest(body: unknown) {
   return {
     prompt,
     n,
-    // fork-module(#434 typecheckStock): the nullish schema field — absent means default
+    // fork-module(#434 typecheckStock): nullish schema fields — absent means default
     // size, exactly what undefined does at resolveSize.
-    size: resolveSize(size, aspect_ratio ?? undefined),
+    size: resolveSize(size ?? undefined, aspect_ratio ?? undefined),
     format: response_format,
     references,
   };
