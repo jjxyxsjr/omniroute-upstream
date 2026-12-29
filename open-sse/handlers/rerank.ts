@@ -371,18 +371,17 @@ export async function handleRerank({
   const proxyInfo = await resolveRerankProxy(connectionId);
 
   const cortecsFetch = cortecsRerankFetchOptions(cortecsUsd);
-  // fork-module(#434 typecheckStock): spreading the union init produced a union object type
-  // fetch() can't take — split the headers out so the merged init is a single shape.
-  const { headers: cortecsHeaders, ...cortecsInit } = cortecsFetch;
+  // fork-module(#434 typecheckStock): buildAuthHeader returns a union of header shapes and
+  // the spreads multiply it into a union init fetch() can't take — flatten to a string map.
   const doFetch = () =>
     fetch(rerankUrl, {
-      ...cortecsInit,
+      ...cortecsFetch,
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         ...buildAuthHeader(providerConfig, token),
-        ...cortecsHeaders,
-      },
+        ...cortecsFetch.headers,
+      } as Record<string, string>,
       body: JSON.stringify(requestBody),
     });
 

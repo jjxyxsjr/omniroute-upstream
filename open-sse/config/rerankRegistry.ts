@@ -256,7 +256,8 @@ export function parseRerankModel(modelStr) {
  * Get all rerank models as a flat list
  */
 export function getAllRerankModels() {
-  const models = [];
+  // fork-module(#434 typecheckStock): bare `[]` degrades the push below to never[].
+  const models: Array<{ id: string; name: string; provider: string }> = [];
   for (const [providerId, config] of Object.entries(RERANK_PROVIDERS)) {
     for (const model of config.models) {
       models.push({
