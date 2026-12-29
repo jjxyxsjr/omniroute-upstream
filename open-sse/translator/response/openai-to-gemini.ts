@@ -11,4 +11,6 @@ import { openaiToAntigravityResponse } from "./openai-to-antigravity.ts";
 // e.g. a body-shape match on `contents: [...]`) streamed raw OpenAI
 // `chat.completion.chunk` objects instead of the Gemini candidates envelope.
 // Reuse the existing Antigravity projection — no new conversion logic needed.
-register(FORMATS.OPENAI, FORMATS.GEMINI, null, openaiToAntigravityResponse);
+// fork-module(#434 typecheckStock): requestFn is `RequestTranslator | undefined`;
+// undefined == null at the falsy registry check, without breaking the param contract.
+register(FORMATS.OPENAI, FORMATS.GEMINI, undefined, openaiToAntigravityResponse);
