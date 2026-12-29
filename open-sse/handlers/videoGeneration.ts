@@ -221,11 +221,13 @@ async function handleVideoGeneration({
   body,
   credentials,
   log,
-  resolvedProvider = null,
+  // fork-module(#434 typecheckStock): default-casts — bare `= null` typed these as `null`,
+  // so `provider = resolvedProvider` and `signal?.aborted` narrowed to never/never-assignable.
+  resolvedProvider = null as string | null,
   // #16372 — route-injected media sink (owner + public origin) for auth-gated job results.
   mediaSink = undefined,
-  prepareFalInput = null,
-  signal = null,
+  prepareFalInput = null as ((input: Record<string, any>) => Record<string, any>) | null,
+  signal = null as AbortSignal | null,
 }) {
   if (signal?.aborted) return abortedVideoResult();
   let { provider, model } = parseVideoModel(body.model);
@@ -604,7 +606,7 @@ async function handleVeoAiFreeVideoGeneration({ model, provider, body, credentia
   }
 
   const prompt = String(body.prompt ?? "");
-  const systemParts = [];
+  const systemParts: string[] = []; // fork-module(#434 typecheckStock): annotate
   if (body.size) systemParts.push(`aspect_ratio: ${body.size}`);
   if (body.aspect_ratio) systemParts.push(`aspect_ratio: ${body.aspect_ratio}`);
 
@@ -732,7 +734,7 @@ async function handleComfyUIVideoGeneration({ model, provider, providerConfig, b
     const historyEntry = await pollComfyResult(providerConfig.baseUrl, promptId, 300_000);
     const outputFiles = extractComfyOutputFiles(historyEntry);
 
-    const videos = [];
+    const videos: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate
     for (const file of outputFiles) {
       const buffer = await fetchComfyOutput(
         providerConfig.baseUrl,
@@ -827,7 +829,7 @@ async function handleSDWebUIVideoGeneration({ model, provider, providerConfig, b
 
     const data = await readJsonWithinCap(response);
     // SD WebUI AnimateDiff returns { video: "base64..." } or { images: [...] }
-    const videos = [];
+    const videos: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate
     if (data.video) {
       videos.push({ b64_json: data.video, format: "mp4" });
     } else if (data.images) {
@@ -1011,7 +1013,7 @@ async function handleRunwayVideoGeneration({
   body,
   credentials,
   log,
-  signal = null,
+  signal = null as AbortSignal | null, // fork-module(#434 typecheckStock): default-cast
 }) {
   const startTime = Date.now();
   const token = credentials?.apiKey || credentials?.accessToken;
@@ -1271,7 +1273,7 @@ async function handleHaiperVideoGeneration({
   body,
   credentials,
   log,
-  signal = null,
+  signal = null as AbortSignal | null, // fork-module(#434 typecheckStock): default-cast
 }) {
   const startTime = Date.now();
   const token = credentials?.apiKey || "";

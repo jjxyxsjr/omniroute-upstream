@@ -15,16 +15,18 @@ function writeImageResultLog(
   ).catch(() => {});
 }
 
+// fork-module(#434 typecheckStock): default-casts — bare `= null`/`= undefined` typed the
+// option bag fields as `null`/`undefined`, rejecting the record shapes all callers pass.
 export function saveImageSuccessResult({
   provider,
   model,
   startTime,
-  requestBody = null,
-  responseBody = null,
+  requestBody = null as Record<string, unknown> | null,
+  responseBody = null as Record<string, unknown> | null,
   metadataOnly = false,
-  created = null,
+  created = null as unknown,
   images,
-  outputFormat = undefined,
+  outputFormat = undefined as string | undefined,
   path = "/v1/images/generations",
 }) {
   writeImageResultLog(
