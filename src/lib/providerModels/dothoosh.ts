@@ -84,13 +84,15 @@ function fetchListings(fetchListing: FetchListing, apiKey?: string) {
       fetchListing,
       baseUrl,
       "/v1/models",
-      apiKey && dotHooshAuthHeaders("openai", apiKey)
+      // fork-module(#434 typecheckStock): ternary — `apiKey &&` leaked the falsy "" into
+      // the headers param, which takes Record | undefined only.
+      apiKey ? dotHooshAuthHeaders("openai", apiKey) : undefined
     ),
     readListing(
       fetchListing,
       baseUrl,
       "/anthropic/v1/models",
-      apiKey && dotHooshAuthHeaders("claude", apiKey)
+      apiKey ? dotHooshAuthHeaders("claude", apiKey) : undefined
     ),
   ]);
 }

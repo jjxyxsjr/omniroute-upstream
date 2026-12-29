@@ -40,7 +40,9 @@ export class CredentialOverflow {
   consume(buffers: TextBuffers, field: BufferedField, text: string): Output {
     const fields = this.states.get(buffers);
     const state = fields?.get(field);
-    if (!state) return { emitted: "", remaining: text };
+    // fork-module(#434 typecheckStock): guard the map too — `state` found implies its
+    // map exists, but TS can't link the two lookups for the delete() calls below.
+    if (!fields || !state) return { emitted: "", remaining: text };
     if (state.kind === "private") {
       const joined = state.tail + text;
       const end = PRIVATE_END.exec(joined);

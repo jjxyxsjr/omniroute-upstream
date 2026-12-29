@@ -123,8 +123,12 @@ export function applyBottleneckDoExpirePatch(): void {
       // reading it makes the RUNNING check below always miss. options.id is
       // stable on the job and is the key the state machine uses.
       const jobId = job.options.id;
-
-      job.doExpire = function fixedDoExpire(
+      // fork-module(#434 typecheckStock): an id-less job is untrackable by _states —
+      // leave it on the original doExpire instead of indexing with undefined.
+      if (typeof jobId !== "string") {
+        job.doExpire = originalDoExpire;
+      } else {
+        job.doExpire = function fixedDoExpire(
         clearGlobalState: () => void,
         run: () => void,
         free: () => void
@@ -141,6 +145,7 @@ export function applyBottleneckDoExpirePatch(): void {
         }
         return originalDoExpire(clearGlobalState, run, free);
       };
+      }
     }
 
     // Now call original _run which captures the (now-patched) job.doExpire.

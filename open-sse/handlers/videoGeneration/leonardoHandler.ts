@@ -161,7 +161,9 @@ export async function handleLeonardoVideoGeneration({
   body,
   credentials,
   log,
-  signal = null,
+  // fork-module(#434 typecheckStock): default-cast — bare `= null` typed the caller's
+  // AbortSignal out of the option; the handler only checks it truthily.
+  signal = null as AbortSignal | null,
   pollIntervalMs = 5000,
   downloadTimeoutMs = LEONARDO_VIDEO_DOWNLOAD_TIMEOUT_MS,
 }) {

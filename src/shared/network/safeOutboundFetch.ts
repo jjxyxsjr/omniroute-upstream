@@ -74,12 +74,15 @@ export interface SafeOutboundFetchOptions extends RequestInit {
   fetchFn?: typeof globalThis.fetch;
 }
 
+// fork-module(#434 typecheckStock): every preset carries a timeoutMs — required in the
+// preset shape (callers may still omit it when invoking safeOutboundFetch directly).
+type SafeOutboundFetchPreset = SafeOutboundFetchOptions & { timeoutMs: number };
 type SafeOutboundFetchPresetMap = {
-  validationRead: SafeOutboundFetchOptions;
-  validationWrite: SafeOutboundFetchOptions;
-  modelsProbe: SafeOutboundFetchOptions;
-  modelsDiscovery: SafeOutboundFetchOptions;
-  modelsPagination: SafeOutboundFetchOptions;
+  validationRead: SafeOutboundFetchPreset;
+  validationWrite: SafeOutboundFetchPreset;
+  modelsProbe: SafeOutboundFetchPreset;
+  modelsDiscovery: SafeOutboundFetchPreset;
+  modelsPagination: SafeOutboundFetchPreset;
 };
 
 export const SAFE_OUTBOUND_FETCH_PRESETS: SafeOutboundFetchPresetMap = {

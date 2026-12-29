@@ -9,7 +9,9 @@ import { applyOpenRouterRouting } from "../services/openRouterRouting.ts";
  */
 
 import { getVideoProvider, parseVideoModel } from "../config/videoRegistry.ts";
-import type { PrepareFalInput } from "../fal/compatibility.ts"; // fork-module(#434 typecheckStock)
+// fork-module(#434 typecheckStock): the compat module lives at handlers/fal/ — one `../`
+// resolved to open-sse/fal/ and the module was not found.
+import type { PrepareFalInput } from "./fal/compatibility.ts";
 import { kieExecutor } from "../executors/kie.ts";
 import { vertexGenerateVideo } from "../executors/vertexMedia.ts";
 import { handleGoogleFlowVideoGeneration } from "./videoGeneration/googleFlowHandler.ts";

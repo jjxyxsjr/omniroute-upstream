@@ -77,8 +77,10 @@ function explicitThinkingConfig(
   return {
     thinking: {
       type: thinkingType,
-      ...(budgetTokens && { budget_tokens: budgetTokens }),
-      ...(thinking.max_tokens && { max_tokens: thinking.max_tokens }),
+      // fork-module(#434 typecheckStock): ternary spreads — `x && {...}` leaks a boolean
+      // into the spread when x is 0/undefined, which TS2698 rejects.
+      ...(budgetTokens ? { budget_tokens: budgetTokens } : {}),
+      ...(thinking.max_tokens ? { max_tokens: thinking.max_tokens } : {}),
     },
   };
 }

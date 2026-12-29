@@ -1101,6 +1101,9 @@ export function pipeWithDisconnect(
     highWaterMark?: number;
   } = {}
 ) {
+  // fork-module(#434 typecheckStock): Response.body is nullable — every caller passes an
+  // upstream response already checked for a body; fail loudly if that invariant breaks.
+  if (!providerResponse.body) throw new Error("pipeWithDisconnect: provider response has no body");
   const stallTimeoutMs = opts.stallTimeoutMs ?? DEFAULT_STREAM_STALL_TIMEOUT_MS;
   const activeTimeoutMs = opts.activeTimeoutMs ?? STREAM_ACTIVE_TIMEOUT_MS;
   const stallEnabled = Number.isFinite(stallTimeoutMs) && stallTimeoutMs > 0;
