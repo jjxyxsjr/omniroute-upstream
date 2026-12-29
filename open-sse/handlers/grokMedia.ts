@@ -11,7 +11,9 @@ type GrokCredentials = {
   accessToken?: string;
   apiKey?: string;
   refreshToken?: string;
-  expiresAt?: string;
+  // fork-module(#434 typecheckStock): callers store the persisted column shape
+  // (`string | null`); every read here is a truthy check either way.
+  expiresAt?: string | null;
   connectionId?: string;
 };
 
