@@ -118,7 +118,9 @@ export function normalizeOpenAIToolFinishReasons(responseBody: unknown): void {
     // An explicit incomplete finish can accompany a half-written tool call. This runs on the raw
     // upstream body, so a synonym such as `max_tokens` is mapped to `length` before the check.
     if (
-      choice.message?.tool_calls?.length > 0 &&
+      // fork-module(#434 typecheckStock): ?? 0 — an absent array contributes no calls,
+      // which fails the > 0 check exactly as undefined did at runtime.
+      (choice.message?.tool_calls?.length ?? 0) > 0 &&
       choice.finish_reason !== "tool_calls" &&
       !isIncompleteFinishReason(normalizeOpenAICompatibleFinishReason(choice.finish_reason))
     ) {

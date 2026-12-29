@@ -719,8 +719,10 @@ export async function withRateLimit(
   model,
   fn,
   signal = null as AbortSignal | null, // fork-module(#434 typecheckStock): default-cast
-  remainingBudgetMs = undefined,
-  correlationId = undefined,
+  // fork-module(#434 typecheckStock): default-casts — bare `= undefined` typed the budget
+  // and correlation params as undefined, rejecting the caller's real values.
+  remainingBudgetMs = undefined as number | undefined,
+  correlationId = undefined as string | undefined,
   opts:
     | {
         executor?: { getTimeoutMs?: () => unknown };

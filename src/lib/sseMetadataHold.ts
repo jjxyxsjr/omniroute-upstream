@@ -251,7 +251,9 @@ export function createMetadataHold(window: MetadataWindow, maxDeferredBytes: num
       removeOwner(path);
       // The window masks the tail and this value as one text. A tail that comes out as it went
       // in was ordinary text, and goes back to the frame that brought it.
-      if (held && after.startsWith(held)) {
+      // fork-module(#434 typecheckStock): non-empty held implies previous existed (held is
+      // built from it) — keep that in the guard for fold's non-null param.
+      if (held && previous && after.startsWith(held)) {
         fold(previous, held);
         after = after.slice(held.length);
       }

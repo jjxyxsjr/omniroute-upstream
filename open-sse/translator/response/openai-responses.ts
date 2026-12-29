@@ -1706,10 +1706,11 @@ function openaiResponsesToOpenAIResponseStream(chunk, state) {
     // another call could have used.
     let index: number | null = null;
     if (toolName) {
-      // fork-module(#434 typecheckStock): typeof guard instead of ?? — state fields are
-      // loosely typed, and an any-coerced assign would defeat the null narrowing below.
-      index = typeof state.toolCallIndex === "number" ? state.toolCallIndex : 0;
-      state.toolCallIndex = index + 1;
+      // fork-module(#434 typecheckStock): compute in a number local — the union-typed
+      // let defeats assignment narrowing inside this stateful handler closure.
+      const claimed: number = typeof state.toolCallIndex === "number" ? state.toolCallIndex : 0;
+      index = claimed;
+      state.toolCallIndex = claimed + 1;
     }
 
     if (!(state.toolCallByCallId instanceof Map)) state.toolCallByCallId = new Map();

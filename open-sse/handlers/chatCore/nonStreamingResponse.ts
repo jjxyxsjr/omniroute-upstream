@@ -80,7 +80,11 @@ import {
   MalformedToolCallArgumentsError,
 } from "../chatCore/malformedToolCallArguments.ts";
 import { UPSTREAM_RESPONDED_ERROR_TYPE } from "../../utils/diagnostics.ts";
-import type { NonStreamingProviderLegResult } from "@/lib/skills/toolLoopTypes.ts";
+// fork-module(#434 typecheckStock): the tool-loop usage holder annotation below.
+import type {
+  NonStreamingProviderLegResult,
+  ProviderLegUsage,
+} from "@/lib/skills/toolLoopTypes.ts";
 import { finalizeToolLoopError } from "../chatCore/nonStreamingFinalization.ts";
 import { markCodexScopeRateLimited } from "../chatCore/codexFailover.ts";
 import { deleteSessionAccountAffinityBestEffort } from "@/lib/db/sessionAccountAffinity";
@@ -400,7 +404,9 @@ export async function runNonStreamingResponse(deps: NonStreamingDeps) {
     };
 
     let toolLoopRan = false;
-    let toolLoopUsage = null;
+    // fork-module(#434 typecheckStock): bare-null let locked the holder to null — annotate
+    // the leg usage the loop assigns below.
+    let toolLoopUsage: ProviderLegUsage | null = null;
     let legResult = await runNonStreamingProviderLeg({
       phase: "initial",
       sourceBody: (body || {}) as Record<string, unknown>,

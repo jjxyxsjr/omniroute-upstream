@@ -9,7 +9,9 @@ export interface CodexResetCredit {
   id: string;
   resetType?: string;
   status?: string;
-  grantedAt?: string;
+  // fork-module(#434 typecheckStock): the parser preserves an explicit null (cleared
+  // column) — same "no value" family as expiresAt below.
+  grantedAt?: string | null;
   expiresAt?: string | null;
   title?: string;
   description?: string;

@@ -238,7 +238,15 @@ function parseImageRequest(body: unknown) {
       `Qoder ImageGen supports at most ${MAX_REFERENCES} reference images`
     );
   }
-  return { prompt, n, size: resolveSize(size, aspect_ratio), format: response_format, references };
+  return {
+    prompt,
+    n,
+    // fork-module(#434 typecheckStock): the nullish schema field — absent means default
+    // size, exactly what undefined does at resolveSize.
+    size: resolveSize(size, aspect_ratio ?? undefined),
+    format: response_format,
+    references,
+  };
 }
 
 export async function handleQoderImageGeneration({

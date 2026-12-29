@@ -77,7 +77,9 @@ export async function getGigachatAccessToken(
   const cacheKey = getCacheKey(credentials, authUrl, scope);
 
   const cached = tokenCache.get(cacheKey);
-  if (isFreshToken(cached, cacheKey)) {
+  // fork-module(#434 typecheckStock): non-null before return — isFreshToken already
+  // rejects undefined, but the checker wants the return value guarded too.
+  if (cached && isFreshToken(cached, cacheKey)) {
     return cached;
   }
 

@@ -140,10 +140,11 @@ export class AudioBridgeGuardrail extends BaseGuardrail {
       recordBridgeUse("audio", { failure: true });
       return null;
     });
-    if (
-      capabilities.supportsAudio === false &&
-      transcripts.every((transcript) => transcript === null)
-    ) {
+    // fork-module(#434 typecheckStock): extract the every() — TS 5.5's inferred predicate
+    // narrows the array to null[] when the call sits in the condition, which then rejects
+    // the placeholder writes below.
+    const allTranscriptsUnavailable = transcripts.every((transcript) => transcript === null);
+    if (capabilities.supportsAudio === false && allTranscriptsUnavailable) {
       for (let index = 0; index < transcripts.length; index++) {
         transcripts[index] = `[Audio ${index + 1}]: (unavailable — no STT provider connected)`;
       }

@@ -52,7 +52,8 @@ export function buildClaudeCodeBridgeBody({
   stream: boolean;
   upstreamStream: boolean;
   credentials: { providerSpecificData?: unknown } | null | undefined;
-  reqLogger: unknown;
+  // fork-module(#434 typecheckStock): only the translator's logOpenAIRequest seam is read.
+  reqLogger: { logOpenAIRequest?: (result: unknown) => void } | null | undefined;
   clientHeaders: Parameters<typeof resolveClaudeCodeCompatibleSessionId>[0];
   isClaudeCodeSemanticPassthrough: boolean;
   preserveCacheControl: boolean;

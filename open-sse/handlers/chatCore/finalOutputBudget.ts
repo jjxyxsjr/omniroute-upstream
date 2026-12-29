@@ -159,7 +159,9 @@ type LoggerLike =
 type RejectedBudget = {
   estimatedInputTokens: number;
   contextLimit: number;
-  maxInputTokens?: number;
+  // fork-module(#434 typecheckStock): the resolver's null means "no cap configured" —
+  // same absence family as undefined.
+  maxInputTokens?: number | null;
 };
 
 function rejectionMessage(

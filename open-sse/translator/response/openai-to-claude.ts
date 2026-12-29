@@ -319,7 +319,8 @@ function closeClaudeBlocksForError(state, results) {
 function flushTruncatedClaudeStream(state) {
   if (!state.messageStartSent || state.claudeFinishEmitted || state.upstreamError) return null;
   state.claudeFinishEmitted = true;
-  const results = [];
+  // fork-module(#434 typecheckStock): bare `[]` degraded the pushes below to never[].
+  const results: unknown[] = [];
   closeClaudeBlocksForError(state, results);
   state.upstreamError = {
     status: 502,
