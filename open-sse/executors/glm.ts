@@ -412,7 +412,9 @@ export class GlmExecutor extends DefaultExecutor {
     const effectiveModel = effortTier ? effortTier.baseModel : model;
 
     const transformed = this.transformRequest(effectiveModel, body, stream, credentials);
-    const record = asRecord(transformed);
+    // fork-module(#434 typecheckStock): every consumer below guards with `if (record)`, but
+    // CFA loses the narrowing across the interleaved helper calls — assert once instead.
+    const record = asRecord(transformed) as JsonRecord;
     if (record?.model) warnGlmVariantLeakOnce(String(record.model)); // fork-hook(#194 variantTripwire)
 
     // #7364: unlike DefaultExecutor.execute() (default.ts), GlmExecutor.execute()

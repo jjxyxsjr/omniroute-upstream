@@ -421,8 +421,6 @@ export function translateRequest(
   // null, rejecting the ProviderCredentials-shaped bag every executor passes (only
   // providerSpecificData is read here).
   credentials = null as { providerSpecificData?: unknown } | null,
-  // fork-module(#434 typecheckStock): default-cast — bare `= null` typed provider as null,
-  // rejecting the provider id every translator caller passes (String() is applied below).
   provider = null as string | null,
   // fork-module(#434 typecheckStock): default-cast — bare `= null` typed the logger as `null`,
   // rejecting the real RequestLogger the chat handler passes (only logOpenAIRequest is read).

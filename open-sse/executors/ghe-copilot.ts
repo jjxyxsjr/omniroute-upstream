@@ -211,8 +211,11 @@ export class GheCopilotExecutor extends GithubExecutor {
   }
 
   override async refreshCopilotToken(
-    githubAccessToken: string,
-    log?: { info?: (cat: string, msg: string) => void; error?: (cat: string, msg: string) => void },
+    // fork-module(#434 typecheckStock): GHE callers pass credentials?.accessToken — an
+    // absent token just fails the endpoint's 401 path (same null-guards as the copilot base).
+    githubAccessToken: string | null | undefined,
+    // fork-module(#434 typecheckStock): callers hold the executor's nullable ExecutorLog
+    log?: { info?: (cat: string, msg: string) => void; error?: (cat: string, msg: string) => void } | null,
     credentials?: ProviderCredentials | null
   ): Promise<CopilotTokenResult | null> {
     const gheUrl = credentials?.providerSpecificData?.gheUrl as string | undefined;

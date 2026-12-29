@@ -15,7 +15,9 @@ export function isSelectorFailure(error: Error): boolean {
   );
 }
 
-export function abortStatus(signal: AbortSignal | undefined): 499 | 504 | null {
+// fork-module(#434 typecheckStock): callers hold tri-state signals; the `?.` read is
+// already null-safe — widen the declared param to match.
+export function abortStatus(signal: AbortSignal | null | undefined): 499 | 504 | null {
   if (!signal?.aborted) return null;
   const reason = signal.reason as { name?: string } | undefined;
   return reason?.name === "TimeoutError" ? 504 : 499;

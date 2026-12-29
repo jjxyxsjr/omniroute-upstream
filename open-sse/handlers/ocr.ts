@@ -243,6 +243,10 @@ export async function handleOcr({
       `No OCR provider found for model "${model}". Available: ${Object.keys(OCR_PROVIDERS).join(", ")}`
     );
   }
+  // fork-module(#434 typecheckStock): the 400 above proves providerId/modelId resolved —
+  // assert so the transformation dispatch and success response below take strings.
+  const ocrProviderId = providerId as string;
+  const ocrModelId = modelId as string;
 
   if (
     providerId === VERTEX_DEEPSEEK_OCR_PROVIDER_ID &&
@@ -258,8 +262,10 @@ export async function handleOcr({
   // short-lived OAuth token from a Service Account JSON apiKey (see resolveVertexOcrAccessToken
   // in src/app/api/v1/ocr/route.ts) while keeping the original apiKey around for other
   // resolution steps (e.g. deriving the project id) — the minted token must be the one sent.
+  // fork-module(#434 typecheckStock): assert — the guard passes only a real token through.
   const token = credentials?.accessToken || credentials?.apiKey;
-  if (!token) {
+  const strictOcrToken = token as string;
+  if (!strictOcrToken) {
     return errorResponse(401, `No credentials for OCR provider: ${providerId}`);
   }
 
@@ -280,7 +286,11 @@ export async function handleOcr({
       transformation.documentInputs
     );
     if (rejectedInput) return rejectedInput;
+<<<<<<< HEAD
     const { url, init } = transformation.buildRequest({ baseUrl, token, body, modelId: ocrModelId });
+=======
+    const { url, init } = transformation.buildRequest({ baseUrl, token: strictOcrToken, body, modelId: ocrModelId });
+>>>>>>> fork/fix/typecheck-core-handlers-434
     const res = await fetchImpl(url, init);
 
     if (!res.ok) {

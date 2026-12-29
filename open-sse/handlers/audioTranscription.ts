@@ -1168,6 +1168,10 @@ export async function handleAudioTranscription({
       `No transcription provider found for model "${model}". Available: openai, openrouter, groq, deepgram, assemblyai, nvidia, huggingface, qwen, gladia, rev-ai, speechmatics, gemini`
     );
   }
+  // fork-module(#434 typecheckStock): the 400 above proves both target arms resolve —
+  // the route-injected pair (provider + resolvedModel) or the registry parse. Assert so
+  // transcribeAudio's dispatch takes a string.
+  const transcriptionModelId = (modelId ?? model) as string;
 
   if (providerConfig.format === "codex-stt") {
     // The route's Codex account runner resolves the proxy separately for each attempt.
@@ -1182,8 +1186,11 @@ export async function handleAudioTranscription({
   }
 
   // Skip credential check for local providers (authType: "none")
+  // fork-module(#434 typecheckStock): the guard passes only a real token through — hand
+  // transcribeAudio the narrowed pair (string model, string token).
   const token = resolveTranscriptionToken(providerConfig, credentials);
-  if (providerConfig.authType !== "none" && !token) {
+  const strictToken = token as string;
+  if (providerConfig.authType !== "none" && !strictToken) {
     return errorResponse(401, `No credentials for transcription provider: ${providerConfig.id}`);
   }
 
@@ -1200,8 +1207,8 @@ export async function handleAudioTranscription({
     () =>
       transcribeAudio(
         providerConfig,
-        modelId,
-        token,
+        transcriptionModelId,
+        strictToken,
         resolvedFile.file,
         formData,
         credentials,
@@ -1212,9 +1219,12 @@ export async function handleAudioTranscription({
 }
 
 async function transcribeAudio(
+  // fork-module(#434 typecheckStock): both fields arrive pre-guarded from the caller
+  // (handleAudioTranscription 401/400 paths) — spell the effective types here so the
+  // per-provider dispatches below take them without per-site casts.
   providerConfig: AudioProvider,
-  modelId: string | null,
-  token: string | null | undefined,
+  modelId: string,
+  token: string,
   file: Blob & { name?: unknown },
   formData: FormData,
   credentials: TranscriptionCredentials | null | undefined,

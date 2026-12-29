@@ -424,9 +424,16 @@ export class TraeExecutor extends BaseExecutor {
         transformedBody: body,
       };
     }
+<<<<<<< HEAD
     // fork-module(#434 typecheckStock): the vars are assigned inside the SSE-parse closures,
     // but the checker keeps the `= null` init narrowing on the late reads (a plain snapshot
     // inherits it) — restore the declared union before guarding.
+=======
+    // fork-module(#434 typecheckStock): `errorEvent` is reassigned in the parse loop above,
+    // so the `if` can't narrow — snapshot the guard result.
+    // fork-module(#434 typecheckStock): as-restores-declared-type — closure-only assignments
+    // make tsc narrow the snapshot to never (same CFA quirk as devin-desktop's trailer).
+>>>>>>> fork/fix/typecheck-core-handlers-434
     const err = errorEvent as JsonRecord | null;
     if (err) {
       return {
@@ -444,7 +451,11 @@ export class TraeExecutor extends BaseExecutor {
       model,
       choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
     };
+<<<<<<< HEAD
     // fork-module(#434 typecheckStock): same closure-assignment init-narrowing as err above.
+=======
+    // fork-module(#434 typecheckStock): snapshot the guard (usage reassigned in the loop above)
+>>>>>>> fork/fix/typecheck-core-handlers-434
     const finalUsage = usage as JsonRecord | null;
     if (finalUsage)
       out.usage = {

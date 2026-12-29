@@ -282,7 +282,8 @@ function downloadLimitFor(head: Buffer): number {
 async function fetchRemote(
   ref: string,
   fetchMedia: typeof fetchRemoteMedia,
-  signal?: AbortSignal
+  // fork-module(#434 typecheckStock): callers hold tri-state signals; the reads are null-safe.
+  signal?: AbortSignal | null
 ): Promise<{ bytes: Buffer; mimeType: string }> {
   if (!/^https?:\/\//i.test(ref)) {
     throw new GeminiWebAttachmentError("Attachment must be an http(s) URL or a base64 data URL");
@@ -403,7 +404,7 @@ export async function resolveGeminiWebAttachments(
   deps: {
     fetchRemoteMedia?: typeof fetchRemoteMedia;
     env?: NodeJS.ProcessEnv;
-    signal?: AbortSignal;
+    signal?: AbortSignal | null; // fork-module(#434 typecheckStock): tri-state callers
   } = {}
 ): Promise<GeminiWebAttachment[]> {
   const maxVideoSeconds = resolveMaxVideoSeconds(deps.env);
