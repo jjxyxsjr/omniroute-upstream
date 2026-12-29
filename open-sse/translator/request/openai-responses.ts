@@ -1401,5 +1401,7 @@ function extractProviderHint(model: unknown): string {
 }
 
 // Register both directions
-register(FORMATS.OPENAI_RESPONSES, FORMATS.OPENAI, openaiResponsesToOpenAIRequest, null);
-register(FORMATS.OPENAI, FORMATS.OPENAI_RESPONSES, openaiToOpenAIResponsesRequest, null);
+// fork-module(#434 typecheckStock): responseFn is `ResponseTranslator | undefined`;
+// undefined == null at the falsy registry check, without breaking the param contract.
+register(FORMATS.OPENAI_RESPONSES, FORMATS.OPENAI, openaiResponsesToOpenAIRequest, undefined);
+register(FORMATS.OPENAI, FORMATS.OPENAI_RESPONSES, openaiToOpenAIResponsesRequest, undefined);

@@ -1447,7 +1447,10 @@ function asFunctionCallItem(item) {
 
 function consumeAnonymousReasoningSnapshot(state, text: string): boolean {
   const snapshots: Map<string, number> | undefined = state.anonymousReasoningSnapshots;
-  const count = snapshots?.get(text) ?? 0;
+  // fork-module(#434 typecheckStock): `snapshots?.get(text) ?? 0` never narrows the base —
+  // guard the map itself (a missing map yields count 0 anyway, same early-out).
+  if (!snapshots) return false;
+  const count = snapshots.get(text) ?? 0;
   if (count === 0) return false;
   if (count === 1) snapshots.delete(text);
   else snapshots.set(text, count - 1);

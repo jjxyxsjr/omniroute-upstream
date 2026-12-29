@@ -108,7 +108,8 @@ export async function handleFalAIImageEdit({
 
   if (log) {
     const promptPreview = String(body.prompt ?? "").slice(0, 60);
-    log.info("IMAGE", `${provider}/${editModel} (fal-ai) | prompt: "${promptPreview}..."`);
+    // fork-module(#434 typecheckStock): ExecutorLog methods are optional — optional-call.
+    log.info?.("IMAGE", `${provider}/${editModel} (fal-ai) | prompt: "${promptPreview}..."`);
   }
 
   try {
@@ -147,7 +148,7 @@ export async function handleFalAIImageEdit({
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    if (log) log.error("IMAGE", `${provider} fetch error: ${message}`);
+    if (log) log.error?.("IMAGE", `${provider} fetch error: ${message}`);
     return saveImageErrorResult({
       provider,
       model: editModel,
@@ -239,7 +240,7 @@ async function completeEditResponse({
 }) {
   if (!response.ok) {
     const errorText = await response.text();
-    if (log) log.error("IMAGE", `${provider} error ${response.status}: ${errorText.slice(0, 200)}`);
+    if (log) log.error?.("IMAGE", `${provider} error ${response.status}: ${errorText.slice(0, 200)}`);
     return saveImageErrorResult({
       provider,
       model: editModel,
