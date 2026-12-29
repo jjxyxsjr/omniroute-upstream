@@ -21,6 +21,8 @@ import { assertRuntimeProviderAvailable } from "@/shared/constants/providerRetir
 import { getExecutor } from "../../executors/index.ts";
 import { isCliproxyapiDeepModeEnabled } from "../../executors/cliproxyapi.ts";
 import { isDarioDeepModeEnabled } from "../../executors/dario.ts";
+// fork-module(#434 typecheckStock): the passthrough wrapper's input contract.
+import type { ExecuteInput } from "../../executors/base.ts";
 import { getCachedSettings } from "@/lib/db/readCache";
 import { assertMicrosoftDesignerWebProviderAvailable } from "@/shared/constants/designerWebRetirement";
 import { assertCommonChatGptWebProviderAvailable } from "@/shared/constants/chatgptWebRetirement";
@@ -191,15 +193,10 @@ export async function resolveExecutorWithProxy(
   const isRetryableStatus = (s: number) => fallbackCodes.includes(s) || s === 0;
 
   const wrapper = Object.create(nativeExec);
-  wrapper.execute = async (input: {
-    model: string;
-    body: unknown;
-    stream: boolean;
-    credentials: unknown;
-    signal?: AbortSignal | null;
-    log?: unknown;
-    upstreamExtraHeaders?: Record<string, string> | null;
-  }) => {
+  // fork-module(#434 typecheckStock): the passthrough re-declared the input bag with
+  // `credentials/log: unknown`, which the executors' ExecuteInput contract rejects —
+  // this is a pure duck-type passthrough, so type it as the real ExecuteInput.
+  wrapper.execute = async (input: ExecuteInput) => {
     let result;
     try {
       result = await nativeExec.execute(input);

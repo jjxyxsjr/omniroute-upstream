@@ -633,7 +633,9 @@ export class CopilotWebExecutor extends BaseExecutor {
     let conversationId: string;
     let sessionCookies = "";
     try {
-      const session = await this.getSession(accessToken || undefined, signal);
+      // fork-module(#434 typecheckStock): session/stream helpers take AbortSignal|undefined;
+      // null (no cancellation) and undefined (absent) mean the same here.
+      const session = await this.getSession(accessToken || undefined, signal ?? undefined);
       conversationId = session.conversationId;
       sessionCookies = session.cookies;
     } catch (err) {
@@ -659,7 +661,7 @@ export class CopilotWebExecutor extends BaseExecutor {
           fullPrompt,
           mode,
           accessToken || undefined,
-          signal
+          signal ?? undefined
         );
         const reader = wsStream.getReader();
         const decoder = new TextDecoder();
@@ -729,7 +731,7 @@ export class CopilotWebExecutor extends BaseExecutor {
         fullPrompt,
         mode,
         accessToken || undefined,
-        signal
+        signal ?? undefined
       );
 
       return {

@@ -25,7 +25,9 @@ export type RecordStreamingUsageStatsContext = {
   streamStatus: number;
   billFailedModelUsage?: boolean;
   startTime: number;
-  ttft: number;
+  // fork-module(#434 typecheckStock): the producer requestTtftMs() returns number|undefined
+  // (no first output yet) and the usage row's field is optional — type it as such.
+  ttft?: number | null;
   streamErrorCode: string | null | undefined;
   connectionId: string | null | undefined;
   apiKeyInfo: { id?: string | null; name?: string | null } | null | undefined;

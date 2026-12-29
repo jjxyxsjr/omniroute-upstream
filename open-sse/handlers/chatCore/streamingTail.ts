@@ -218,11 +218,14 @@ export async function runStreamingTail(deps: StreamingTailDeps) {
   providerResponse = deps.providerResponse;
   finalBody = deps.finalBody;
   effectiveServiceTier = deps.effectiveServiceTier;
-  let onPipelineStreamError = null;
+  // fork-module(#434 typecheckStock): bare-null lets locked the vars to null — annotate
+  // the handler unions the finalizers actually assign below.
+  let onPipelineStreamError: streamFailure.PipelineStreamErrorHandler | null = null;
   // Set once the per-request masking gates resolve, before any stream bytes flow. Starts true so a
   // completion that somehow lands earlier is never cached unmasked.
   let streamMaskingActive = true;
-  let onClientDisconnectFinalize = null;
+  let onClientDisconnectFinalize: ((event: streamFailure.ClientDisconnectEvent) => boolean) | null =
+    null;
   let turnExecutionHandedOffToStream = false;
 
   // Streaming response

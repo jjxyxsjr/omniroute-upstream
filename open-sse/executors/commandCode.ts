@@ -1208,7 +1208,9 @@ export class CommandCodeExecutor extends BaseExecutor {
       apiKey,
       stream,
       sessionId,
-      upstreamExtraHeaders,
+      // fork-module(#434 typecheckStock): the helpers take `... | undefined` — null and
+      // undefined are the same "no extra headers" here.
+      upstreamExtraHeaders: upstreamExtraHeaders ?? undefined,
       providerSpecificData,
     });
 
@@ -1249,8 +1251,8 @@ export class CommandCodeExecutor extends BaseExecutor {
           apiKey,
           connectionId: credentials?.connectionId,
           clientHeaders,
-          signal,
-          upstreamExtraHeaders,
+          signal: signal ?? undefined,
+          upstreamExtraHeaders: upstreamExtraHeaders ?? undefined,
           providerSpecificData,
         });
       }

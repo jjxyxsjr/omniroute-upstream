@@ -94,14 +94,16 @@ export class CheaperInferenceExecutor extends BaseExecutor {
     _urlIndex = 0,
     credentials?: ProviderCredentials | null
   ): string {
+    // fork-module(#434 typecheckStock): "" fallback matches BaseExecutor.buildUrl's contract
+    // (same failure class as undefined at fetch time, without a lying `string | undefined`).
     const targetFormat = this.resolveTargetFormat(model, credentials);
     if (targetFormat === "claude") {
-      return this.config.messagesUrl || this.config.baseUrl;
+      return this.config.messagesUrl || this.config.baseUrl || "";
     }
     if (targetFormat === "openai-responses") {
-      return this.config.responsesBaseUrl || this.config.baseUrl;
+      return this.config.responsesBaseUrl || this.config.baseUrl || "";
     }
-    return this.config.baseUrl;
+    return this.config.baseUrl || "";
   }
 
   buildHeaders(

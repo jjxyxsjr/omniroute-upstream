@@ -148,7 +148,9 @@ export class LMArenaExecutor extends BaseExecutor {
       return missingCookieResult(url, headers, this.transformRequest(body, model, credentials));
     }
 
-    const arenaModelId = await resolveLMArenaModelId(model, log);
+    // fork-module(#434 typecheckStock): the helpers take `... | undefined` — null and
+    // undefined are the same "no logger/signal" here.
+    const arenaModelId = await resolveLMArenaModelId(model, log ?? undefined);
     const transformedBody = this.transformRequest(body, arenaModelId, credentials) as Record<
       string,
       unknown
@@ -173,8 +175,8 @@ export class LMArenaExecutor extends BaseExecutor {
         model,
         arenaModelId,
         stream: !!stream,
-        signal,
-        log,
+        signal: signal ?? undefined,
+        log: log ?? undefined,
       });
     } catch (error) {
       if (isTlsClientUnavailableError(error)) {
@@ -243,7 +245,8 @@ export class LMArenaExecutor extends BaseExecutor {
     const reader = response.body?.getReader();
     if (!reader) throw new Error("No response body for streaming");
 
-    const out = createOpenAIArenaStream({ reader, model, signal, log });
+    // fork-module(#434 typecheckStock): same null→undefined normalization as dispatchTls.
+    const out = createOpenAIArenaStream({ reader, model, signal, log: log ?? undefined });
     return new Response(out, {
       status: 200,
       headers: {
