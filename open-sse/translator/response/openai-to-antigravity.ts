@@ -39,7 +39,9 @@ export function openaiToAntigravityResponse(chunk, state) {
   if (!state._responseId) state._responseId = chunk.id || `resp_${Date.now()}`;
   if (!state._modelVersion) state._modelVersion = chunk.model || "";
 
-  const parts = [];
+  // fork-module(#434 typecheckStock): bare `[]` under const degrades the thought/text pushes
+  // below to never[]; the candidate contract is Array<Record<string, unknown>>.
+  const parts: Array<Record<string, unknown>> = [];
 
   // Thinking/reasoning → thought part. OpenRouter and Groq name the field `reasoning`;
   // reasoning_content wins, and a value that is not a string is not a thought.
@@ -169,4 +171,6 @@ function usageOnlyChunkResponse(usage, state) {
 }
 
 // Register
-register(FORMATS.OPENAI, FORMATS.ANTIGRAVITY, null, openaiToAntigravityResponse);
+// fork-module(#434 typecheckStock): requestFn is `RequestTranslator | undefined`;
+// undefined == null at the falsy registry check, without breaking the param contract.
+register(FORMATS.OPENAI, FORMATS.ANTIGRAVITY, undefined, openaiToAntigravityResponse);

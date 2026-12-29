@@ -165,7 +165,9 @@ export function filterToOpenAIFormat(body, opts: FilterToOpenAIFormatOptions = {
 
     // Handle array content
     if (Array.isArray(msg.content)) {
-      const filteredContent = [];
+      // fork-module(#434 typecheckStock): bare `[]` under const degrades every push below
+      // to never[]; the rebuilt parts are plain objects, matching the spread-back at the end.
+      const filteredContent: Array<Record<string, unknown>> = [];
       let thinkingText = null;
 
       for (const block of msg.content) {
