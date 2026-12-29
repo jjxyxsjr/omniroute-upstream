@@ -193,7 +193,9 @@ export type ExecuteProviderRequestDeps = {
   executor: Pick<BaseExecutor, "execute">;
   extendedContext?: boolean;
   getExecutionCredentials: () => Record<string, unknown>;
-  getExecutorClientHeaders: () => Record<string, string>;
+  // fork-module(#434 typecheckStock): the builder returns null when no client headers
+  // survive normalization — the executors accept exactly that union.
+  getExecutorClientHeaders: () => Record<string, string> | null;
   isModelScope: () => boolean;
   isOpencodeClient: boolean;
   log: ChatLog;

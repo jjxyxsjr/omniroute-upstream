@@ -2150,8 +2150,11 @@ async function handleChatCoreInner({
           ?.fit === false
       ) {
         // fork-module(#434 typecheckStock): inside this branch adaptiveTelemetry is non-null
-        // (fit===false proved it) — alias so the template reads keep the narrowing.
-        const t = adaptiveTelemetry as import("../services/compression/adaptiveCompression/types.ts").AdaptiveTelemetry;
+        // (fit===false proved it) — alias so the template reads keep the narrowing. Bridge
+        // through the declared union: flow analysis still holds the variable at its null
+        // initializer (the onAdaptive assignment is invisible to it), so the direct
+        // null→AdaptiveTelemetry cast is rejected.
+        const t = (adaptiveTelemetry as import("../services/compression/adaptiveCompression/types.ts").AdaptiveTelemetry | null) as import("../services/compression/adaptiveCompression/types.ts").AdaptiveTelemetry;
         log?.warn?.(
           "COMPRESSION",
           `adaptive budget-exceeded: target=${t.target} headroomAfter=${t.headroomAfter} stages=${t.stagesApplied.join(",")} (best-effort plan sent, content preserved)`
@@ -3954,7 +3957,9 @@ async function handleChatCoreInner({
                 model,
                 status: statusCode,
                 errorText: quotaErrorText,
-                headers: headers ?? undefined,
+                // fork-module(#434 typecheckStock): the callee takes null, not undefined —
+                // same "no headers" meaning, the matching type.
+                headers: headers ?? null,
               });
               quotaCooldownMs = coreOwnedAntigravityLockout.cooldownMs;
             }
@@ -4313,7 +4318,9 @@ async function handleChatCoreInner({
       pipelineRecovered = streamingOutcome.carry.pipelineRecovered;
       providerHeaders = streamingOutcome.carry.providerHeaders;
       providerResponse = streamingOutcome.carry.providerResponse;
-      upstreamHttpSelection = streamingOutcome.carry.upstreamHttpSelection;
+      // fork-module(#434 typecheckStock): the carry field is optional — the binding here is
+      // non-optional null, so coerce the missing case.
+      upstreamHttpSelection = streamingOutcome.carry.upstreamHttpSelection ?? null;
       providerUrl = streamingOutcome.carry.providerUrl;
     }
     if (streamingOutcome && streamingOutcome.response) return streamingOutcome.response;

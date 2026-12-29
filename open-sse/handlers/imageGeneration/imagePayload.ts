@@ -168,7 +168,9 @@ function collectProviderImageCandidates(payload) {
 
 export async function normalizeProviderImagePayload(payload, body, log, defaultFormat) {
   const candidates = collectProviderImageCandidates(payload);
-  const normalized = [];
+  // fork-module(#434 typecheckStock): annotate — candidate-normalizer results land here;
+  // the bare empty literal typed the array never[], rejecting every push.
+  const normalized: Record<string, any>[] = [];
   for (const candidate of candidates) {
     const item = await normalizeProviderImageCandidate(candidate, body, defaultFormat);
     if (item) normalized.push(item);

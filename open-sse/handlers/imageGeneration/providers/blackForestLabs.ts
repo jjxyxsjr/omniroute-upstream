@@ -104,7 +104,9 @@ export async function handleBlackForestLabsImageGeneration({
   body,
   credentials,
   log,
-  signal = null,
+  // fork-module(#434 typecheckStock): callers pass AbortSignal | null — the bare default
+  // locked the binding to null, rejecting the real signal at the dispatch site.
+  signal = null as AbortSignal | null,
 }) {
   const startTime = Date.now();
   const token = credentials.apiKey || credentials.accessToken;

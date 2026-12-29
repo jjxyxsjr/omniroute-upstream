@@ -243,11 +243,6 @@ export async function handleOcr({
       `No OCR provider found for model "${model}". Available: ${Object.keys(OCR_PROVIDERS).join(", ")}`
     );
   }
-  // fork-module(#434 typecheckStock): the 400 above proves providerId/modelId resolved —
-  // assert so the transformation dispatch and success response below take strings.
-  const ocrProviderId = providerId as string;
-  const ocrModelId = modelId as string;
-
   if (
     providerId === VERTEX_DEEPSEEK_OCR_PROVIDER_ID &&
     modelId === VERTEX_DEEPSEEK_RETIRED_MODEL_ID

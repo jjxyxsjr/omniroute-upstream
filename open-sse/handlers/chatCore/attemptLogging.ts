@@ -675,7 +675,11 @@ export function persistAttemptLogs(args: PersistAttemptLogsArgs, ctx: PersistAtt
     logAuditEvent({
       action: "provider.warning",
       actor: "system",
-      target: [provider, finalConnectionId].filter(Boolean).join(":") || provider || model,
+      // fork-module(#434 typecheckStock): ctx.provider is string | null | undefined —
+      // coerce the all-unknown fallback to the optional string the audit entry takes
+      // (same idiom as the provider || undefined fields above).
+      target:
+        [provider, finalConnectionId].filter(Boolean).join(":") || provider || model || undefined,
       resourceType: "provider_warning",
       status: "warning",
       requestId: skillRequestId,

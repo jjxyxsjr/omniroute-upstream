@@ -61,7 +61,9 @@ function hasUsableImage(items: unknown[]): boolean {
 async function readImageResponse(
   response: Response,
   provider: string,
-  log: ImageFetchLog,
+  // fork-module(#434 typecheckStock): the caller holds an optional logger and every use
+  // below is already null-safe — widen the parameter to match.
+  log: ImageFetchLog | null | undefined,
   requestedOutputFormat?: string
 ): Promise<ImageEndpointResult> {
   if (!response.ok) {
@@ -107,7 +109,15 @@ async function readImageResponse(
 /** Map a failed image fetch (network error, header/body deadline) to a 502/504 result. */
 function imageFetchFailure(
   error: unknown,
-  ctx: { url: string; provider: string; log: ImageFetchLog; timedOut: boolean; timeoutMs: number }
+  // fork-module(#434 typecheckStock): same optional-logger contract as the fetch entry —
+  // the body only reads it through null-safe chains.
+  ctx: {
+    url: string;
+    provider: string;
+    log: ImageFetchLog | null | undefined;
+    timedOut: boolean;
+    timeoutMs: number;
+  }
 ): ImageEndpointResult {
   const message = ctx.timedOut
     ? `Request to ${ctx.url} timed out after ${ctx.timeoutMs}ms`

@@ -3,7 +3,10 @@ import { buildMultipartBody } from "../utils/audioMultipart.ts";
 import { audioStreamResponse } from "../utils/audioResponse.ts";
 import { CORS_HEADERS } from "../utils/cors.ts";
 import { errorResponse, sanitizeErrorMessage } from "../utils/error.ts";
-import { getRegisteredCredentialRefresher } from "../utils/registeredCredentialRefresher.ts";
+import {
+  getRegisteredCredentialRefresher,
+  RefreshableCredentials,
+} from "../utils/registeredCredentialRefresher.ts";
 import { saveImageSuccessResult, saveImageErrorResult } from "./imageResult.ts";
 import { buildXaiImageRequest } from "./imageGeneration/providers/xaiImage.ts";
 
@@ -27,7 +30,11 @@ function requestError(message: string, status = 400): Error & { status: number }
 export async function getGrokMediaToken(credentials?: GrokCredentials | null): Promise<string> {
   if (!credentials?.accessToken) throw requestError("Grok OAuth access token is required", 401);
   const refresher = getRegisteredCredentialRefresher();
-  const refreshed = refresher ? await refresher("grok-cli", credentials) : credentials;
+  // fork-module(#434 typecheckStock): the guard above proved accessToken is a string; the
+  // bag's extra null-typed fields sit outside the refresher contract, so cast to it.
+  const refreshed = refresher
+    ? await refresher("grok-cli", credentials as RefreshableCredentials)
+    : credentials;
   const expiresAt = refreshed.expiresAt ? Date.parse(refreshed.expiresAt) : null;
   if (
     !refreshed.accessToken ||

@@ -951,7 +951,10 @@ export function parseSSEToResponsesOutput(rawSSE, fallbackModel) {
 
   let terminalResponse = null;
   let terminalEventType = "";
-  let latestResponse = null;
+  // fork-module(#434 typecheckStock): annotate — Responses events carry the snapshot
+  // object; the bare null initializer locked the binding to null, rejecting the event
+  // assignment below.
+  let latestResponse: Record<string, unknown> | null = null;
   const outputItems = new Map();
 
   for (const evt of events) {

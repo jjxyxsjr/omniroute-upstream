@@ -3080,7 +3080,10 @@ async function handleNanoBananaImageGeneration({
       normalizePositiveNumber(process.env.NANOBANANA_POLL_INTERVAL_MS, 2500)
     );
 
-    let lastTaskData = null;
+    // fork-module(#434 typecheckStock): annotate — the poll body stores the latest task
+    // object here; the bare null initializer typed it null and the timeout reads below
+    // (.successFlag) collapsed to never.
+    let lastTaskData: Record<string, any> | null = null;
     const deadline = Date.now() + timeoutMs;
 
     while (Date.now() < deadline) {
@@ -3185,7 +3188,9 @@ async function handleNanoBananaImageGeneration({
 }
 
 function normalizeNanoBananaSyncPayload(data, prompt) {
-  const images = [];
+  // fork-module(#434 typecheckStock): annotate — the bare empty literal typed the array
+  // never[], rejecting every push below.
+  const images: Record<string, any>[] = [];
 
   if (data.image) {
     images.push({ b64_json: data.image, revised_prompt: prompt });
