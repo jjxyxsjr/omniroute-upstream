@@ -173,14 +173,15 @@ function demoteUnpairedToolResults(userInputMessage, previousTurn) {
   const useIds = new Set(
     (previousTurn?.assistantResponseMessage?.toolUses ?? []).map((u) => u.toolUseId)
   );
-  const paired = [];
-  const unpaired = [];
+  // fork-module(#434 typecheckStock): annotate — bare `[]` inferred never[] under strictNullChecks
+  const paired: OrphanToolResult[] = [];
+  const unpaired: OrphanToolResult[] = [];
   for (const result of context.toolResults) {
     (useIds.has(result?.toolUseId) ? paired : unpaired).push(result);
   }
   if (unpaired.length === 0) return;
 
-  const texts = (unpaired as OrphanToolResult[]).map(orphanToolResultText).join("\n\n");
+  const texts = unpaired.map(orphanToolResultText).join("\n\n");
   const originalContent = userInputMessage.content || "";
   userInputMessage.content = originalContent ? `${originalContent}\n\n${texts}` : texts;
 
@@ -215,19 +216,21 @@ function orphanToolResultText(tr: OrphanToolResult): string {
 }
 
 function convertMessages(messages, tools, model) {
-  let history = [];
-  let currentMessage = null;
+  // fork-module(#434 typecheckStock): annotate — bare `[]`/`= null` inferred never[]/`null`
+  // under strictNullChecks; every later push/read on these narrowed to never (~70 errors).
+  let history: Record<string, any>[] = [];
+  let currentMessage: Record<string, any> | null = null;
 
-  let pendingUserContent = [];
-  let pendingAssistantContent = [];
-  let pendingToolResults = [];
+  let pendingUserContent: string[] = [];
+  let pendingAssistantContent: string[] = [];
+  let pendingToolResults: Record<string, any>[] = [];
   // Text-only assistant turns that arrived in the middle of an open tool-result
   // batch. They are held back so the batch stays contiguous, then emitted as
   // their own assistant turn right after the batch flushes — see
   // `interruptsOpenToolBatch` below (issue #8903).
   let deferredAssistantContent: string[] = [];
   let pendingImages: Array<{ format: string; source: { bytes: string } }> = [];
-  let currentRole = null;
+  let currentRole: string | null = null;
   let toolsAttached = false;
   let toolDocs = "";
   // The actual turn object that ends up carrying `toolDocs` (issue #13652).
@@ -236,7 +239,7 @@ function convertMessages(messages, tools, model) {
   // resent multi-turn request) we need to know it was NOT promoted, and embed
   // the doc text directly onto it instead of letting it get re-glued onto
   // whatever the newest turn happens to be.
-  let toolDocsCarrier = null;
+  let toolDocsCarrier: Record<string, any> | null = null; // fork-module(#434 typecheckStock): annotate
 
   // Claude and Kimi K3 accept images in Kiro. The other non-Claude models
   // (deepseek, minimax, glm, qwen3-coder-next) answer 400 IMAGE_FORMAT_UNSUPPORTED,
@@ -488,7 +491,7 @@ function convertMessages(messages, tools, model) {
     } else if (role === "assistant") {
       // Extract text content and tool uses
       let textContent = "";
-      let toolUses = [];
+      let toolUses: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate
 
       if (Array.isArray(msg.content)) {
         const textBlocks = msg.content.filter((c) => c.type === "text");
@@ -558,7 +561,7 @@ function convertMessages(messages, tools, model) {
   // assistant/tool turn, synthesize a neutral filler ("...") instead of the
   // literal "Continue", which Kiro can read as a real instruction (#5231).
   if (history.length > 0 && history[history.length - 1].userInputMessage) {
-    currentMessage = history.pop();
+    currentMessage = history.pop() ?? null; // fork-module(#434 typecheckStock): guard checked length
   } else {
     currentMessage = {
       userInputMessage: {
@@ -575,10 +578,13 @@ function convertMessages(messages, tools, model) {
   if (!currentMessage?.userInputMessage?.userInputMessageContext?.tools) {
     const carrier = history.find((item) => item?.userInputMessage?.userInputMessageContext?.tools);
     if (carrier?.userInputMessage?.userInputMessageContext?.tools) {
-      if (!currentMessage.userInputMessage.userInputMessageContext) {
-        currentMessage.userInputMessage.userInputMessageContext = {};
+      // fork-module(#434 typecheckStock): the guard above read currentMessage via ?., but the
+      // synthesized filler branch always leaves it non-null — assert for the narrowings below.
+      const cm = currentMessage!;
+      if (!cm.userInputMessage.userInputMessageContext) {
+        cm.userInputMessage.userInputMessageContext = {};
       }
-      currentMessage.userInputMessage.userInputMessageContext.tools =
+      cm.userInputMessage.userInputMessageContext.tools =
         carrier.userInputMessage.userInputMessageContext.tools;
     }
   }

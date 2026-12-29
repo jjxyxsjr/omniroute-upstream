@@ -680,7 +680,8 @@ export function releasePacingSlot(release: (() => void) | null): void {
  * here so each arm holds one call; the loop control stays at the seam.
  */
 export function logRefusedOutcome(
-  log: { warn?: (tag: string, message: string) => void } | undefined,
+  // fork-module(#434 typecheckStock): callers hold the executor's nullable logger
+  log: { warn?: (tag: string, message: string) => void } | null | undefined,
   cid: string,
   masked: string,
   setAsideMs: number | null,
@@ -706,7 +707,8 @@ export function logRefusedOutcome(
  * lives here so the arm holds one call; the loop control stays at the seam.
  */
 export function log429Outcome(
-  log: { warn?: (tag: string, message: string) => void } | undefined,
+  // fork-module(#434 typecheckStock): callers hold the executor's nullable logger
+  log: { warn?: (tag: string, message: string) => void } | null | undefined,
   cid: string,
   arm: "stop" | "park" | "rotate",
   masked: string,

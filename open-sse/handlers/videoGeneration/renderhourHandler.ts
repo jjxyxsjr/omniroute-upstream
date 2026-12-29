@@ -70,7 +70,7 @@ async function uploadVideoInputs(body: Body, target: RenderhourUploadTarget) {
 
 async function toVideoItems(urls: string[], wantsBase64: boolean) {
   if (!wantsBase64) return urls.map((url) => ({ url, format: "mp4" }));
-  const items = [];
+  const items: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate
   for (const url of urls) {
     const response = await fetch(url);
     if (!response.ok) throw new Error(`RenderHour file download failed (${response.status})`);

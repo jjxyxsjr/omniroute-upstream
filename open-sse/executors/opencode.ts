@@ -530,7 +530,8 @@ export class OpencodeExecutor extends BaseExecutor {
 
   /** Emit one info line per cooldown-skipped account seen this request. */
   private logSkippedCooldownAccounts(
-    log: { info?: (...args: unknown[]) => void } | undefined,
+    // fork-module(#434 typecheckStock): callers hold the executor's nullable logger
+    log: { info?: (...args: unknown[]) => void } | null | undefined,
     cid: string,
     skippedCooldown: Map<string, number>
   ): void {
@@ -643,7 +644,9 @@ export class OpencodeExecutor extends BaseExecutor {
     const decoder = new TextDecoder();
     const encoder = new TextEncoder();
     let buffer = "";
-    const reader = response.body.getReader();
+    // fork-module(#434 typecheckStock): a 2xx SSE response carries a body; assert the invariant
+    // (behavior for a null body is the same TypeError, just earlier).
+    const reader = response.body!.getReader();
     let closed = false;
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
@@ -1065,7 +1068,9 @@ export class OpencodeExecutor extends BaseExecutor {
         // Opt-in (#13615): after repeated transient failures, release the failed body
         // and wait (bounded) before the next account; a client abort stops the loop.
         const pauseMs = transientRetryDelayMs(transientStreak, transientPausedMs);
-        if (pauseMs > 0 && lastResult !== null && isOpencodeTransientFailoverBackoffEnabled()) {
+        // fork-module(#434 typecheckStock): != null also excludes undefined (the declared type
+        // is a tri-state), which previously would have crashed the spread below.
+        if (pauseMs > 0 && lastResult != null && isOpencodeTransientFailoverBackoffEnabled()) {
           lastResult = { ...lastResult, response: releaseResponseBody(lastResult.response) };
           transientPausedMs += pauseMs;
           log?.info?.(
@@ -1538,7 +1543,9 @@ export class OpencodeExecutor extends BaseExecutor {
     // Off, unpublished or invalid: the registered base URL (or operator override).
     // A gated free-tier request keeps the inference contract's constant and never consults the catalog.
     const base =
-      Boolean(model) && isGatedFreeTierRequest(surface, this.provider, model)
+      typeof model === "string" &&
+      model.length > 0 &&
+      isGatedFreeTierRequest(surface, this.provider, model)
         ? freeTierDispatchBase()
         : (customBase ?? getPublishedBaseUrl(this.provider, model) ?? this.config.baseUrl);
     const requestFormat = this._requestFormat ?? resolveOpencodeTargetFormat(this.provider, model);
@@ -1571,7 +1578,10 @@ export class OpencodeExecutor extends BaseExecutor {
     // 2026-10-21 answers 403 "Model access is disabled" to a real API key while serving
     // `Bearer public` — the credential flips with the lane; see opencodeFreeTierContract.ts.
     const surface = this._surface(credentials);
-    const gatedScope = Boolean(model) && isGatedFreeTierRequest(surface, this.provider, model);
+    // fork-module(#434 typecheckStock): typeof-narrow (Boolean() left model string | undefined
+    // at the strict `model: string` param; same truthiness semantics).
+    const gatedScope =
+      typeof model === "string" && model.length > 0 && isGatedFreeTierRequest(surface, this.provider, model);
     const freeTier = gatedScope ? resolveFreeTierCredential() : null;
     // #8467: honor Extra API Keys rotation via BaseExecutor.resolveEffectiveKey.
     // Fall back to accessToken only when no apiKey/extras resolve to a key.

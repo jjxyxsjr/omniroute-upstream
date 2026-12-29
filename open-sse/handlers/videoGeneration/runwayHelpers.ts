@@ -137,7 +137,7 @@ export async function normalizeRunwayVideoResult(task, body, signal: AbortSignal
 
   // One byte budget for all outputs, so a task listing many URLs stays under the video cap.
   let remainingBytes: number = UPSTREAM_MEDIA_LIMITS.video.maxBytes;
-  const videos = [];
+  const videos: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate
   for (const url of urls) {
     let video: Buffer;
     try {

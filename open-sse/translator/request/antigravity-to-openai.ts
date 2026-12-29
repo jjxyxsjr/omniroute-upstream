@@ -317,9 +317,10 @@ function convertContent(content, toolCallIds) {
     return null;
   }
 
-  const textParts = [];
-  const toolCalls = [];
-  const toolResults = [];
+  // fork-module(#434 typecheckStock): annotate — bare `[]` inferred never[] under strictNullChecks
+  const textParts: Record<string, any>[] = [];
+  const toolCalls: Record<string, any>[] = [];
+  const toolResults: Record<string, any>[] = [];
   let reasoningContent = "";
 
   for (const part of content.parts) {

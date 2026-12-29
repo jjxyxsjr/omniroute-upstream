@@ -109,7 +109,9 @@ function fnv1a32Hex(value) {
   return hash.toString(16).padStart(8, "0");
 }
 
-function normalizeToolUseId(value) {
+// fork-module(#434 typecheckStock): annotate — callers deref the result right after the
+// BEDROCK_TOOL_ID_PATTERN fast-path; the null arm is the not-a-string case only.
+function normalizeToolUseId(value): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   if (!trimmed) return null;
@@ -118,8 +120,10 @@ function normalizeToolUseId(value) {
   return `${sanitized}_${fnv1a32Hex(trimmed)}`;
 }
 
+// fork-module(#434 typecheckStock): annotate message/content accumulators — bare `[]`
+// inferred never[] under strictNullChecks (every push/access below narrowed to never).
 function createToolUseIdNormalizer(messages) {
-  const rawIds = [];
+  const rawIds: string[] = [];
   for (const message of messages) {
     if (message?.role === "tool") rawIds.push(message.tool_call_id);
     for (const call of Array.isArray(message?.tool_calls) ? message.tool_calls : []) {
@@ -142,7 +146,9 @@ function createToolUseIdNormalizer(messages) {
     const original = value.trim();
     if (BEDROCK_TOOL_ID_PATTERN.test(original)) return original;
     if (mappedIds.has(original)) return mappedIds.get(original);
-    const base = normalizeToolUseId(original);
+    // fork-module(#434 typecheckStock): original is a string here (trimmed above), so the
+    // helper's only null arm (non-string input) is unreachable — assert the invariant.
+    const base = normalizeToolUseId(original)!;
     let candidate = base;
     let counter = 0;
     while (usedIds.has(candidate)) {
@@ -168,7 +174,7 @@ function textBlocksFromContent(
   if (!Array.isArray(content)) return [];
 
   const normalizeId = options.normalizeId || normalizeToolUseId;
-  const blocks = [];
+  const blocks: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate
   const pushPart = (part) => {
     if (typeof part === "string") {
       if (part.trim()) blocks.push({ text: part });
@@ -229,7 +235,7 @@ function textBlocksFromContent(
 }
 
 function systemBlocksFromOpenAI(messages, cachePoints = false) {
-  const blocks = [];
+  const blocks: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate
   for (const message of messages) {
     const role = message?.role;
     if (role !== "system" && role !== "developer") continue;
@@ -253,7 +259,7 @@ function toolResultContentFromMessage(message) {
   const content = message.content;
   if (typeof content === "string") return [{ text: visibleText(content) }];
   if (Array.isArray(content)) {
-    const result = [];
+    const result: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate
     for (const part of content) {
       if (typeof part === "string") {
         result.push({ text: visibleText(part) });
@@ -311,7 +317,7 @@ function messageHasToolResult(message) {
 // tool-result turn — that would make a non-adjacent result look immediate.
 // The other direction (tool result, then plain user text) still merges.
 function mergeConsecutiveMessagesByRole(messages) {
-  const merged = [];
+  const merged: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate
   for (const message of messages) {
     const previous = merged[merged.length - 1];
     const sameRole =
@@ -418,7 +424,7 @@ function enforceCachePointLimit(system, messages) {
 }
 
 function messagesFromOpenAI(messages, cachePoints = false) {
-  const converted = [];
+  const converted: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate
   const pendingToolUseIds = new Set();
   const normalizeId = createToolUseIdNormalizer(messages);
   const answeredToolUseIds = collectAnsweredToolUseIds(messages, normalizeId);
@@ -497,7 +503,7 @@ function messagesFromOpenAI(messages, cachePoints = false) {
 
 function toolConfigFromOpenAI(tools, toolChoice): ToolConfiguration | undefined {
   if (!Array.isArray(tools) || tools.length === 0) return undefined;
-  const bedrockTools = [];
+  const bedrockTools: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate
   for (const tool of tools) {
     const t = asRecord(tool);
     const fn = t.type === "function" ? asRecord(t.function) : t;
@@ -513,10 +519,13 @@ function toolConfigFromOpenAI(tools, toolChoice): ToolConfiguration | undefined 
   }
   if (bedrockTools.length === 0) return undefined;
 
+  // fork-module(#434 typecheckStock): the Converse wire shapes are built here as plain
+  // records (structural supertypes of the SDK's $unknown-tagged unions) — cast at the
+  // SDK boundary instead of threading the SDK union types through the builders.
   const config: {
-    tools: typeof bedrockTools;
+    tools: ToolConfiguration["tools"];
     toolChoice?: ToolConfiguration["toolChoice"];
-  } = { tools: bedrockTools };
+  } = { tools: bedrockTools as ToolConfiguration["tools"] };
   if (toolChoice === "required") config.toolChoice = { any: {} };
   else if (toolChoice === "auto") config.toolChoice = { auto: {} };
   else if (toolChoice && typeof toolChoice === "object") {
@@ -627,9 +636,11 @@ function claudeThinkingFields(model, request, inferenceConfig, payload) {
 
 // Claude 4.6+ answers 400 to a Converse request whose last turn is the assistant's. Same-role
 // turns are already merged, so one pop leaves a user turn; a lone turn is kept.
-function dropRejectedAssistantPrefill(model, messages) {
+// fork-module(#434 typecheckStock): annotate — SDK $unknown unions make plain builders
+// structurally wider; the cast sits at the single SDK-boundary call instead.
+function dropRejectedAssistantPrefill(model, messages: unknown[]) {
   if (!claudeModelRejectsAssistantPrefill(model) || messages.length < 2) return;
-  if (messages.at(-1)?.role === "assistant") messages.pop();
+  if ((messages.at(-1) as Record<string, any>)?.role === "assistant") messages.pop();
 }
 
 // Converse model ids that reject a `system` block ("This model doesn't support system
@@ -693,7 +704,12 @@ export function openAIToBedrockConverse(model, body) {
     messages: messagesFromOpenAI(messages, cachePoints),
   };
 
-  dropRejectedAssistantPrefill(model, payload.messages);
+  dropRejectedAssistantPrefill(
+    model,
+    // fork-module(#434 typecheckStock): builder output is structurally wider than the SDK
+    // $unknown-tagged Message union; the pop/role-read doesn't need the union.
+    payload.messages as unknown as Record<string, any>[]
+  );
 
   const system = systemBlocksFromOpenAI(messages, cachePoints);
   if (cachePoints) enforceCachePointLimit(system, payload.messages);
@@ -755,9 +771,10 @@ function usageFromBedrock(usage) {
 }
 
 function contentBlocksToOpenAIMessage(blocks) {
-  const text = [];
-  const reasoning = [];
-  const toolCalls = [];
+  // fork-module(#434 typecheckStock): annotate — bare `[]` inferred never[] under strictNullChecks
+  const text: string[] = [];
+  const reasoning: string[] = [];
+  const toolCalls: Record<string, any>[] = [];
   for (const block of Array.isArray(blocks) ? blocks : []) {
     if (typeof block?.text === "string") text.push(block.text);
     if (typeof block?.reasoningContent?.reasoningText?.text === "string") {
@@ -810,7 +827,9 @@ function done() {
   return encoder.encode("data: [DONE]\n\n");
 }
 
-function openAIChunk(meta, delta, finishReason = null, usage = undefined) {
+// fork-module(#434 typecheckStock): default-cast — bare `= null` typed finishReason as null,
+// rejecting the real reason strings callers pass.
+function openAIChunk(meta, delta, finishReason = null as string | null, usage = undefined) {
   const chunk: Record<string, unknown> = {
     id: meta.id,
     object: "chat.completion.chunk",
@@ -931,7 +950,8 @@ function createOpenAIStreamFromBedrock(stream, model) {
   const meta = { id: `chatcmpl-bedrock-${randomUUID()}`, model };
   const toolState = createBedrockToolStreamState();
   let finishReason = "stop";
-  let finalUsage = null;
+  // fork-module(#434 typecheckStock): annotate — usageFromBedrock result assigned below
+  let finalUsage: Record<string, number> | null = null;
 
   return new ReadableStream({
     async start(controller) {
@@ -1039,7 +1059,9 @@ export class BedrockExecutor extends BaseExecutor {
     this.clientFactory = clientFactory;
   }
 
-  buildUrl(model, stream, _urlIndex = 0, credentials = null) {
+  // fork-module(#434 typecheckStock): explicit contract — matches BaseExecutor.buildUrl;
+  // the annotation makes tsc point at any non-string return path here.
+  buildUrl(model, stream, _urlIndex = 0, credentials = null): string {
     return buildBedrockNativeConverseUrl(
       resolveBedrockRegion(credentials?.providerSpecificData),
       model,

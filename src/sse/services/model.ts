@@ -711,7 +711,9 @@ export async function getModelInfo(modelStr) {
   // Check custom provider nodes first (for both alias and non-alias formats)
   if (parsed.providerAlias || parsed.provider) {
     // Ensure prefixToCheck is always a concise identifier, not a full model string
-    const prefixToCheck = parsed.providerAlias || parsed.provider;
+    // fork-module(#434 typecheckStock): the guard above proved one arm is a string —
+    // assert so the strict `string` params below (strip/reserved-prefix set) accept it.
+    const prefixToCheck = (parsed.providerAlias || parsed.provider) as string;
 
     // New nodes still cannot claim reserved prefixes. Persisted legacy nodes
     // keep a live builtin's prefix only while it has no active configured
@@ -749,6 +751,7 @@ export async function getModelInfo(modelStr) {
 
       // Check Anthropic Compatible nodes
       const anthropicNodes = await getCachedProviderNodes({ type: "anthropic-compatible" });
+      // fork-module(#434 typecheckStock): same null-row retype as matchedOpenAI above.
       const matchedAnthropic = anthropicNodes.find(
         (node) => node !== null && (node.prefix === prefixToCheck || node.id === prefixToCheck)
       );

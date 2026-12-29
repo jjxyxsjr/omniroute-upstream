@@ -309,7 +309,9 @@ export type ExecuteInput = {
   /** Delegated Context Editing (Claude only): when enabled, attach the
    * `context_management.clear_tool_uses` strategy so the provider clears stale
    * tool-use blocks server-side. Honored only on the genuine `claude` path. */
-  contextEditing?: { enabled: boolean } | null;
+  // fork-module(#434 typecheckStock): enabled is optional — callers hold a tri-state flag
+  // and absent means off (same falsy read the executor does).
+  contextEditing?: { enabled?: boolean } | null;
   /** Request-scoped owner & privacy context for Persistent background lifecycle. */
   persistentContext?: { ownerKeyId?: string | null; noLog?: boolean } | null;
 };

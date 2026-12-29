@@ -103,7 +103,9 @@ export async function handleMusicGeneration({
   body = clampPollBody(body);
   const { provider, model } = parseMusicModel(body.model);
 
-  if (!provider) {
+  // fork-module(#434 typecheckStock): guard model too — parse nulls provider/model together
+  // (same shape as the video handler), so reaching dispatch with no model was unreachable.
+  if (!provider || !model) {
     return {
       success: false as const,
       status: 400,
@@ -298,7 +300,7 @@ async function handleComfyUIMusicGeneration({ model, provider, providerConfig, b
     const historyEntry = await pollComfyResult(providerConfig.baseUrl, promptId, 300_000);
     const outputFiles = extractComfyOutputFiles(historyEntry);
 
-    const audioFiles = [];
+    const audioFiles: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate
     for (const file of outputFiles) {
       const buffer = await fetchComfyOutput(
         providerConfig.baseUrl,

@@ -110,9 +110,10 @@ export function extractSSEErrorFrame(rawSSE: unknown): { message: string; status
  */
 function readSSEEvents(rawSSE) {
   const lines = String(rawSSE || "").split("\n");
-  const events = [];
+  // fork-module(#434 typecheckStock): annotate — closure-captured `[]` infers never[] under strictNullChecks
+  const events: { event: string | undefined; data: any }[] = [];
   let currentEvent = "";
-  let currentData = [];
+  let currentData: string[] = [];
 
   const flush = () => {
     if (currentData.length === 0) {
@@ -236,7 +237,8 @@ function newChoiceAcc(): ChoiceAcc {
  * several JSON objects in one block: then each data line is its own chunk.
  */
 function readOpenAIChunks(rawSSE) {
-  const chunks = [];
+  // fork-module(#434 typecheckStock): annotate — JSON.parse results pushed from a closure
+  const chunks: any[] = [];
   let event: string[] = [];
 
   const parseData = (payload: string) => {
@@ -451,7 +453,7 @@ export function parseSSEToClaudeResponse(rawSSE, fallbackModel) {
   let model = fallbackModel || "claude";
   let role = "assistant";
   let stopReason = "end_turn";
-  let stopSequence = null;
+  let stopSequence: string | null = null; // fork-module(#434 typecheckStock): annotate
   let safeguardResults: unknown = null;
   let sawClaudeEvent = false;
   let sawClaudeTerminal = false;
@@ -607,7 +609,7 @@ export function parseSSEToClaudeResponse(rawSSE, fallbackModel) {
 
   if (!sawClaudeEvent) return null;
 
-  const content = [];
+  const content: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate heterogeneous blocks
   const toolUseCompleteness: boolean[] = [];
   // Passthrough tool calls (server_tool_use, ...) whose input never finished.
   const incompletePassthroughToolCalls = new Set<unknown>();
@@ -927,7 +929,7 @@ function withholdCutResponsesFunctionCalls(streamCut: boolean, items: unknown[])
 
 export function parseSSEToResponsesOutput(rawSSE, fallbackModel) {
   const lines = String(rawSSE || "").split("\n");
-  const events = [];
+  const events: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate parsed records
 
   for (const line of lines) {
     const trimmed = line.trim();

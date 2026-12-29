@@ -226,7 +226,14 @@ export class DefaultExecutor extends BaseExecutor {
     }
   }
 
-  buildUrl(model, stream, urlIndex = 0, credentials: ProviderCredentials | null = null) {
+  // fork-module(#434 typecheckStock): explicit contract — BaseExecutor.buildUrl returns string;
+  // the annotation forces tsc to point at any non-string return path in this override.
+  buildUrl(
+    model,
+    stream,
+    urlIndex = 0,
+    credentials: ProviderCredentials | null = null
+  ): string {
     void model;
     void stream;
     void urlIndex;
@@ -280,7 +287,8 @@ export class DefaultExecutor extends BaseExecutor {
         return baseUrl.replace(/\/(?:chat\/completions|chat)$/, "/responses");
       }
       case "perplexity-agent":
-        return this.config.baseUrl;
+        // fork-module(#434 typecheckStock): "" fallback matches BaseExecutor.buildUrl's contract
+        return this.config.baseUrl || "";
       case "digitalocean":
       case "mistral":
       case "openai": {
@@ -297,7 +305,10 @@ export class DefaultExecutor extends BaseExecutor {
           credentials.providerSpecificData.baseUrl.trim()
             ? (credentials.providerSpecificData.baseUrl as string)
             : null;
-        const chatUrl = customBaseUrl ? normalizeOpenAIChatUrl(customBaseUrl) : this.config.baseUrl;
+        // fork-module(#434 typecheckStock): "" fallback matches BaseExecutor.buildUrl's contract
+        // (chatUrl is otherwise string | undefined and both returns/uses below demand string).
+        const chatUrl =
+          customBaseUrl ? normalizeOpenAIChatUrl(customBaseUrl) : this.config.baseUrl || "";
         if (
           credentials?.providerSpecificData?._omnirouteForceResponsesUpstream === true ||
           getModelTargetFormat(this.provider, model) === "openai-responses"

@@ -477,7 +477,9 @@ export async function handleXaiVideoGeneration({
       payload: buildXaiVideoPayload(model, prompt, body),
       log,
       headers,
-      deadline: startTime + timeoutMs,
+      // fork-module(#434 typecheckStock): the knobError guard above proved these knobs valid;
+      // TS can't narrow through the helper's return, so assert the invariant here.
+      deadline: startTime + timeoutMs!,
       signal,
     });
     if (!created.requestId) {
@@ -488,8 +490,8 @@ export async function handleXaiVideoGeneration({
       statusUrl,
       requestId: created.requestId,
       token: requestToken,
-      deadline: startTime + timeoutMs,
-      pollIntervalMs,
+      deadline: startTime + timeoutMs!,
+      pollIntervalMs: pollIntervalMs!,
       maxPolls,
       headers,
       signal,

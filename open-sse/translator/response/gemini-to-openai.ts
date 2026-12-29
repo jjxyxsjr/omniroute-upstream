@@ -446,7 +446,7 @@ export function geminiToOpenAIResponse(chunk, state) {
   const modelVersion =
     typeof response.modelVersion === "string" ? response.modelVersion.toLowerCase() : "";
   const parseTextualReasoningTags = !chunk.response && !modelVersion.startsWith("antigravity/");
-  const results = [];
+  const results: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate SSE events
   const candidate = response.candidates?.[0];
 
   if (!candidate) {
@@ -774,7 +774,7 @@ export function geminiToOpenAIResponse(chunk, state) {
   // Grounding Metadata (Google Search)
   const grounding = candidate.groundingMetadata || candidate.grounding_metadata;
   if (grounding && !state.groundingProcessed) {
-    const citations = [];
+    const citations: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate
     if (grounding.groundingChunks || grounding.grounding_chunks) {
       const chunks = grounding.groundingChunks || grounding.grounding_chunks;
       for (const chunk of chunks) {

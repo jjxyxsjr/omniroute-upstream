@@ -570,7 +570,10 @@ function buildAdaptiveEffortContext(
 }
 
 function normalizeAttemptBody(opts: PrepareUpstreamBodyOptions): Body {
-  const { modelToCall, provider, targetFormat, log } = opts;
+  // fork-module(#434 typecheckStock): provider is nullable on the options bag; normalize it
+  // once (getUnsupportedParams/strip helpers take strict strings).
+  const { modelToCall, targetFormat, log } = opts;
+  const provider = opts.provider ?? undefined;
   const modifiedBody = applyAttemptModelModifiers(opts);
   const translatedDisabled = hasDisabledThinkingObject(modifiedBody);
   const translatedBody = applySavedModelRequestDefaults(opts, modifiedBody);
@@ -582,15 +585,16 @@ function normalizeAttemptBody(opts: PrepareUpstreamBodyOptions): Body {
     !Array.isArray(translatedBody.chat_template_kwargs)
       ? (translatedBody.chat_template_kwargs as Body)
       : null;
-  const hasExplicitTemplateReasoning =
-    // fork-module(#434 typecheckStock): `provider?.startsWith(...) && ...` chains to
-    // boolean | undefined (null provider); `=== true` keeps the same truthiness as boolean.
-    provider?.startsWith("openai-compatible-") === true &&
-    targetFormat === FORMATS.OPENAI &&
-    Array.isArray(translatedBody.messages) &&
-    translatedBody.input === undefined &&
-    (typeof templateKwargs?.thinking === "boolean" ||
-      typeof templateKwargs?.enable_thinking === "boolean");
+  // fork-module(#434 typecheckStock): Boolean() — provider?.startsWith yields
+  // boolean|undefined and the && chain propagates it into the strict boolean params below.
+  const hasExplicitTemplateReasoning = Boolean(
+    provider?.startsWith("openai-compatible-") &&
+      targetFormat === FORMATS.OPENAI &&
+      Array.isArray(translatedBody.messages) &&
+      translatedBody.input === undefined &&
+      (typeof templateKwargs?.thinking === "boolean" ||
+        typeof templateKwargs?.enable_thinking === "boolean")
+  );
   const hadExplicitReasoning =
     hasExplicitReasoningField(translatedBody) || hasExplicitTemplateReasoning;
   const canApplyVariantThinking = canApplyCheaperInferenceVariantThinking(
@@ -636,6 +640,8 @@ function normalizeAttemptBody(opts: PrepareUpstreamBodyOptions): Body {
   if (isOpencodeGoProvider(provider ?? "")) bodyToSend = stripBooleanReasoning(bodyToSend);
   const { strippedParams } = stripUnsupportedParams(
     bodyToSend,
+    // fork-module(#434 typecheckStock): provider is nullable on the bag; the registry lookup
+    // treats a missing provider as no per-host rows (same empty list the cache miss gives).
     getUnsupportedParams(provider ?? "", modelToCall)
   );
   if (strippedParams.length > 0) {
@@ -663,8 +669,8 @@ function applyAttemptModelModifiers(opts: PrepareUpstreamBodyOptions): Body {
   const withTier = applyModelServiceTier(
     translatedBody,
     modelServiceTier,
-    // fork-module(#434 typecheckStock): the param is `... | undefined` — null (no psd)
-    // and undefined (absent psd) are the same no-op at the tier guard.
+    // fork-module(#434 typecheckStock): the bag's PSD is a nullable Record; the consumer
+    // reads one boolean off it — same empty semantics for null as for undefined.
     credentials?.providerSpecificData ?? undefined
   );
   if (getForcedReasoningEffort(credentials)) return withTier;

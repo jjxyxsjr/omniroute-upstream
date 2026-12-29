@@ -273,7 +273,7 @@ function getSystemId(credentials: ZedCredentials | null | undefined): string {
 async function fetchJson(url: string, options: RequestInit) {
   const res = await fetch(url, options);
   const text = await res.text();
-  let data = null;
+  let data: any = null; // fork-module(#434 typecheckStock): annotate — JSON.parse result below
   if (text) {
     try {
       data = JSON.parse(text);
@@ -322,7 +322,11 @@ function normalizeOrganizationId(value: unknown): string {
   return String(value);
 }
 
-export function resolveZedOrganizationId(credentials: ZedCredentials, userInfo = null): string {
+// fork-module(#434 typecheckStock): default-cast — bare `= null` typed userInfo as null
+export function resolveZedOrganizationId(
+  credentials: ZedCredentials,
+  userInfo = null as Record<string, any> | null
+): string {
   const psd = credentials?.providerSpecificData || {};
   const explicit = normalizeOrganizationId(psd.organizationId || psd.defaultOrganizationId);
   if (explicit) return explicit;

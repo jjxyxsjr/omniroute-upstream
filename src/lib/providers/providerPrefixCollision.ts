@@ -40,9 +40,12 @@ function warnCollision(collision: ProviderPrefixCollision): void {
 export async function canGrandfatherProviderPrefix(prefix: string): Promise<boolean> {
   const builtinProvider = builtinForPrefix(prefix);
   if (!builtinProvider) return false; // Non-registry reservations (retired tombstones) stay closed.
-  const nodes = await getCachedProviderNodes();
-  // fork-module(#434 typecheckStock): cached loader elements are `Record | null`; skip null
-  // rows here instead of letting String(null) mint "null"-id collision warnings below.
+  // fork-module(#434 typecheckStock): the read cache may report null on a cold start — treat
+  // as "no nodes" (same empty result the cache's own miss path produces) instead of crashing.
+  // Its element type also admits nulls; drop those rows (they previously crashed the scan).
+  const nodes = ((await getCachedProviderNodes()) ?? []).filter(
+    (node): node is Record<string, unknown> => node != null
+  );
   const matching = nodes.filter(
     (node): node is Record<string, unknown> =>
       node !== null && compatibleTypes.has(String(node.type)) && node.prefix === prefix
@@ -62,7 +65,9 @@ export async function canGrandfatherProviderPrefix(prefix: string): Promise<bool
 }
 
 export async function getProviderPrefixCollisions(): Promise<ProviderPrefixCollision[]> {
-  const nodes = await getCachedProviderNodes();
+  const nodes = ((await getCachedProviderNodes()) ?? []).filter(
+    (node): node is Record<string, unknown> => node != null
+  ); // fork-module(#434 typecheckStock): cold-start/array nulls = no rows (was a crash)
   const active = new Map<string, boolean>();
   const collisions: ProviderPrefixCollision[] = [];
   for (const node of nodes) {

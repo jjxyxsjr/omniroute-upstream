@@ -930,14 +930,11 @@ export class DevinDesktopExecutor extends BaseExecutor {
           if (!sawEndStream) drain();
           if (pending.length !== 0) throw new Error("Truncated Devin Desktop Connect frame");
           if (!sawEndStream) throw new Error("Devin Desktop Connect stream ended without trailers");
-          // fork-module(#434 typecheckStock): both vars are assigned inside the read-loop
-          // closures, but the checker keeps the `= null` init narrowing across drain() calls
-          // and reads `never` past the guard — restore the declared union before guarding.
-          const connectTrailerError = trailerError as ConnectTrailerError | null;
-          if (connectTrailerError) {
-            const detail = sanitizeErrorMessage(
-              `${connectTrailerError.code}: ${connectTrailerError.message}`
-            );
+          // fork-module(#434 typecheckStock): snapshot — trailerError reassigned in the read
+          // loop, so the if can't keep the narrowing for the field reads below.
+          const trailer = trailerError;
+          if (trailer) {
+            const detail = sanitizeErrorMessage(`${trailer.code}: ${trailer.message}`);
             emitError(`Devin Desktop stream error: ${detail}`);
             return;
           }
@@ -960,9 +957,9 @@ export class DevinDesktopExecutor extends BaseExecutor {
               },
             ],
           };
-          // fork-module(#434 typecheckStock): same closure-assignment init-narrowing as
-          // the trailer error above — restore the declared union before guarding.
-          const finalUsage = usage as DevinUsage | null;
+          // fork-module(#434 typecheckStock): `usage` is reassigned inside the read loop above,
+          // so flow analysis can't keep the `if` narrowing — snapshot the guard result.
+          const finalUsage = usage;
           if (finalUsage) {
             finalPayload.usage = {
               prompt_tokens: finalUsage.inputTokens,

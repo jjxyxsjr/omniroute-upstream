@@ -274,12 +274,13 @@ export class XaiExecutor extends BaseExecutor {
     credentials: ProviderCredentials | null = null
   ) {
     if (getModelTargetFormat(this.provider, model) === "openai-responses") {
-      return this.config.responsesBaseUrl || this.config.baseUrl;
+      // fork-module(#434 typecheckStock): "" fallback matches BaseExecutor.buildUrl's contract.
+      return this.config.responsesBaseUrl || this.config.baseUrl || "";
     }
     if (isResponsesEndpointPath(credentials?.requestEndpointPath)) {
-      return this.config.responsesBaseUrl || this.config.baseUrl;
+      return this.config.responsesBaseUrl || this.config.baseUrl || "";
     }
-    return this.config.baseUrl;
+    return this.config.baseUrl || "";
   }
 
   // xAI routes a request to the server that holds the conversation's cached prefix by the

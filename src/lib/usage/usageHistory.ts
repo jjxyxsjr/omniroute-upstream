@@ -1208,9 +1208,11 @@ export async function appendRequestLog({
   tokens: _tokens,
   status: _status,
 }: {
-  model?: string;
-  provider?: string;
-  connectionId?: string;
+  // fork-module(#434 typecheckStock): deprecated no-op sink — accept the nullable
+  // identity fields every stream caller passes; values are discarded below.
+  model?: string | null;
+  provider?: string | null;
+  connectionId?: string | null;
   tokens?: unknown;
   status?: string | number;
 }) {

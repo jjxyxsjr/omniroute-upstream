@@ -58,7 +58,7 @@ function flushThinkingContinuity(state) {
 export function claudeToOpenAIResponse(chunk, state) {
   if (!chunk) return null;
 
-  const results = [];
+  const results: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate SSE events
   const event = chunk.type;
 
   switch (event) {

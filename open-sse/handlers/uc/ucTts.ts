@@ -261,8 +261,9 @@ export interface HandleUcTextToSpeechInput {
   voice?: string;
   /** TTS model tier (defaults to `default`). */
   model?: string;
-  /** Connection credentials — providerSpecificData carries the UC durable cred. */
-  credentials?: { providerSpecificData?: Record<string, unknown> | null } | null;
+  // fork-module(#434 typecheckStock): audioSpeech hands over its provider-credentials bag
+  // (Record-shaped); only providerSpecificData is read below.
+  credentials?: { providerSpecificData?: Record<string, unknown> | null } | Record<string, any> | null;
   signal?: AbortSignal | null;
   /** Injectable fetch for the Clerk token mint (tests). */
   fetchImpl?: typeof fetch;

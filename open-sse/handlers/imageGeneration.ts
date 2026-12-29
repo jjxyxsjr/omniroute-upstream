@@ -416,10 +416,12 @@ export async function handleImageGeneration({
   credentials,
   log,
   resolvedProvider = null,
-  signal = null,
+  // fork-module(#434 typecheckStock): default-cast — bare `= null` typed these as `null`,
+  // so `signal?.aborted` narrowed to never and the handler callbacks rejected the values.
+  signal = null as AbortSignal | null,
   clientHeaders = null,
   peerLocality = null,
-  rosebudImageHandler = null,
+  rosebudImageHandler = null as ((args: Record<string, any>) => unknown) | null,
   // #16260 — IMAGE_GENERATION_LONG_JOBS, injected by the routes (the flag lives in src/):
   // `{ resolveTimeoutMs }` for the OpenAI-compatible path. Null keeps the default behavior.
   longJobs = null,
@@ -818,7 +820,7 @@ export async function handleImageGeneration({
       body,
       credentials,
       log,
-      signal,
+      signal: signal ?? undefined, // fork-module(#434 typecheckStock): param is | undefined
     });
   }
 
@@ -829,7 +831,7 @@ export async function handleImageGeneration({
       body,
       credentials,
       log,
-      signal,
+      signal: signal ?? undefined, // fork-module(#434 typecheckStock): param is | undefined
     });
   }
 
@@ -1111,7 +1113,9 @@ async function handleKieImageGeneration({
     payload = {
       prompt,
       aspectRatio: mapImageSize(size),
-      model: modelEntry.kieFluxKontextModel,
+      // fork-module(#434 typecheckStock): isFluxKontext implies modelEntry exists (line above),
+      // but TS can't narrow through the boolean — assert the implied non-null.
+      model: modelEntry!.kieFluxKontextModel,
       ...(imageUrl ? { inputImage: imageUrl } : {}),
     };
   } else if (isMarket) {
@@ -2558,8 +2562,9 @@ async function handleCodexImageGeneration({
   body,
   credentials,
   log,
-  referenceImages = [],
-  signal = null,
+  // fork-module(#434 typecheckStock): default-casts — bare `= []`/`= null` inferred never[]/null
+  referenceImages = [] as Array<{ bytes: Buffer; mime?: string }>,
+  signal = null as AbortSignal | null,
   logPath = "/v1/images/generations",
 }) {
   const startTime = Date.now();
@@ -2927,7 +2932,7 @@ async function handleNanoBananaImageGeneration({
   body,
   credentials,
   log,
-  signal = null,
+  signal = null as AbortSignal | null, // fork-module(#434 typecheckStock): default-cast
 }) {
   const startTime = Date.now();
   const token = credentials.apiKey || credentials.accessToken;

@@ -141,7 +141,9 @@ export class GithubExecutor extends BaseExecutor {
         "https://api.githubcopilot.com/responses"
       );
     }
-    return this.config.baseUrl;
+    // fork-module(#434 typecheckStock): "" fallback matches BaseExecutor.buildUrl's contract
+    // (same failure class as undefined at fetch time, without a lying `string | undefined`).
+    return this.config.baseUrl || "";
   }
 
   injectResponseFormat(messages: Array<Record<string, any>>, responseFormat: any) {

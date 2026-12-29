@@ -31,7 +31,11 @@ export type ImageFetchOptions = {
   signal?: AbortSignal | null;
 };
 
-function cancelledImageResult(provider: string, log: ImageFetchLog): ImageFetchFailure {
+// fork-module(#434 typecheckStock): log is optional (callers hold null-safe loggers).
+function cancelledImageResult(
+  provider: string,
+  log: ImageFetchLog | null | undefined
+): ImageFetchFailure {
   log?.info?.("IMAGE", `${provider} image request cancelled by caller`);
   return { success: false, status: 499, error: "Image generation request cancelled" };
 }
@@ -132,7 +136,8 @@ export async function fetchImageEndpoint(
   headers: Record<string, string>,
   body: BodyInit,
   provider: string,
-  log: ImageFetchLog,
+  // fork-module(#434 typecheckStock): callers hold optional loggers; body below is null-safe.
+  log: ImageFetchLog | null | undefined,
   options: ImageFetchOptions
 ): Promise<ImageEndpointResult> {
   const { signal, timeoutMs } = options;

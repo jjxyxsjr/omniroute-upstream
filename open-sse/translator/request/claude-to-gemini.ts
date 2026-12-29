@@ -200,7 +200,14 @@ function createToolUseOccurrenceQueue() {
  * Converts Claude Messages API body directly to Gemini format,
  * skipping the OpenAI hub intermediate step.
  */
-export function claudeToGeminiRequest(model, body, stream, credentials = null) {
+// fork-module(#434 typecheckStock): default-cast — bare `= null` typed credentials as null,
+// so `_provider`/`_signatureNamespace` reads narrowed to never.
+export function claudeToGeminiRequest(
+  model,
+  body,
+  stream,
+  credentials = null as Record<string, any> | null
+) {
   const toolNameMap = new Map<string, string>();
   const sanitizeToolName = (name: string) =>
     sanitizeGeminiToolName(name, {
@@ -329,10 +336,10 @@ export function claudeToGeminiRequest(model, body, stream, credentials = null) {
     // Base64 tool_result image parts in request order, for the cap after the loop.
     const toolResultInlineImages: Array<Record<string, unknown>> = [];
     for (const msg of body.messages) {
-      const parts = [];
+      const parts: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate Gemini parts
       // Images returned inside tool_result blocks go right after the last tool response,
       // ahead of any text that follows it, as on the Claude -> OpenAI -> Gemini path.
-      const toolResultImageParts = [];
+      const toolResultImageParts: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate
       let afterLastToolResult = -1;
 
       if (Array.isArray(msg.content)) {

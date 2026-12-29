@@ -424,13 +424,12 @@ export class TraeExecutor extends BaseExecutor {
         transformedBody: body,
       };
     }
-    // fork-module(#434 typecheckStock): both vars are assigned inside the SSE-parse closures,
-    // but the checker keeps the `= null` init narrowing on the late reads — restore the
-    // declared union before guarding (same shape as devin-desktop's usage/trailer reads).
-    const finalErrorEvent = errorEvent as JsonRecord | null;
-    if (finalErrorEvent) {
+    // fork-module(#434 typecheckStock): `errorEvent` is reassigned in the parse loop above,
+    // so the `if` can't narrow — snapshot the guard result.
+    const err = errorEvent;
+    if (err) {
       return {
-        response: errResponse(502, `trae ${finalErrorEvent.code}: ${finalErrorEvent.message}`),
+        response: errResponse(502, `trae ${err.code}: ${err.message}`),
         url: this.base(),
         headers,
         transformedBody: body,
@@ -444,7 +443,8 @@ export class TraeExecutor extends BaseExecutor {
       model,
       choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
     };
-    const finalUsage = usage as JsonRecord | null;
+    // fork-module(#434 typecheckStock): snapshot the guard (usage reassigned in the loop above)
+    const finalUsage = usage;
     if (finalUsage)
       out.usage = {
         prompt_tokens: finalUsage.prompt_tokens || 0,

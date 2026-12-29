@@ -353,7 +353,9 @@ export type PersistAttemptLogsContext = {
   model: string | null | undefined;
   skillRequestId: string;
   detailedLoggingEnabled: boolean;
-  reqLogger: { getPipelinePayloads?: () => Record<string, unknown> | undefined } | null | undefined;
+  // fork-module(#434 typecheckStock): real logger returns `payloads | null`; the consumer
+  // below already coalesces with `?? null`, so the declared shape must accept null too.
+  reqLogger: { getPipelinePayloads?: () => Record<string, unknown> | null | undefined } | null | undefined;
   pendingRequestId: unknown;
   pendingRequestGeneration?: string;
   /** Internal test tag (e.g. "combo-test") captured at registration; null for user traffic. */

@@ -20,7 +20,11 @@ import { stripTrailingSlashes } from "../utils/urlSanitize.ts";
  * - Vercel AI Gateway: POST { text, outputFormat } to /v4/ai/speech-model → { audio: base64 }
  */
 
-import { getSpeechProvider, parseSpeechModel } from "../config/audioRegistry.ts";
+import {
+  getSpeechProvider,
+  parseSpeechModel,
+  type AudioProvider,
+} from "../config/audioRegistry.ts";
 import { buildAuthHeaders } from "../config/registryUtils.ts";
 import { kieExecutor } from "../executors/kie.ts";
 import { extractSpeechInstruction, vertexGenerateSpeech } from "../executors/vertexMedia.ts";
@@ -1026,11 +1030,19 @@ function isOpenRouterSpeech(config: { id: string; baseUrl: string }): boolean {
  * @returns {Response}
  */
 /** @returns {Promise<unknown>} */
+// fork-module(#434 typecheckStock): type the options bag — the un-annotated
+// `resolvedProvider = null` destructuring inferred the param as `null`, so every
+// later guard narrowed it to `never` (43 false errors under strictNullChecks).
 async function handleAudioSpeech({
   body,
   credentials,
   resolvedProvider = null,
   resolvedModel = null,
+}: {
+  body: Record<string, any>;
+  credentials?: Record<string, any> | null;
+  resolvedProvider?: AudioProvider | null;
+  resolvedModel?: string | null;
 }) {
   body = clampPollBody(body);
   if (!body.model) {
@@ -1059,9 +1071,12 @@ async function handleAudioSpeech({
 
   // Skip credential check for local providers (authType: "none") and for UC TTS,
   // whose durable Clerk credential lives in providerSpecificData (no apiKey token).
+  // fork-module(#434 typecheckStock): snapshot — providerConfig/format reads inside the try
+  // block can't keep the `!token` guard's narrowing on a `string | null | undefined` let.
   const token =
     providerConfig.authType === "none" ? null : credentials?.apiKey || credentials?.accessToken;
-  if (providerConfig.authType !== "none" && providerConfig.format !== "uc-tts" && !token) {
+  const requiredToken: string | null = token ?? null;
+  if (providerConfig.authType !== "none" && providerConfig.format !== "uc-tts" && !requiredToken) {
     return errorResponse(401, `No credentials for speech provider: ${providerConfig.id}`);
   }
 
@@ -1093,19 +1108,24 @@ async function handleAudioSpeech({
     }
 
     if (providerConfig.format === "vertex-gemini-tts") {
-      const { audio, contentType } = await vertexGenerateSpeech(credentials, {
-        model: modelId,
-        input: body.input,
-        voice: body.voice,
-        ...googleSpeechStyleOptions(body),
-      });
+      // fork-module(#434 typecheckStock): the bag is Record-shaped; cast to the declared
+      // credential interface (same keys — apiKey/accessToken/providerSpecificData).
+      const { audio, contentType } = await vertexGenerateSpeech(
+        credentials as unknown as Parameters<typeof vertexGenerateSpeech>[0],
+        {
+          model: modelId,
+          input: body.input,
+          voice: body.voice,
+          ...googleSpeechStyleOptions(body),
+        }
+      );
       return new Response(audio, {
         status: 200,
         headers: { ...CORS_HEADERS, "Content-Type": contentType },
       });
     }
     if (providerConfig.format === "gemini-tts") {
-      return handleGeminiTtsSpeech(credentials, {
+      return handleGeminiTtsSpeech(credentials as unknown as Parameters<typeof handleGeminiTtsSpeech>[0], {
         model: modelId,
         text: body.input,
         voice: body.voice,
@@ -1146,7 +1166,7 @@ async function handleAudioSpeech({
     }
 
     if (providerConfig.format === "fishaudio") {
-      return handleFishAudioSpeech(providerConfig, body, modelId, token);
+      return handleFishAudioSpeech(providerConfig, body, modelId, requiredToken); // fork-module(#434 typecheckStock)
     }
 
     if (providerConfig.format === "playht") {
@@ -1170,7 +1190,7 @@ async function handleAudioSpeech({
     }
 
     if (providerConfig.format === "dashscope-tts") {
-      return handleDashscopeTtsSpeech(providerConfig, body, modelId, token, credentials);
+      return handleDashscopeTtsSpeech(providerConfig, body, modelId, requiredToken, credentials); // fork-module(#434 typecheckStock)
     }
 
     if (providerConfig.format === "vercel-ai-gateway-speech") {
@@ -1190,7 +1210,14 @@ async function handleAudioSpeech({
     }
 
     if (providerConfig.format === "renderhour-tts") {
-      return handleRenderhourSpeech({ providerConfig, body, modelId, credentials });
+      // fork-module(#434 typecheckStock): the handler takes `credentials: unknown`; pass the
+      // tri-state through its declared widest type instead of the bag's Record|null|undefined.
+      return handleRenderhourSpeech({
+        providerConfig,
+        body,
+        modelId,
+        credentials: credentials as unknown,
+      });
     }
 
     if (providerConfig.format === "ollama-tts") {
