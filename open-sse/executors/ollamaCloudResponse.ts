@@ -55,10 +55,12 @@ function toOpenAIUsage(chunk: NativeResponse) {
   if (!usage) return undefined;
   const { prompt_tokens, completion_tokens, total_tokens, cached_tokens } = usage;
   const cacheIsSubset = cached_tokens !== undefined && cached_tokens <= (prompt_tokens ?? 0);
+  // fork-module(#434 typecheckStock): the usage contract wants numbers — an absent
+  // counter is absent upstream and 0 in the OpenAI shape (same as the other handlers).
   return {
-    prompt_tokens,
-    completion_tokens,
-    total_tokens,
+    prompt_tokens: prompt_tokens ?? 0,
+    completion_tokens: completion_tokens ?? 0,
+    total_tokens: total_tokens ?? 0,
     prompt_tokens_details: cacheIsSubset ? { cached_tokens } : undefined,
   };
 }

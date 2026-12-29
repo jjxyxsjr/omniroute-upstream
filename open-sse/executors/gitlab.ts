@@ -591,7 +591,8 @@ export class GitlabExecutor extends BaseExecutor {
 
       if (response.status === 401) {
         if (input.log) {
-          input.log.warn(
+          // fork-module(#434 typecheckStock): ExecutorLog methods are optional — optional-call.
+          input.log.warn?.(
             "GITLAB-DUO",
             "direct_access exchange rejected (401); falling back to public completions endpoint"
           );
@@ -612,7 +613,8 @@ export class GitlabExecutor extends BaseExecutor {
       // completions fallback — mirrors the 401 branch above and the connection-test
       // path's shouldFallbackToPublicCodeSuggestions() contract.
       if (response.status === 403 && input.log) {
-        input.log.warn(
+        // fork-module(#434 typecheckStock): ExecutorLog methods are optional — optional-call.
+        input.log.warn?.(
           "GITLAB-DUO",
           isGitLabDirectAccessDisabled(response.status, bodyText)
             ? "direct_access exchange rejected (403, direct connections disabled); falling back to public completions endpoint"

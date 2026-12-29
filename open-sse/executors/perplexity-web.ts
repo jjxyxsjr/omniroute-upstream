@@ -557,7 +557,9 @@ export class PerplexityWebExecutor extends BaseExecutor {
         method: "POST",
         headers,
         body: JSON.stringify(pplxBody),
-        signal: signal ?? null,
+        // fork-module(#434 typecheckStock): the TLS fetch init takes AbortSignal|undefined —
+        // null (no cancellation) and undefined (absent) mean the same here.
+        signal: signal ?? undefined,
         stream: true,
         // Live wire terminator is `event: end_of_stream` (not OpenAI `[DONE]`).
         streamEofSymbol: PPLX_STREAM_EOF_SYMBOL,

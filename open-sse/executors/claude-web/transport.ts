@@ -87,7 +87,9 @@ export async function sendClaudeWebDirect(
     body: gzipSync(JSON.stringify(request.payload)),
     timeoutMs: FETCH_TIMEOUT_MS,
     stream: true,
-    signal: request.signal,
+    // fork-module(#434 typecheckStock): the transport init takes AbortSignal|undefined —
+    // null (no cancellation) and undefined (absent) mean the same here.
+    signal: request.signal ?? undefined,
   });
 
   if (response.status >= 200 && response.status < 300) {

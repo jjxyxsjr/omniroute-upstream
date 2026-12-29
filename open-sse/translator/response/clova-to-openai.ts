@@ -349,4 +349,6 @@ export function convertClovaToOpenAI(
     : convertResultEvent(streamState, decoded.event, decoded.data);
 }
 
-register(FORMATS.CLOVA, FORMATS.OPENAI, null, convertClovaToOpenAI);
+// fork-module(#434 typecheckStock): requestFn is `RequestTranslator | undefined`;
+// undefined == null at the falsy registry check, without breaking the param contract.
+register(FORMATS.CLOVA, FORMATS.OPENAI, undefined, convertClovaToOpenAI);

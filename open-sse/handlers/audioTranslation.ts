@@ -97,7 +97,11 @@ export async function handleAudioTranslation({
   try {
     const res = await fetch(providerConfig.baseUrl, {
       method: "POST",
-      headers: { ...buildAuthHeaders(providerConfig, token), "Content-Type": multipartCT },
+      headers: {
+        // fork-module(#434 typecheckStock): undefined (no-auth) == null (absent header).
+        ...buildAuthHeaders(providerConfig, token ?? null),
+        "Content-Type": multipartCT,
+      },
       body: multipartBody,
     });
 

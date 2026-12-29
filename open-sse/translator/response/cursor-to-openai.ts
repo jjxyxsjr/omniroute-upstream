@@ -27,4 +27,6 @@ export function convertCursorToOpenAI(chunk, state) {
   return chunk;
 }
 
-register(FORMATS.CURSOR, FORMATS.OPENAI, null, convertCursorToOpenAI);
+// fork-module(#434 typecheckStock): requestFn is `RequestTranslator | undefined`;
+// undefined == null at the falsy registry check, without breaking the param contract.
+register(FORMATS.CURSOR, FORMATS.OPENAI, undefined, convertCursorToOpenAI);

@@ -38,7 +38,8 @@ export class DigitalOceanExecutor extends DefaultExecutor {
     if (typeof custom === "string" && custom.trim()) {
       return normalizeOpenAIChatUrl(custom).replace(/\/chat(?:\/completions)?\/?$/, "/messages");
     }
-    return this.config.messagesUrl || this.config.baseUrl;
+    // fork-module(#434 typecheckStock): "" fallback matches BaseExecutor.buildUrl's contract.
+    return this.config.messagesUrl || this.config.baseUrl || "";
   }
 
   buildHeaders(...args: Parameters<DefaultExecutor["buildHeaders"]>): Record<string, string> {

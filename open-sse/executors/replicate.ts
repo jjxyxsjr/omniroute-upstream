@@ -308,7 +308,9 @@ function sleep(ms: number, signal?: AbortSignal | null): Promise<void> {
     if (signal?.aborted) return reject(signal.reason ?? new Error("aborted"));
     const onAbort = () => {
       clearTimeout(timer);
-      reject(signal.reason ?? new Error("aborted"));
+      // fork-module(#434 typecheckStock): optional-chain — the listener only fires when
+      // a signal was registered, but the closure reads the nullable param.
+      reject(signal?.reason ?? new Error("aborted"));
     };
     const timer = setTimeout(() => {
       signal?.removeEventListener("abort", onAbort);

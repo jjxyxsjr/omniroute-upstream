@@ -229,7 +229,9 @@ export async function handleZenmuxImageGeneration({
         entry.url = `data:image/${options.output_format || "png"};base64,${entry.b64_json}`;
       }
       if (options.response_format === "b64_json" && !entry.b64_json && entry.url) {
-        const remote = await fetchUntrustedRemoteImage(entry.url, { signal });
+        // fork-module(#434 typecheckStock): fetcher signal is AbortSignal|undefined —
+        // null (no cancellation) and undefined (absent) mean the same here.
+        const remote = await fetchUntrustedRemoteImage(entry.url, { signal: signal ?? undefined });
         entry.b64_json = remote.buffer.toString("base64");
       }
       if (options.response_format === "url" && entry.url) delete entry.b64_json;

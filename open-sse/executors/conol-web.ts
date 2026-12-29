@@ -522,7 +522,9 @@ async function uploadConolImages(
         cookie,
         {
           accept: "application/json",
-          "content-type": image.mimeType,
+          // fork-module(#434 typecheckStock): an untyped resolved image has no mime —
+          // fall back to a generic binary content type instead of an undefined header.
+          "content-type": image.mimeType || "application/octet-stream",
         },
         sessionId
       ),

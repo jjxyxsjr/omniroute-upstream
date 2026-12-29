@@ -229,8 +229,12 @@ async function resolveRequestImages(request: JsonRecord, signal?: AbortSignal | 
       resolveCursorImages([String(block.dataUrl)], { prepareForWire: false }),
       signal
     );
+    // fork-module(#434 typecheckStock): an untyped resolved image has no mime — it can't
+    // match the allowlist, so it fails the same unsupported-type throw below.
     if (
-      !["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp"].includes(image.mimeType)
+      !["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp"].includes(
+        image.mimeType ?? ""
+      )
     )
       throw new Error("Unsupported ZCode image media type");
     block.mediaType = image.mimeType === "image/jpg" ? "image/jpeg" : image.mimeType;

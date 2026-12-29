@@ -78,7 +78,9 @@ export class NotrackWebExecutor extends BaseExecutor {
       userInput,
       useTools,
       dispatchPayload,
-      headers: buildUpstreamHeaders(cookie.cookie, input.upstreamExtraHeaders),
+      // fork-module(#434 typecheckStock): the header builder takes Record|undefined —
+      // null (absent) and undefined (absent) are the same no-op.
+      headers: buildUpstreamHeaders(cookie.cookie, input.upstreamExtraHeaders ?? undefined),
     };
   }
 

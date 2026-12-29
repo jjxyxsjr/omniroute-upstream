@@ -1319,6 +1319,9 @@ export class KiroExecutor extends BaseExecutor {
     );
 
     // Pipe response body through transform stream
+    // fork-module(#434 typecheckStock): Response.body is nullable — a null body here is
+    // an upstream-contract violation; fail loudly instead of crashing on pipeThrough.
+    if (!response.body) throw new Error("Kiro streaming response has no body");
     const transformedStream = response.body.pipeThrough(transformStream);
 
     return new Response(transformedStream, {

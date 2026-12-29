@@ -223,7 +223,9 @@ export class QwenworkExecutor extends BaseExecutor {
     chat: Chat
   ): Promise<ExecutorExecuteResult> {
     const { credentials, model, signal } = input;
-    const catalog = await getQwenworkCatalog(this.edition, credentials, { signal });
+    // fork-module(#434 typecheckStock): catalog fetcher signal is AbortSignal|undefined —
+    // null (no cancellation) and undefined (absent) mean the same here.
+    const catalog = await getQwenworkCatalog(this.edition, credentials, { signal: signal ?? undefined });
     if (!catalog) return errorResponse(502, "QwenWork model discovery failed.");
     const config = catalog.configs.find((entry) => entry.key === model);
     if (!config) return errorResponse(404, "The model is unavailable on this QwenWork account.");
