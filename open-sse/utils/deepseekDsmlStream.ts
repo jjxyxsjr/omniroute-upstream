@@ -248,8 +248,11 @@ export function createDeepSeekDsmlNormalizer(
   // The route already knows the selected combo member. SSE model names may be aliases.
   if (format !== FORMATS.OPENAI || provider === "deepseek-web") return undefined;
   if (provider !== "deepseek" && !/(?:^|\/)deepseek(?:[-/]|$)/i.test(model ?? "")) return undefined;
-  const tools = allowedTools(body);
-  if (!tools) return undefined;
+  const allowed = allowedTools(body);
+  if (!allowed) return undefined;
+  // fork-module(#434 typecheckStock): the hoisted normalizeChoice declaration reads `tools`
+  // with its declared type (no outer-guard narrowing), so pin a non-null alias binding.
+  const tools: ReadonlySet<string> = allowed;
 
   const suffix = new DsmlSuffix();
   let template: SSEJsonPayload | undefined;

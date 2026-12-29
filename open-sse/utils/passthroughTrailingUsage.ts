@@ -22,11 +22,14 @@ function repairTrailingInput(
   length: number,
   format: string
 ): void {
-  if (!(summary.completion_tokens > 0)) return;
+  // fork-module(#434 typecheckStock): UsageLike counters are optional — `?? 0` keeps the
+  // runtime truthiness guards identical while giving TS a number to compare.
+  if (!((summary.completion_tokens ?? 0) > 0)) return;
   if ((summary.prompt_tokens ?? 0) !== 0) return;
   if (summary.prompt_tokens == null && previousInputIsKnown(previous)) return;
   const estimated = estimateUsage(body, length, format);
-  if (!(estimated?.prompt_tokens > 0)) return;
+  if (!estimated) return;
+  if (!((estimated.prompt_tokens ?? 0) > 0)) return;
   summary.usage_evidence = {
     ...deriveUsageEvidence(summary),
     input: deriveUsageEvidence(estimated).input,
@@ -35,7 +38,7 @@ function repairTrailingInput(
   summary.prompt_tokens = estimated.prompt_tokens;
   // A reported total may contain additional categories, so never add an estimate to it.
   if (!usableTokenCounter(summary.total_tokens))
-    summary.total_tokens = summary.completion_tokens + estimated.prompt_tokens;
+    summary.total_tokens = (summary.completion_tokens ?? 0) + (estimated.prompt_tokens ?? 0);
 }
 function fillMissingTotal(result: UsageRecord, summary: UsageRecord): void {
   if (usableTokenCounter(summary.total_tokens)) return;
