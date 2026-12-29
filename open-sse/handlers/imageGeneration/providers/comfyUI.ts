@@ -69,7 +69,8 @@ export async function handleComfyUIImageGeneration({ model, provider, providerCo
     const historyEntry = await pollComfyResult(providerConfig.baseUrl, promptId);
     const outputFiles = extractComfyOutputFiles(historyEntry);
 
-    const images = [];
+    // fork-module(#434 typecheckStock): bare `[]` degraded the push below to never[].
+    const images: Array<{ b64_json: string; revised_prompt: unknown }> = [];
     for (const file of outputFiles) {
       const buffer = await fetchComfyOutput(
         providerConfig.baseUrl,

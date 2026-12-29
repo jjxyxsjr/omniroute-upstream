@@ -269,7 +269,9 @@ export function buildCodexImagesRequest({
     model,
     body,
     referenceImages,
-    forwardFormat: formatCheck.forward,
+    // fork-module(#434 typecheckStock): null (no format) and undefined (omit) are the
+    // same on the wire.
+    forwardFormat: formatCheck.forward ?? undefined,
     mapQuality,
   });
   const url = codexImagesUrl(baseUrl, isEdit ? "edits" : "generations");

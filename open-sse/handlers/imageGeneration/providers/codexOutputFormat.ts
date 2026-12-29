@@ -3,11 +3,11 @@
 // jpeg/webp is requested (probed upstream, 2026-11-15). Silently dropping the field made
 // callers decode PNG as the format they asked for, so a non-png request is rejected.
 
-export type CodexOutputFormatCheck = {
-  ok: boolean;
-  forward: "png" | null;
-  error?: string;
-};
+// fork-module(#434 typecheckStock): discriminate on ok — a rejection always carries the
+// error string, an acceptance never does.
+export type CodexOutputFormatCheck =
+  | { ok: true; forward: "png" | null; error?: undefined }
+  | { ok: false; forward: null; error: string };
 
 export function checkCodexOutputFormat(body: Record<string, unknown>): CodexOutputFormatCheck {
   const raw = body.output_format;

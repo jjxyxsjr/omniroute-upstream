@@ -46,7 +46,8 @@ export async function handleImagen3ImageGeneration({
 
   if (log) {
     const promptPreview = String(body.prompt ?? "").slice(0, 60);
-    log.info(
+    // fork-module(#434 typecheckStock): ExecutorLog methods are optional — optional-call.
+    log.info?.(
       "IMAGE",
       `${provider}/${model} (imagen3) | prompt: "${promptPreview}..." | aspect_ratio: ${aspectRatio}`
     );
@@ -65,7 +66,7 @@ export async function handleImagen3ImageGeneration({
     if (!response.ok) {
       const errorText = await response.text();
       if (log)
-        log.error("IMAGE", `${provider} error ${response.status}: ${errorText.slice(0, 200)}`);
+        log.error?.("IMAGE", `${provider} error ${response.status}: ${errorText.slice(0, 200)}`);
 
       saveCallLog({
         method: "POST",
@@ -118,7 +119,7 @@ export async function handleImagen3ImageGeneration({
     };
   } catch (err: unknown) {
     const errMsg = err instanceof Error ? err.message : String(err);
-    if (log) log.error("IMAGE", `${provider} fetch error: ${errMsg}`);
+    if (log) log.error?.("IMAGE", `${provider} fetch error: ${errMsg}`);
 
     saveCallLog({
       method: "POST",

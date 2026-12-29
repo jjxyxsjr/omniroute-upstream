@@ -417,7 +417,9 @@ function normalizeGeminiAnswer(raw: unknown): Record<string, unknown> | null {
   const answer = asRecord(raw);
   if (!answer) return null;
   const confidence = unitNumber(answer.confidence);
-  const extraConfidence = confidence !== null ? { confidence } : {};
+  // fork-module(#434 typecheckStock): annotate the union — the ternary's {} arm read as
+  // {confidence?: undefined} and failed the normalize helpers' Record<string, number>.
+  const extraConfidence: Record<string, number> = confidence !== null ? { confidence } : {};
 
   if (answer.type === "noul") {
     const prob = unitNumber(answer.noul ?? answer.probability);

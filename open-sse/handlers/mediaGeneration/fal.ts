@@ -272,7 +272,9 @@ export function normalizeFalMediaResult(payload: unknown, kind: MediaKind) {
   const item = media && typeof media === "object" ? (media as Record<string, unknown>) : null;
   const url = stringValue(item?.url);
 
-  if (!url) {
+  // fork-module(#434 typecheckStock): item null implies no url — fold it into the same
+  // no-media early return so the tail can read item.content_type etc. unguarded.
+  if (!item || !url) {
     return {
       success: false as const,
       status: 502,

@@ -56,8 +56,10 @@ export async function runPluginOnRequestHook(args: {
     const pluginCtx = {
       requestId: args.requestId,
       body: args.body,
-      model: args.model,
-      provider: args.provider,
+      // fork-module(#434 typecheckStock): the PluginContext fields are required strings —
+      // an absent model/provider matches nothing either way, so "" is the neutral value.
+      model: args.model ?? "",
+      provider: args.provider ?? "",
       apiKeyInfo: args.apiKeyInfo,
       headers: args.headers,
       metadata: {},

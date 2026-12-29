@@ -223,7 +223,15 @@ function parseImageRequest(body: unknown) {
     throw new QoderCloudError(400, `Invalid Qoder image request (${path.join(".")}): ${message}`);
   }
   const { prompt, n, size, aspect_ratio, response_format, ...sources } = parsed.data;
-  const references = [...new Set(Object.values(sources).flatMap((value) => value ?? []))];
+  // fork-module(#434 typecheckStock): the nullish source schema admits null elements —
+  // drop them so the reader gets plain URLs.
+  const references = [
+    ...new Set(
+      Object.values(sources)
+        .flatMap((value) => value ?? [])
+        .filter((value): value is string => typeof value === "string")
+    ),
+  ];
   if (references.length > MAX_REFERENCES) {
     throw new QoderCloudError(
       400,

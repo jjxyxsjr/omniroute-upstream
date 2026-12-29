@@ -125,7 +125,9 @@ export function storeSemanticCacheResponse(
       cacheByProvider: resolveSemanticCacheConfig().cacheByProvider,
     }
   );
-  const tokensSaved = args.usage?.prompt_tokens + args.usage?.completion_tokens || 0;
+  // fork-module(#434 typecheckStock): ?? per side — an absent counter contributed NaN to
+  // the sum before (caught by `|| 0`, same 0 result, without the undefined arithmetic).
+  const tokensSaved = (args.usage?.prompt_tokens ?? 0) + (args.usage?.completion_tokens ?? 0);
   deps.setCachedResponse(
     signature,
     args.model,
