@@ -185,7 +185,8 @@ export class GheCopilotExecutor extends GithubExecutor {
   private async fetchGheCopilotUserFallback(
     baseUrl: string,
     githubAccessToken: string,
-    log?: { info?: (cat: string, msg: string) => void; error?: (cat: string, msg: string) => void },
+    // fork-module(#434 typecheckStock): callers hold the executor's nullable ExecutorLog
+    log?: { info?: (cat: string, msg: string) => void; error?: (cat: string, msg: string) => void } | null,
     credentials?: ProviderCredentials | null
   ): Promise<CopilotTokenResult | null> {
     const userUrl = `${baseUrl}/api/v3/copilot_internal/user`;
@@ -234,7 +235,9 @@ export class GheCopilotExecutor extends GithubExecutor {
       );
 
       if (!response.ok) {
-        return response.status === 404
+        // fork-module(#434 typecheckStock): an absent token cannot succeed the fallback call
+        // either — skip the doomed request, same null outcome as its 401 path.
+        return response.status === 404 && githubAccessToken
           ? await this.fetchGheCopilotUserFallback(baseUrl, githubAccessToken, log, credentials)
           : null;
       }

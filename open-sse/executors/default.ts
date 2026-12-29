@@ -484,7 +484,7 @@ export class DefaultExecutor extends BaseExecutor {
       case "agentrouter":
         return this.usesClaudeCodeProtocol(credentials)
           ? `${this.config.baseUrl}?beta=true`
-          : this.config.baseUrl;
+          : (this.config.baseUrl ?? ""); // fork-module(#434 typecheckStock): return type is string
       case "gemini":
         return `${this.config.baseUrl}/${model}:${stream ? "streamGenerateContent?alt=sse" : "generateContent"}`;
       default: {

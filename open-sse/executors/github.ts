@@ -596,7 +596,8 @@ export class GithubExecutor extends BaseExecutor {
       const params = new URLSearchParams({
         grant_type: "refresh_token",
         refresh_token: refreshToken,
-        client_id: this.config.clientId,
+        // fork-module(#434 typecheckStock): never the literal "undefined" (9router#442)
+        client_id: this.config.clientId ?? "",
       });
       if (this.config.clientSecret) {
         params.set("client_secret", this.config.clientSecret);

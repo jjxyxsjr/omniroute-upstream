@@ -225,7 +225,7 @@ function convertGeminiContentWithReasoning(content, toolCallIds) {
   }
 
   let reasoningContent = "";
-  const visibleParts = [];
+  const visibleParts: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate
   for (const part of content.parts) {
     if (part && part.thought === true) {
       if (typeof part.text === "string") reasoningContent += part.text;

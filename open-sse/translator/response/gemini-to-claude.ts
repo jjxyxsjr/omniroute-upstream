@@ -551,5 +551,6 @@ export function geminiToClaudeResponse(chunk, state) {
   return results.length > 0 ? results : null;
 }
 
-register(FORMATS.GEMINI, FORMATS.CLAUDE, null, geminiToClaudeResponse);
-register(FORMATS.ANTIGRAVITY, FORMATS.CLAUDE, null, geminiToClaudeResponse);
+// fork-module(#434 typecheckStock): the registry slot is RequestTranslator | undefined
+register(FORMATS.GEMINI, FORMATS.CLAUDE, undefined, geminiToClaudeResponse);
+register(FORMATS.ANTIGRAVITY, FORMATS.CLAUDE, undefined, geminiToClaudeResponse);

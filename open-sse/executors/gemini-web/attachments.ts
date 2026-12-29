@@ -300,7 +300,8 @@ async function fetchRemote(
       },
       maxRedirects: 3,
       timeoutMs: REMOTE_FETCH_TIMEOUT_MS,
-      signal,
+      // fork-module(#434 typecheckStock): fetchMedia takes AbortSignal | undefined
+      signal: signal ?? undefined,
     });
     return {
       bytes: remote.buffer,

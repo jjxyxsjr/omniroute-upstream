@@ -12,6 +12,7 @@ import {
 import { randomUUID } from "node:crypto";
 
 import { BaseExecutor } from "./base.ts";
+import type { ProviderCredentials } from "./base/validationDispatch.ts";
 import { opaqueTokenFingerprint } from "../utils/opaqueTokenFingerprint.ts";
 import { PROVIDERS } from "../config/constants.ts";
 import { buildBedrockNativeConverseUrl, resolveBedrockRegion } from "../config/bedrock.ts";
@@ -711,7 +712,9 @@ export function openAIToBedrockConverse(model, body) {
     payload.messages as unknown as Record<string, any>[]
   );
 
-  const system = systemBlocksFromOpenAI(messages, cachePoints);
+  // fork-module(#434 typecheckStock): builder output is structurally wider than the SDK
+  // SystemContentBlock union; placeSystemBlocks only reads the SDK members.
+  const system = systemBlocksFromOpenAI(messages, cachePoints) as SystemContentBlock[];
   if (cachePoints) enforceCachePointLimit(system, payload.messages);
   placeSystemBlocks(payload, model, system);
 
@@ -829,7 +832,14 @@ function done() {
 
 // fork-module(#434 typecheckStock): default-cast — bare `= null` typed finishReason as null,
 // rejecting the real reason strings callers pass.
-function openAIChunk(meta, delta, finishReason = null as string | null, usage = undefined) {
+// fork-module(#434 typecheckStock): annotate usage — noImplicitAny is off, so the undefined
+// default pins the parameter to type undefined and rejects the final-usage call.
+function openAIChunk(
+  meta,
+  delta,
+  finishReason = null as string | null,
+  usage = undefined as Record<string, number> | undefined
+) {
   const chunk: Record<string, unknown> = {
     id: meta.id,
     object: "chat.completion.chunk",
@@ -1060,8 +1070,13 @@ export class BedrockExecutor extends BaseExecutor {
   }
 
   // fork-module(#434 typecheckStock): explicit contract — matches BaseExecutor.buildUrl;
-  // the annotation makes tsc point at any non-string return path here.
-  buildUrl(model, stream, _urlIndex = 0, credentials = null): string {
+  // the annotations make tsc point at any non-string return path here.
+  buildUrl(
+    model: string,
+    stream: boolean,
+    _urlIndex = 0,
+    credentials: ProviderCredentials | null = null
+  ): string {
     return buildBedrockNativeConverseUrl(
       resolveBedrockRegion(credentials?.providerSpecificData),
       model,

@@ -1068,10 +1068,12 @@ export class OpencodeExecutor extends BaseExecutor {
         // Opt-in (#13615): after repeated transient failures, release the failed body
         // and wait (bounded) before the next account; a client abort stops the loop.
         const pauseMs = transientRetryDelayMs(transientStreak, transientPausedMs);
-        // fork-module(#434 typecheckStock): != null also excludes undefined (the declared type
-        // is a tri-state), which previously would have crashed the spread below.
+        // fork-module(#434 typecheckStock): TS 6.0.3 flow analysis misses the loop back edge
+        // (the 429-rotate `continue` below carries a non-null lastResult into the next attempt)
+        // and narrows it to never at this guard; the cast restores the declared type.
         if (pauseMs > 0 && lastResult != null && isOpencodeTransientFailoverBackoffEnabled()) {
-          lastResult = { ...lastResult, response: releaseResponseBody(lastResult.response) };
+          const pausable = lastResult as HttpExecuteResult;
+          lastResult = { ...pausable, response: releaseResponseBody(pausable.response) };
           transientPausedMs += pauseMs;
           log?.info?.(
             "OPENCODE",
@@ -1547,8 +1549,10 @@ export class OpencodeExecutor extends BaseExecutor {
       model.length > 0 &&
       isGatedFreeTierRequest(surface, this.provider, model)
         ? freeTierDispatchBase()
-        : (customBase ?? getPublishedBaseUrl(this.provider, model) ?? this.config.baseUrl);
+        : (customBase ?? getPublishedBaseUrl(this.provider, model) ?? this.config.baseUrl ?? "");
     const requestFormat = this._requestFormat ?? resolveOpencodeTargetFormat(this.provider, model);
+    // fork-module(#434 typecheckStock): config baseUrl is optional; "" keeps opencodeEndpointUrl's
+    // string contract (an unconfigured provider fails downstream either way).
     return opencodeEndpointUrl(requestFormat, surface, base, model, stream);
   }
 

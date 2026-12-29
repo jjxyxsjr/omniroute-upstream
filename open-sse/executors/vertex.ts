@@ -92,7 +92,9 @@ function projectIdFromServiceAccount(
 }
 
 function encodeOpaqueApiKey(credentials?: VertexUrlCredentials | null): string | null {
-  if (!isExpressApiKey(credentials?.apiKey) || credentials?.accessToken) return null;
+  // fork-module(#434 typecheckStock): test the credentials null first so the apiKey read narrows
+  // (the ?. chain does not narrow `credentials` itself).
+  if (!credentials || !isExpressApiKey(credentials.apiKey) || credentials.accessToken) return null;
   return encodeURIComponent(String(credentials.apiKey).trim());
 }
 
@@ -438,7 +440,9 @@ export class VertexExecutor extends BaseExecutor {
     // A region the operator configured is always kept; only the built-in default moves
     // to a location the model is served from.
     const region =
-      credentials?.providerSpecificData?.region ||
+      // fork-module(#434 typecheckStock): read through the asserted vertex view — region on the
+      // broad credentials type widens to {} here.
+      vertexCredentials?.providerSpecificData?.region ||
       resolveVertexLocation(canonicalModel, "us-central1");
     return buildProjectScopedVertexUrl(canonicalModel, stream, project, region, opaqueApiKey);
   }
