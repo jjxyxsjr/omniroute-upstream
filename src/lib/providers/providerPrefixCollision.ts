@@ -41,8 +41,11 @@ export async function canGrandfatherProviderPrefix(prefix: string): Promise<bool
   const builtinProvider = builtinForPrefix(prefix);
   if (!builtinProvider) return false; // Non-registry reservations (retired tombstones) stay closed.
   const nodes = await getCachedProviderNodes();
+  // fork-module(#434 typecheckStock): cached loader elements are `Record | null`; skip null
+  // rows here instead of letting String(null) mint "null"-id collision warnings below.
   const matching = nodes.filter(
-    (node) => compatibleTypes.has(String(node.type)) && node.prefix === prefix
+    (node): node is Record<string, unknown> =>
+      node !== null && compatibleTypes.has(String(node.type)) && node.prefix === prefix
   );
   if (matching.length === 0) return false;
   const shadowed = getProviderConnectionsCount({ provider: builtinProvider, isActive: true }) > 0;
@@ -63,7 +66,9 @@ export async function getProviderPrefixCollisions(): Promise<ProviderPrefixColli
   const active = new Map<string, boolean>();
   const collisions: ProviderPrefixCollision[] = [];
   for (const node of nodes) {
-    if (!compatibleTypes.has(String(node.type)) || typeof node.prefix !== "string") continue;
+    // fork-module(#434 typecheckStock): skip null cached rows (same contract as the filter above).
+    if (node === null || !compatibleTypes.has(String(node.type)) || typeof node.prefix !== "string")
+      continue;
     const builtinProvider = builtinForPrefix(node.prefix);
     if (!builtinProvider) continue;
     if (!active.has(builtinProvider)) {
