@@ -34,6 +34,9 @@ import {
   resolveProviderAlias,
   isKnownCatalogModelId,
 } from "@omniroute/open-sse/services/model.ts";
+// fork-module(#434 typecheckStock): the combined map must satisfy getModelInfoCore's
+// alias-map contract — same type, single source of truth.
+import type { ModelAliasMap } from "@omniroute/open-sse/services/model.ts";
 import { getLearnedReasoningEffortForModel } from "@omniroute/open-sse/services/learnedReasoningEffortCaps.ts";
 import { REGISTRY } from "@omniroute/open-sse/config/providerRegistry.ts";
 import { splitGpt62ReasoningSelector } from "@omniroute/open-sse/config/gpt62Models.ts";
@@ -106,7 +109,9 @@ function buildWildcardAliasMap(settings: Record<string, unknown>): Record<string
  * are folded in last: they are keyed by pattern string (containing `*`/`?`), which
  * cannot collide with a real model id, so ordering never affects exact-alias lookups.
  */
-export async function getCombinedModelAliases(): Promise<Record<string, unknown>> {
+// fork-module(#434 typecheckStock): the combined map is exactly the alias-value union every
+// consumer reads; `Record<string, unknown>` broke the getModelInfoCore alias-map contract.
+export async function getCombinedModelAliases(): Promise<ModelAliasMap> {
   const [dbAliases, settings, autoAliases] = await Promise.all([
     getModelAliases().catch(() => ({})),
     getCachedSettings().catch(() => ({}) as Record<string, unknown>),
@@ -124,7 +129,7 @@ export async function getCombinedModelAliases(): Promise<Record<string, unknown>
 
   // Auto-aliases (derived from synced discovery) merge first — lowest
   // precedence: any explicit DB/settings/wildcard alias always wins.
-  return { ...autoAliases, ...dbAliases, ...settingsAliases, ...wildcardMap };
+  return { ...autoAliases, ...dbAliases, ...settingsAliases, ...wildcardMap } as ModelAliasMap;
 }
 
 /**
@@ -720,8 +725,10 @@ export async function getModelInfo(modelStr) {
       // combo steps), so that combo targets using the internal node id still resolve
       // correctly (#2778).
       const openaiNodes = await getCachedProviderNodes({ type: "openai-compatible" });
+      // fork-module(#434 typecheckStock): cached loader elements are `Record | null`;
+      // the null guard is also a real crash guard for `node.prefix` on a null row.
       const matchedOpenAI = openaiNodes.find(
-        (node) => node.prefix === prefixToCheck || node.id === prefixToCheck
+        (node) => node !== null && (node.prefix === prefixToCheck || node.id === prefixToCheck)
       );
       if (matchedOpenAI) {
         const normalizedModel = stripOwnedNodeRoutingSegments(parsed.model as string, [
@@ -743,7 +750,7 @@ export async function getModelInfo(modelStr) {
       // Check Anthropic Compatible nodes
       const anthropicNodes = await getCachedProviderNodes({ type: "anthropic-compatible" });
       const matchedAnthropic = anthropicNodes.find(
-        (node) => node.prefix === prefixToCheck || node.id === prefixToCheck
+        (node) => node !== null && (node.prefix === prefixToCheck || node.id === prefixToCheck)
       );
       if (matchedAnthropic) {
         const normalizedModel = stripOwnedNodeRoutingSegments(parsed.model as string, [
@@ -768,7 +775,9 @@ export async function getModelInfo(modelStr) {
     try {
       const settings = await getCachedSettings();
       if (settings.stripModelPrefix === true) {
-        const strippedResult = await getModelInfoCore(parsed.model, getCombinedModelAliases);
+        // fork-module(#434 typecheckStock): same non-null cast as the sibling strip calls
+        // above (matched prefix implies a model string in this branch).
+        const strippedResult = await getModelInfoCore(parsed.model as string, getCombinedModelAliases);
         return assertResolvedModelAvailable({ ...strippedResult, extendedContext });
       }
     } catch {

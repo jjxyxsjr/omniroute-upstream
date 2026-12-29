@@ -19,8 +19,10 @@ export { resolveCanonicalProviderModel } from "./modelCanonicalization.ts";
 // parseModel() sits on the per-request hot path (combo scoring, chatCore).
 const log = logger("MODEL");
 
-type ModelAliasValue = string | { provider?: string; model?: string };
-type ModelAliasMap = Record<string, ModelAliasValue>;
+// fork-module(#434 typecheckStock): exported so the Next-side combined-alias builder
+// (src/sse/services/model.ts) can annotate against the same contract.
+export type ModelAliasValue = string | { provider?: string; model?: string };
+export type ModelAliasMap = Record<string, ModelAliasValue>;
 type ParsedModel = {
   provider: string | null;
   model: string | null;
