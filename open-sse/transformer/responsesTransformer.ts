@@ -42,8 +42,10 @@ const CORRUPTED_REQUEST_ID_THRESHOLD = 200;
  */
 
 // Dynamic import for Node.js-only modules (fs/path unavailable in Workers)
-let _fs = null;
-let _path = null;
+// fork-module(#434 typecheckStock): bare `null` init narrows the declared type to null;
+// annotate the module/false/null cache union the lazy loaders actually store.
+let _fs: typeof import("fs") | false | null = null;
+let _path: typeof import("path") | false | null = null;
 async function getFs() {
   if (_fs === null) {
     try {
@@ -261,8 +263,10 @@ export function createResponsesLogger(model, logsDir = null) {
     return null;
   }
 
-  let inputEvents = [];
-  let outputEvents = [];
+  // fork-module(#434 typecheckStock): annotate the buffers (joined into strings on flush);
+  // bare `[]` init degrades pushes to never[] in the closure context.
+  let inputEvents: string[] = [];
+  let outputEvents: string[] = [];
 
   return {
     logInput: (event) => {
@@ -290,7 +294,13 @@ export function createResponsesLogger(model, logsDir = null) {
  * @returns {TransformStream}
  */
 export function createResponsesApiTransformStream(
-  logger = null,
+  // fork-module(#434 typecheckStock): `logger = null` inferred the param as null, so every
+  // `logger?.logX` read `never`; type it to the createResponsesLogger shape it was built for.
+  logger: {
+    logInput: (event: string) => void;
+    logOutput: (event: string) => void;
+    flush: () => void;
+  } | null = null,
   keepaliveIntervalMs = 3000,
   options: {
     customToolNames?: Iterable<string>;
@@ -342,12 +352,14 @@ export function createResponsesApiTransformStream(
     buffer: "",
     pendingCr: false,
     completedSent: false,
-    usage: null,
+    // fork-module(#434 typecheckStock): annotate null-initialized state fields to the
+    // values later assigned (usage record; Node keepalive interval handle).
+    usage: null as UsageRecord | null,
     // set from an upstream `error` field or finish_reason "error"; the single
     // terminal event then becomes response.failed instead of response.completed.
     upstreamError: null as unknown,
     finishReason: null as string | null,
-    keepaliveTimer: null,
+    keepaliveTimer: null as ReturnType<typeof setInterval> | null,
     // #6906: true once a finish_reason chunk closed all output items but deferred
     // response.completed — a trailing usage-only chunk (choices: [], usage: {...}) may
     // still arrive for stream_options.include_usage=true upstreams.
