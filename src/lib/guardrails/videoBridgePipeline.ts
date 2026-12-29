@@ -629,7 +629,9 @@ export async function processVideoPart(
     const cachedResult = resultCacheKey && deps.cache
       ? safeGetCacheEntry(deps.cache, resultCacheKey, context.log)
       : null;
-    if (cachedResult && deps.cache && isVideoResultCacheEntry(cachedResult)) {
+    // fork-module(#434 typecheckStock): the key is in the guard for the same narrowing
+    // (an entry only exists for a built key); runtime outcome is unchanged.
+    if (cachedResult && resultCacheKey && deps.cache && isVideoResultCacheEntry(cachedResult)) {
       const meta = cachedResult.metadata;
       const matchPolicy =
         resultCacheIdentity && matchesVideoResultCacheIdentity(meta, resultCacheIdentity);
