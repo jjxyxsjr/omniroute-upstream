@@ -21,7 +21,8 @@ export function register(
   from: string,
   to: string,
   requestFn?: RequestTranslator,
-  responseFn?: ResponseTranslator
+  // fork-module(#434 typecheckStock): callers register request-only pairs with null
+  responseFn?: ResponseTranslator | null
 ) {
   const key = makeKey(from, to);
   if (requestFn) {

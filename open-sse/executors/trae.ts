@@ -424,9 +424,12 @@ export class TraeExecutor extends BaseExecutor {
         transformedBody: body,
       };
     }
-    if (errorEvent) {
+    // fork-module(#434 typecheckStock): `errorEvent` is reassigned in the parse loop above,
+    // so the `if` can't narrow — snapshot the guard result.
+    const err = errorEvent;
+    if (err) {
       return {
-        response: errResponse(502, `trae ${errorEvent.code}: ${errorEvent.message}`),
+        response: errResponse(502, `trae ${err.code}: ${err.message}`),
         url: this.base(),
         headers,
         transformedBody: body,
@@ -440,11 +443,13 @@ export class TraeExecutor extends BaseExecutor {
       model,
       choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
     };
-    if (usage)
+    // fork-module(#434 typecheckStock): snapshot the guard (usage reassigned in the loop above)
+    const finalUsage = usage;
+    if (finalUsage)
       out.usage = {
-        prompt_tokens: usage.prompt_tokens || 0,
-        completion_tokens: usage.completion_tokens || 0,
-        total_tokens: usage.total_tokens || 0,
+        prompt_tokens: finalUsage.prompt_tokens || 0,
+        completion_tokens: finalUsage.completion_tokens || 0,
+        total_tokens: finalUsage.total_tokens || 0,
       };
     return {
       response: new Response(JSON.stringify(out), {

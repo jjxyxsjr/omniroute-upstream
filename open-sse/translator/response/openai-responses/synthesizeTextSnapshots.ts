@@ -356,7 +356,10 @@ function recoverItem(
         (part?.type === "refusal" && typeof part.refusal === "string")
     );
   const recovered: { text: string; field: "content" | "refusal" }[] = [];
-  for (const { part, contentIndex } of parts) {
+  // fork-module(#434 typecheckStock): the filter proved part non-null; the predicate's
+  // optional chain keeps the declared type nullable — retype via the same proven keys.
+  for (const { part: maybePart, contentIndex } of parts) {
+    const part = maybePart as Record<string, any>;
     const text = (part.type === "refusal" ? part.refusal : part.text) as string;
     const tracked = resolvePart(item, contentIndex, parts.length === 1, text);
     if (!tracked) continue;
@@ -398,9 +401,13 @@ export function recoverTextSnapshotsByOutputIndex(
       snapshot: object(value),
       outputIndex: position,
     }))
-    .filter(({ snapshot }) => snapshot?.type === "message" && snapshot.role === "assistant");
+    .filter(
+      (entry): entry is { snapshot: Snapshot; outputIndex: number } =>
+        entry.snapshot?.type === "message" && entry.snapshot.role === "assistant"
+    );
   // Bind all identities before recovering anything: an anonymous prefix cannot be
   // assigned to the first of multiple messages merely because it was visited first.
+  // fork-module(#434 typecheckStock): the filter predicate above retypes entries non-null.
   const resolved = items.map(({ snapshot, outputIndex }) => ({
     snapshot,
     outputIndex,

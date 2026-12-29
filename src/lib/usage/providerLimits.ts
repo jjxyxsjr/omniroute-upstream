@@ -4,7 +4,7 @@ import {
   syncCodexQuotaObservation,
 } from "@/lib/db/providers/codexAccountRecovery";
 import { syncCodexWorkspaceInfoIfNeeded } from "@/lib/usage/codexWorkspaceSync";
-import { syncCodexPlanFromUsage } from "@/lib/usage/codexPlanSync";
+import { syncCodexPlanFromUsage, type CodexPlanConnection } from "@/lib/usage/codexPlanSync";
 import {
   codexAppServerQuotaBinding,
   isCodexAppServerQuotaConnection,
@@ -1186,12 +1186,15 @@ async function fetchLiveProviderLimitsWithOptions(
   appServerAccountKey?: string;
 }> {
   const readStartedAt = options.readStartedAt ?? new Date().toISOString();
-  let connection = (await getProviderConnectionById(
-    connectionId
-  )) as unknown as ProviderConnectionLike | null;
-  if (!connection) {
+  // fork-module(#434 typecheckStock): throw-first + non-null retype — the sync callbacks
+  // below capture `connection` in closures, where a `| null` let loses its narrowing.
+  const loaded = (await getProviderConnectionById(connectionId)) as unknown as
+    | ProviderConnectionLike
+    | null;
+  if (!loaded) {
     throw withStatus(new Error("Connection not found"), 404);
   }
+  let connection: ProviderConnectionLike = loaded;
 
   if (!isSupportedUsageConnection(connection)) {
     throw withStatus(new Error(usageUnavailableMessage(connection)), 400);
@@ -1274,7 +1277,9 @@ async function fetchLiveProviderLimitsWithOptions(
       });
       conn = result.connection;
       wasRefreshed = result.refreshed;
-      codexFence = refreshedCodexFence(codexFence, connection, result);
+      // fork-module(#434 typecheckStock): `conn` is the same non-null alias of `connection`
+      // (the fn's | null param is thrown on before any use) — pass the narrowed alias.
+      codexFence = refreshedCodexFence(codexFence, conn, result);
 
       if (wasRefreshed) {
         await syncToCloudIfEnabled();
@@ -1401,17 +1406,24 @@ async function fetchLiveProviderLimitsWithOptions(
   return runWithCodexConnectionFence(codexFence, async () => {
     assertCodexOperationCurrent(connectionId);
     if (connection.provider === "codex") {
+      // fork-module(#434 typecheckStock): the guard proves the provider literal; assert for
+      // syncCodexPlanFromUsage's CodexPlanConnection constraint (provider-literal generic).
+      const codexConnection = connection as CodexPlanConnection & ProviderConnectionLike;
       const data = await syncCodexQuotaObservation(
-        connection.id,
+        codexConnection.id,
         result.usage,
-        connection.providerSpecificData,
+        codexConnection.providerSpecificData,
         readStartedAt
       );
-      if (data) connection = { ...connection, providerSpecificData: data };
-      connection = await syncCodexPlanFromUsage(connection, result.usage, (id, fields) => {
-        assertCodexOperationCurrent(connectionId);
-        return mergeConnectionProviderSpecificData(id, fields);
-      });
+      if (data) connection = { ...codexConnection, providerSpecificData: data };
+      connection = await syncCodexPlanFromUsage(
+        connection as CodexPlanConnection & ProviderConnectionLike,
+        result.usage,
+        (id, fields) => {
+          assertCodexOperationCurrent(connectionId);
+          return mergeConnectionProviderSpecificData(id, fields);
+        }
+      );
     }
     if (!result.usage._stale && !result.usage.message && isRecord(result.usage.quotas)) {
       setQuotaCache(

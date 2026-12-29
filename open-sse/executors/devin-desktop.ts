@@ -954,13 +954,16 @@ export class DevinDesktopExecutor extends BaseExecutor {
               },
             ],
           };
-          if (usage) {
+          // fork-module(#434 typecheckStock): `usage` is reassigned inside the read loop above,
+          // so flow analysis can't keep the `if` narrowing — snapshot the guard result.
+          const finalUsage = usage;
+          if (finalUsage) {
             finalPayload.usage = {
-              prompt_tokens: usage.inputTokens,
-              completion_tokens: usage.outputTokens,
-              total_tokens: usage.inputTokens + usage.outputTokens,
-              prompt_tokens_details: { cached_tokens: usage.cacheReadTokens },
-              cache_write_tokens: usage.cacheWriteTokens,
+              prompt_tokens: finalUsage.inputTokens,
+              completion_tokens: finalUsage.outputTokens,
+              total_tokens: finalUsage.inputTokens + finalUsage.outputTokens,
+              prompt_tokens_details: { cached_tokens: finalUsage.cacheReadTokens },
+              cache_write_tokens: finalUsage.cacheWriteTokens,
             };
           }
           emit(finalPayload);

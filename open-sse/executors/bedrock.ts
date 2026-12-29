@@ -109,7 +109,9 @@ function fnv1a32Hex(value) {
   return hash.toString(16).padStart(8, "0");
 }
 
-function normalizeToolUseId(value) {
+// fork-module(#434 typecheckStock): annotate — callers deref the result right after the
+// BEDROCK_TOOL_ID_PATTERN fast-path; the null arm is the not-a-string case only.
+function normalizeToolUseId(value): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   if (!trimmed) return null;
@@ -144,7 +146,9 @@ function createToolUseIdNormalizer(messages) {
     const original = value.trim();
     if (BEDROCK_TOOL_ID_PATTERN.test(original)) return original;
     if (mappedIds.has(original)) return mappedIds.get(original);
-    const base = normalizeToolUseId(original);
+    // fork-module(#434 typecheckStock): original is a string here (trimmed above), so the
+    // helper's only null arm (non-string input) is unreachable — assert the invariant.
+    const base = normalizeToolUseId(original)!;
     let candidate = base;
     let counter = 0;
     while (usedIds.has(candidate)) {
@@ -515,10 +519,13 @@ function toolConfigFromOpenAI(tools, toolChoice): ToolConfiguration | undefined 
   }
   if (bedrockTools.length === 0) return undefined;
 
+  // fork-module(#434 typecheckStock): the Converse wire shapes are built here as plain
+  // records (structural supertypes of the SDK's $unknown-tagged unions) — cast at the
+  // SDK boundary instead of threading the SDK union types through the builders.
   const config: {
-    tools: typeof bedrockTools;
+    tools: ToolConfiguration["tools"];
     toolChoice?: ToolConfiguration["toolChoice"];
-  } = { tools: bedrockTools };
+  } = { tools: bedrockTools as ToolConfiguration["tools"] };
   if (toolChoice === "required") config.toolChoice = { any: {} };
   else if (toolChoice === "auto") config.toolChoice = { auto: {} };
   else if (toolChoice && typeof toolChoice === "object") {
@@ -629,9 +636,11 @@ function claudeThinkingFields(model, request, inferenceConfig, payload) {
 
 // Claude 4.6+ answers 400 to a Converse request whose last turn is the assistant's. Same-role
 // turns are already merged, so one pop leaves a user turn; a lone turn is kept.
-function dropRejectedAssistantPrefill(model, messages) {
+// fork-module(#434 typecheckStock): annotate — SDK $unknown unions make plain builders
+// structurally wider; the cast sits at the single SDK-boundary call instead.
+function dropRejectedAssistantPrefill(model, messages: unknown[]) {
   if (!claudeModelRejectsAssistantPrefill(model) || messages.length < 2) return;
-  if (messages.at(-1)?.role === "assistant") messages.pop();
+  if ((messages.at(-1) as Record<string, any>)?.role === "assistant") messages.pop();
 }
 
 // Converse model ids that reject a `system` block ("This model doesn't support system
@@ -695,7 +704,12 @@ export function openAIToBedrockConverse(model, body) {
     messages: messagesFromOpenAI(messages, cachePoints),
   };
 
-  dropRejectedAssistantPrefill(model, payload.messages);
+  dropRejectedAssistantPrefill(
+    model,
+    // fork-module(#434 typecheckStock): builder output is structurally wider than the SDK
+    // $unknown-tagged Message union; the pop/role-read doesn't need the union.
+    payload.messages as unknown as Record<string, any>[]
+  );
 
   const system = systemBlocksFromOpenAI(messages, cachePoints);
   if (cachePoints) enforceCachePointLimit(system, payload.messages);
@@ -813,7 +827,9 @@ function done() {
   return encoder.encode("data: [DONE]\n\n");
 }
 
-function openAIChunk(meta, delta, finishReason = null, usage = undefined) {
+// fork-module(#434 typecheckStock): default-cast — bare `= null` typed finishReason as null,
+// rejecting the real reason strings callers pass.
+function openAIChunk(meta, delta, finishReason = null as string | null, usage = undefined) {
   const chunk: Record<string, unknown> = {
     id: meta.id,
     object: "chat.completion.chunk",
@@ -1043,7 +1059,9 @@ export class BedrockExecutor extends BaseExecutor {
     this.clientFactory = clientFactory;
   }
 
-  buildUrl(model, stream, _urlIndex = 0, credentials = null) {
+  // fork-module(#434 typecheckStock): explicit contract — matches BaseExecutor.buildUrl;
+  // the annotation makes tsc point at any non-string return path here.
+  buildUrl(model, stream, _urlIndex = 0, credentials = null): string {
     return buildBedrockNativeConverseUrl(
       resolveBedrockRegion(credentials?.providerSpecificData),
       model,

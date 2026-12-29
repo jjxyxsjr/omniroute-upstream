@@ -42,8 +42,9 @@ const CORRUPTED_REQUEST_ID_THRESHOLD = 200;
  */
 
 // Dynamic import for Node.js-only modules (fs/path unavailable in Workers)
-let _fs = null;
-let _path = null;
+// fork-module(#434 typecheckStock): annotate — bare `= null` locked the holders to null
+let _fs: typeof import("fs") | false | null = null;
+let _path: typeof import("path") | false | null = null;
 async function getFs() {
   if (_fs === null) {
     try {
@@ -261,8 +262,8 @@ export function createResponsesLogger(model, logsDir = null) {
     return null;
   }
 
-  let inputEvents = [];
-  let outputEvents = [];
+  let inputEvents: string[] = []; // fork-module(#434 typecheckStock): annotate
+  let outputEvents: string[] = [];
 
   return {
     logInput: (event) => {
@@ -342,12 +343,12 @@ export function createResponsesApiTransformStream(
     buffer: "",
     pendingCr: false,
     completedSent: false,
-    usage: null,
+    usage: null as UsageRecord | null, // fork-module(#434 typecheckStock): annotate
     // set from an upstream `error` field or finish_reason "error"; the single
     // terminal event then becomes response.failed instead of response.completed.
     upstreamError: null as unknown,
     finishReason: null as string | null,
-    keepaliveTimer: null,
+    keepaliveTimer: null as ReturnType<typeof setInterval> | null, // fork-module(#434 typecheckStock): annotate
     // #6906: true once a finish_reason chunk closed all output items but deferred
     // response.completed — a trailing usage-only chunk (choices: [], usage: {...}) may
     // still arrive for stream_options.include_usage=true upstreams.

@@ -165,7 +165,8 @@ export function filterToOpenAIFormat(body, opts: FilterToOpenAIFormatOptions = {
 
     // Handle array content
     if (Array.isArray(msg.content)) {
-      const filteredContent = [];
+      // fork-module(#434 typecheckStock): annotate — bare `[]` inferred never[] under strictNullChecks
+      const filteredContent: Record<string, any>[] = [];
       let thinkingText = null;
 
       for (const block of msg.content) {

@@ -282,7 +282,9 @@ function openaiToGeminiBase(
   toolNameOptions: GeminiToolNameOptions = {},
   baseOptions: GeminiBaseOptions = {}
 ) {
-  const result: GeminiRequest = {
+  // fork-module(#434 typecheckStock): the wire type keeps contents optional, but this builder
+  // always initializes it — widen the local so push sites don't re-prove the invariant.
+  const result: GeminiRequest & { contents: GeminiContent[] } = {
     model: model,
     contents: [],
     generationConfig: {},
@@ -1088,7 +1090,8 @@ function dropBuiltinNamedDeclarations(
   return cleanedTools.length > 0 ? cleanedTools : undefined;
 }
 
-function wrapInCloudCodeEnvelope(model, cloudCodeRequest, credentials = null) {
+// fork-module(#434 typecheckStock): default-cast — bare `= null` typed credentials as null
+function wrapInCloudCodeEnvelope(model, cloudCodeRequest, credentials = null as Record<string, any> | null) {
   // Fall back to providerSpecificData.projectId — some connections (and post-refresh
   // credentials) store it there rather than at the top level, which otherwise produced a
   // spurious 422 "Missing Google projectId" on the Antigravity /v1beta path (#2480).
