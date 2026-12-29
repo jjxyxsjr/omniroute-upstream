@@ -120,7 +120,9 @@ function buildRefreshCredentials(connection: ProviderConnectionLike) {
     connectionId: connection.id,
     accessToken: connection.accessToken,
     refreshToken: connection.refreshToken,
-    expiresAt: connection.tokenExpiresAt || connection.expiresAt || null,
+    // fork-module(#434 typecheckStock): ProviderCredentials.expiresAt is `string | undefined`;
+    // null here meant "no expiry" anyway, so normalize to undefined for the executor contract.
+    expiresAt: connection.tokenExpiresAt || connection.expiresAt || undefined,
     providerSpecificData: connection.providerSpecificData,
     copilotToken: connection.providerSpecificData?.copilotToken,
     copilotTokenExpiresAt: connection.providerSpecificData?.copilotTokenExpiresAt,
@@ -177,7 +179,10 @@ export async function refreshAndUpdateCredentialsWithResolver(
     );
   }
 
-  const updateData = buildCredentialUpdateData(connection, refreshResult);
+  // fork-module(#434 typecheckStock): pass the guard-narrowed value — identical to
+  // refreshResult here (NO_REFRESH_NEEDED already early-returned as null) but it
+  // tracks the `!effectiveRefreshResult` check above for the non-null param type.
+  const updateData = buildCredentialUpdateData(connection, effectiveRefreshResult);
 
   const persisted = await updateProviderConnection(
     connection.id,
