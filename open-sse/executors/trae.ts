@@ -424,9 +424,10 @@ export class TraeExecutor extends BaseExecutor {
         transformedBody: body,
       };
     }
-    // fork-module(#434 typecheckStock): `errorEvent` is reassigned in the parse loop above,
-    // so the `if` can't narrow — snapshot the guard result.
-    const err = errorEvent;
+    // fork-module(#434 typecheckStock): the vars are assigned inside the SSE-parse closures,
+    // but the checker keeps the `= null` init narrowing on the late reads (a plain snapshot
+    // inherits it) — restore the declared union before guarding.
+    const err = errorEvent as JsonRecord | null;
     if (err) {
       return {
         response: errResponse(502, `trae ${err.code}: ${err.message}`),
@@ -443,8 +444,8 @@ export class TraeExecutor extends BaseExecutor {
       model,
       choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
     };
-    // fork-module(#434 typecheckStock): snapshot the guard (usage reassigned in the loop above)
-    const finalUsage = usage;
+    // fork-module(#434 typecheckStock): same closure-assignment init-narrowing as err above.
+    const finalUsage = usage as JsonRecord | null;
     if (finalUsage)
       out.usage = {
         prompt_tokens: finalUsage.prompt_tokens || 0,
