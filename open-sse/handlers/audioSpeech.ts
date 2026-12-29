@@ -20,7 +20,11 @@ import { stripTrailingSlashes } from "../utils/urlSanitize.ts";
  * - Vercel AI Gateway: POST { text, outputFormat } to /v4/ai/speech-model → { audio: base64 }
  */
 
-import { getSpeechProvider, parseSpeechModel } from "../config/audioRegistry.ts";
+import {
+  getSpeechProvider,
+  parseSpeechModel,
+  type AudioProvider,
+} from "../config/audioRegistry.ts";
 import { buildAuthHeaders } from "../config/registryUtils.ts";
 import { kieExecutor } from "../executors/kie.ts";
 import { extractSpeechInstruction, vertexGenerateSpeech } from "../executors/vertexMedia.ts";
@@ -1026,11 +1030,19 @@ function isOpenRouterSpeech(config: { id: string; baseUrl: string }): boolean {
  * @returns {Response}
  */
 /** @returns {Promise<unknown>} */
+// fork-module(#434 typecheckStock): type the options bag — the un-annotated
+// `resolvedProvider = null` destructuring inferred the param as `null`, so every
+// later guard narrowed it to `never` (43 false errors under strictNullChecks).
 async function handleAudioSpeech({
   body,
   credentials,
   resolvedProvider = null,
   resolvedModel = null,
+}: {
+  body: Record<string, any>;
+  credentials?: Record<string, any> | null;
+  resolvedProvider?: AudioProvider | null;
+  resolvedModel?: string | null;
 }) {
   body = clampPollBody(body);
   if (!body.model) {

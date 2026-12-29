@@ -47,9 +47,12 @@ const DEFAULT_FALLBACK_CODES = [429, 500, 502, 503, 504];
 export function createExecutorResolver(
   log: LoggerLike,
   credentials: { providerSpecificData?: Record<string, unknown> },
-  validationFence?: (
-    executor: Awaited<ReturnType<typeof resolveExecutorWithProxy>>
-  ) => Awaited<ReturnType<typeof resolveExecutorWithProxy>>
+  // fork-module(#434 typecheckStock): chat handlers default the fence to `null`; accept it.
+  validationFence?:
+    | ((
+        executor: Awaited<ReturnType<typeof resolveExecutorWithProxy>>
+      ) => Awaited<ReturnType<typeof resolveExecutorWithProxy>>)
+    | null
 ) {
   return async (provider: string) => {
     const executor = await resolveExecutorWithProxy(

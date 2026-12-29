@@ -683,11 +683,15 @@ async function handleChatCoreInner({
   onStreamFailure,
   // Told when the token endpoint rejects this account's refresh token (see deactivateOnRevokedRefresh).
   // Optional: callers that do not track revocation (responses, model validation) leave it unset.
-  onCredentialRefreshRejected = undefined,
+  // fork-module(#434 typecheckStock): default-cast — bare `= undefined` broke the function guard below.
+  onCredentialRefreshRejected = undefined as ((code: string) => void) | undefined,
   onDisconnect,
   clientRawRequest,
   connectionId,
-  apiKeyInfo = null,
+  // fork-module(#434 typecheckStock): default-cast (god-function convention, see VideoBridgeLogParam
+  // note above) — bare `= null` typed the key record as `null` and every `apiKeyInfo?.id` read
+  // narrowed to never (~20 false errors under strictNullChecks).
+  apiKeyInfo = null as Record<string, any> | null,
   userAgent,
   comboName,
   comboStrategy = null,
@@ -712,7 +716,9 @@ async function handleChatCoreInner({
   managedLease = null,
   // Trusted management validation only; never populated from request body/headers.
   validationExecutorFence = null,
-  beforeUpstreamAttempt = undefined,
+  // fork-module(#434 typecheckStock): default-cast — bare `= undefined` typed the fence as
+  // `undefined`, so the guarded call `beforeUpstreamAttempt?.(...)` narrowed to never-callable.
+  beforeUpstreamAttempt = undefined as ((executor: any) => any) | undefined,
   // #12150 P1b: additive, optional video-bridge log/Memory shadow — shape is
   // VideoBridgeLogParam (defined near the top of this file). Built once in chat.ts from
   // preCallGuardrails.results (video-bridge guardrail meta) and threaded here
@@ -2136,7 +2142,13 @@ async function handleChatCoreInner({
       const mode = compressionPlan.mode as CompressionConfig["defaultMode"];
       // Configured mode for analytics when a policy wrapped it (lite as a one-step stacked plan).
       const reportedMode = mode === "stacked" ? compressionPlan.reportedMode : undefined;
-      if (adaptiveTelemetry && adaptiveTelemetry.fit === false) {
+      // fork-module(#434 typecheckStock): read through the declared union — onAdaptive fires
+      // synchronously inside selectCompressionPlan, but flow analysis can't see that assignment
+      // and keeps narrowing the variable to the `null` initializer.
+      if (
+        (adaptiveTelemetry as import("../services/compression/adaptiveCompression/types.ts").AdaptiveTelemetry | null)
+          ?.fit === false
+      ) {
         log?.warn?.(
           "COMPRESSION",
           `adaptive budget-exceeded: target=${adaptiveTelemetry.target} headroomAfter=${adaptiveTelemetry.headroomAfter} stages=${adaptiveTelemetry.stagesApplied.join(",")} (best-effort plan sent, content preserved)`

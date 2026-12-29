@@ -418,7 +418,9 @@ export function translateRequest(
   stream = true,
   credentials = null,
   provider = null,
-  reqLogger = null,
+  // fork-module(#434 typecheckStock): default-cast — bare `= null` typed the logger as `null`,
+  // rejecting the real RequestLogger the chat handler passes (only logOpenAIRequest is read).
+  reqLogger = null as { logOpenAIRequest?: (result: unknown) => void } | null,
   options?: {
     normalizeToolCallId?: boolean;
     preserveDeveloperRole?: boolean;
