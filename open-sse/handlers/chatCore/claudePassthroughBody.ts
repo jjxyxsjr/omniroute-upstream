@@ -109,7 +109,9 @@ function sendEffortOptOutAsDisabledThinking(
   if (needsLowestEffort(body, provider, model)) {
     body.output_config = { ...outputConfig, effort: "low" };
   } else if (isReasoningOff(outputConfig?.effort)) {
-    const { effort: _optOut, ...rest } = outputConfig;
+    // fork-module(#434 typecheckStock): null-coalesce — an absent config destructures
+    // to the same empty rest object.
+    const { effort: _optOut, ...rest } = outputConfig ?? {};
     if (Object.keys(rest).length > 0) body.output_config = rest;
     else delete body.output_config;
   }

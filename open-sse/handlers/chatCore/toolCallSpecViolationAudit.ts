@@ -32,7 +32,10 @@ export function maybeLogToolCallSpecViolation(input: {
     target:
       [input.provider, input.connectionId].filter(Boolean).join(":") ||
       input.provider ||
-      input.model,
+      // fork-module(#434 typecheckStock): the target field requires a string — an
+      // unattributable violation still logs, under a constant target.
+      input.model ||
+      "unknown",
     resourceType: "provider_spec_violation",
     status: "warning",
     requestId: input.requestId,

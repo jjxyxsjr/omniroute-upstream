@@ -65,7 +65,11 @@ export function recordStreamingCost(args: {
 
   const apiKeyId = args.apiKeyId;
   args
-    .calculateCost(args.provider, args.model, args.streamUsage, { serviceTier: args.serviceTier })
+    // fork-module(#434 typecheckStock): an absent provider misses every cost rule and
+    // lands on the unpriced branch below, exactly as a non-matching provider would.
+    .calculateCost(args.provider ?? "", args.model ?? "", args.streamUsage, {
+      serviceTier: args.serviceTier,
+    })
     .then((resolved) => {
       const cost = typeof resolved === "number" ? { costUsd: resolved, priced: true } : resolved;
       if (!cost.priced) args.recordUnpricedCost?.(apiKeyId, cost);

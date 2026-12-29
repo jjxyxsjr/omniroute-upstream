@@ -77,9 +77,11 @@ export function readBufferedQuotaError(body: Record<string, unknown>) {
   if (typeof error !== "string" && !isJsonRecord(error)) return null;
   const failure = normalizeStreamFailurePayload({ error });
   if (!failure) return null;
+  // fork-module(#434 typecheckStock): ?? "" — an absent code/type can't match the set,
+  // exactly like Set.has(undefined) did at runtime.
   const hasQuotaCode =
-    QUOTA_ERROR_CODES.has(failure.code?.toLowerCase()) ||
-    QUOTA_ERROR_CODES.has(failure.type?.toLowerCase());
+    QUOTA_ERROR_CODES.has(failure.code?.toLowerCase() ?? "") ||
+    QUOTA_ERROR_CODES.has(failure.type?.toLowerCase() ?? "");
   // A request, authorization or permission error can quote quota text.
   const canUseQuotaMessage = failure.status === 429 || failure.status === 502;
   if (!hasQuotaCode && !(canUseQuotaMessage && QUOTA_EXHAUSTION.test(failure.message))) return null;

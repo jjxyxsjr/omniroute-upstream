@@ -124,7 +124,9 @@ export function applyClientUsageBuffer(
     // A Gemini body already reports usageMetadata; a second top-level `usage` key is noise.
     const hasGeminiUsage = !!(translatedResponse as { usageMetadata?: unknown } | null)
       ?.usageMetadata;
-    if (contentLength > 0 && !hasGeminiUsage) {
+    if (contentLength > 0 && !hasGeminiUsage && translatedResponse) {
+      // fork-module(#434 typecheckStock): the else branch only means "usage missing",
+      // not "response present" — keep the response guard on the assignment.
       const estimated = deps.estimateUsage(body, contentLength, clientResponseFormat);
       translatedResponse.usage = deps.filterUsageForFormat(estimated, clientResponseFormat);
     }

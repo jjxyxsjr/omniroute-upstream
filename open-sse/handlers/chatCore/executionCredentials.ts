@@ -118,7 +118,9 @@ function buildCodexThinkingMetadata(
 /** DotHoosh picks its wire per model: carry the target format and use the registry base URL. */
 function applyDothooshExecutionMetadata(
   providerSpecificData: Record<string, unknown>,
-  provider: string,
+  // fork-module(#434 typecheckStock): the caller's provider is nullable — an absent
+  // provider misses the dothoosh match exactly like any other non-match.
+  provider: string | null | undefined,
   targetFormat: unknown
 ): void {
   if (provider !== "dothoosh") return;

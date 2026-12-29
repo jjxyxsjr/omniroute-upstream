@@ -42,7 +42,9 @@ export function scheduleStreamingQuotaShareConsumption(args: {
           apiKeyId: quotaApiKeyId,
           connectionId: quotaConnectionId,
           provider: args.provider,
-          model: args.model,
+          // fork-module(#434 typecheckStock): the recorder's model field is required —
+          // an unresolved model records as "unknown", same convention as the usage rows.
+          model: args.model ?? "unknown",
           streamUsage: args.streamUsage,
           streamStatus: args.streamStatus,
           billFailedUsage: args.billFailedUsage,
