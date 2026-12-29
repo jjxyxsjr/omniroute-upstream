@@ -1708,8 +1708,11 @@ function openaiResponsesToOpenAIResponseStream(chunk, state) {
     // another call could have used.
     let index: number | null = null;
     if (toolName) {
-      index = state.toolCallIndex ?? 0;
-      state.toolCallIndex = index + 1;
+      // fork-module(#434 typecheckStock): state is untyped (any), so `?? 0` can't narrow
+      // the declared union — pin the number before the +1.
+      const claimed: number = state.toolCallIndex ?? 0;
+      index = claimed;
+      state.toolCallIndex = claimed + 1;
     }
 
     if (!(state.toolCallByCallId instanceof Map)) state.toolCallByCallId = new Map();
@@ -2161,5 +2164,7 @@ function openaiResponsesToOpenAIResponseStream(chunk, state) {
 }
 
 // Register both directions
-register(FORMATS.OPENAI, FORMATS.OPENAI_RESPONSES, null, openaiToOpenAIResponsesResponse);
-register(FORMATS.OPENAI_RESPONSES, FORMATS.OPENAI, null, openaiResponsesToOpenAIResponse);
+// fork-module(#434 typecheckStock): requestFn is `RequestTranslator | undefined`;
+// undefined == null at the falsy registry check, without breaking the param contract.
+register(FORMATS.OPENAI, FORMATS.OPENAI_RESPONSES, undefined, openaiToOpenAIResponsesResponse);
+register(FORMATS.OPENAI_RESPONSES, FORMATS.OPENAI, undefined, openaiResponsesToOpenAIResponse);
