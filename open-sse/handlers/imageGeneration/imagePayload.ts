@@ -152,7 +152,8 @@ function appendProviderCandidates(candidates: unknown[], list: unknown): void {
 }
 
 function collectProviderImageCandidates(payload) {
-  const candidates = [];
+  // fork-module(#434 typecheckStock): annotate — provider payload walker over mixed shapes
+  const candidates: Record<string, any>[] = [];
   if (!payload) return candidates;
   appendProviderCandidates(candidates, payload.data);
   appendProviderCandidates(candidates, payload.images);
@@ -184,8 +185,9 @@ export async function normalizeProviderImagePayload(payload, body, log, defaultF
 }
 
 function readProviderImageCandidate(candidate) {
-  let url = null;
-  let b64 = null;
+  // fork-module(#434 typecheckStock): annotate — bare `= null` locked these to the null type
+  let url: string | null = null;
+  let b64: string | null = null;
 
   if (typeof candidate === "string") {
     const dataUriMatch = /^data:[^;]+;base64,(.+)$/i.exec(candidate);

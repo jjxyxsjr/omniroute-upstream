@@ -1284,7 +1284,7 @@ export function createSSEStream(options: StreamOptions = {}) {
     });
   // fork-module(#434 typecheckStock): annotate return — consumers assign it to state.usage
   const getClientUsage = (): UsageLike | null =>
-    projectStreamingClientUsage(getAccountingUsage(), targetFormat!, sourceFormat!);
+    projectStreamingClientUsage(getAccountingUsage(), targetFormat!, sourceFormat!) ?? null;
   // One usage basis per stream, so per-chunk usage does not redo the body work (#20086).
   const usageGuard = createUsageGuard(body, clientResponseFormat, () => usage, getAccountingUsage);
   // Passthrough: accumulate content and reasoning separately for call log response body
@@ -1784,7 +1784,7 @@ export function createSSEStream(options: StreamOptions = {}) {
     if (!sseCommentsEnabled()) return;
 
     const costUsd = finalUsage
-      ? await calculateCost(provider, model ?? "", normalizeTokenUsage(finalUsage))
+      ? await calculateCost(provider ?? "", model ?? "", normalizeTokenUsage(finalUsage))
       : 0;
     const comment = buildOmniRouteSseMetadataComment({
       provider,
@@ -3825,7 +3825,12 @@ export function createSSEStream(options: StreamOptions = {}) {
 
             const accR = passthroughAccumulatedReasoning;
             const accC = passthroughAccumulatedContent;
-            const thinkFlush = flushThink(thinkState, passthroughResponsesId, accR, accC);
+            const thinkFlush = flushThink(
+              thinkState,
+              passthroughResponsesId ?? undefined, // fork-module(#434 typecheckStock): null→undefined normalize
+              accR,
+              accC
+            );
             if (thinkFlush) {
               passthroughAccumulatedReasoning = thinkFlush.reasoning;
               passthroughAccumulatedContent = thinkFlush.content;
@@ -4052,7 +4057,7 @@ export function createSSEStream(options: StreamOptions = {}) {
           // produces the tail), so the two paths never emit twice.
           if (
             drainTranslateFlushTail(normalizedTailLines, controller, {
-              targetFormat,
+              targetFormat: targetFormat!, // fork-module(#434 typecheckStock): translate-mode invariant
               consumeLine: (line) => clovaEventNames?.consume(line) ?? false,
               tagPayload: (line, parsed) => clovaEventNames?.tag(line, parsed),
               openaiFormat: FORMATS.OPENAI,
@@ -4287,7 +4292,14 @@ export function createSSEStream(options: StreamOptions = {}) {
             reqLogger?.appendOpenAIChunk?.(openaiOutput);
           }
 
-          const end = closeTranslatedStream(flushed, state, targetFormat, sourceFormat, reqLogger);
+          // fork-module(#434 typecheckStock): formats are translate-mode invariants (asserted).
+          const end = closeTranslatedStream(
+            flushed,
+            state,
+            targetFormat!,
+            sourceFormat!,
+            reqLogger
+          );
           for (const item of end.items) {
             emitTranslatedClientItem(controller, item);
           }
@@ -4321,7 +4333,9 @@ export function createSSEStream(options: StreamOptions = {}) {
 
           // Finalize accounting fields independently; input alone cannot validate output.
           // Estimate usage if provider didn't return valid usage (for translate mode)
-          state.usage = getAccountingUsage();
+          // fork-module(#434 typecheckStock): this whole tail runs in translate mode where
+          // `state` is always built — assert (closures can't narrow the tri-state variable).
+          state!.usage = getAccountingUsage();
 
           // Send [DONE] (only if not already sent during transform)
           if (!doneSent) {
@@ -4331,7 +4345,7 @@ export function createSSEStream(options: StreamOptions = {}) {
               const usageOnlyChunk = buildUsageOnlyChunk(
                 (state as unknown as Record<string, unknown>)?.chatId,
                 model,
-                timing.withTps(filterUsageForFormat(state.usage, sourceFormat))
+                timing.withTps(filterUsageForFormat(state!.usage, sourceFormat!))
               );
               const usageOutput = `data: ${JSON.stringify(usageOnlyChunk)}\n\n`;
               reqLogger?.appendConvertedChunk?.(usageOutput);
@@ -4351,7 +4365,7 @@ export function createSSEStream(options: StreamOptions = {}) {
           const accountingUsage = getAccountingUsage();
           if (hasValidUsage(accountingUsage)) {
             logUsage(
-              state.provider || targetFormat,
+              state!.provider || targetFormat!, // fork-module(#434 typecheckStock): translate-mode invariant
               accountingUsage,
               model,
               connectionId,
@@ -4372,7 +4386,7 @@ export function createSSEStream(options: StreamOptions = {}) {
               const u = accountingUsage;
               const prompt = Number(u?.prompt_tokens ?? u?.input_tokens ?? 0);
               const completion = Number(u?.completion_tokens ?? u?.output_tokens ?? 0);
-              const total = summaryTotal(targetFormat, u, prompt + completion);
+              const total = summaryTotal(targetFormat!, u, prompt + completion); // fork-module(#434 typecheckStock)
               let content = (state?.accumulatedContent ?? "").trim() || "";
               const stateToolCalls: ToolCall[] = state?.toolCalls?.size
                 ? [...state.toolCalls.values()]

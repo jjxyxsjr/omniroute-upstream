@@ -1180,7 +1180,9 @@ export function logUsage(
   usage: UsageLike | null | undefined,
   model: string | null = null,
   connectionId: string | null = null,
-  apiKeyInfo = null
+  // fork-module(#434 typecheckStock): default-cast — bare `= null` typed the key info as
+  // null; the body reads it through an unknown-shaped lookup only.
+  apiKeyInfo = null as unknown
 ) {
   if (!usage || typeof usage !== "object") return;
 

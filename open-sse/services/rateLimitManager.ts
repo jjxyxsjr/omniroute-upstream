@@ -998,7 +998,9 @@ export async function withRateLimit(
  * @param {number} status - HTTP status code
  * @param {string} model - Model name
  */
-export function updateFromHeaders(provider, connectionId, headers, status, model = null) {
+// fork-module(#434 typecheckStock): default-cast — bare `= null` typed the model param as
+// null, rejecting the real model strings every caller passes.
+export function updateFromHeaders(provider, connectionId, headers, status, model = null as string | null) {
   if (!acceptsHeaderSignal(connectionId, status)) return;
   if (!headers) return;
 
@@ -1351,8 +1353,9 @@ export function updateFromResponseBody(
   connectionId,
   responseBody,
   status,
-  model = null,
-  requestedModel = null
+  // fork-module(#434 typecheckStock): default-casts — bare `= null` typed these params null
+  model = null as string | null,
+  requestedModel = null as string | null
 ) {
   if (!acceptsUpstreamPause(connectionId)) return;
 

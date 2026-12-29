@@ -654,16 +654,22 @@ export async function runProviderExecutionPipeline(
               codexFailoverOptions
             )
       ).catch(() => null);
+      // fork-module(#434 typecheckStock): the failover result union doesn't spell these
+      // rotation-marker keys on every arm; read them through the shape the runtime holds.
+      const rotationCandidate = nextCreds as {
+        allRateLimited?: boolean;
+        connectionId?: string;
+      } | null;
       if (
-        nextCreds &&
-        !nextCreds.allRateLimited &&
-        nextCreds.connectionId &&
-        (await connection.admitRotation?.(String(nextCreds.connectionId))) !== false
+        rotationCandidate &&
+        !rotationCandidate.allRateLimited &&
+        rotationCandidate.connectionId &&
+        (await connection.admitRotation?.(String(rotationCandidate.connectionId))) !== false
       ) {
         await state.onAuditAccountRotation?.({
           action: "codex.account_rotation",
           failedConnectionId: failedId,
-          newConnectionId: String(nextCreds.connectionId),
+          newConnectionId: String(rotationCandidate.connectionId),
           attempt: attempts + 1,
           retryAfterMs,
         });
@@ -698,11 +704,16 @@ export async function runProviderExecutionPipeline(
             excludeConnectionIds: [...excludedIds],
           })
           .catch(() => null);
+        // fork-module(#434 typecheckStock): see rotationCandidate above — same union gap.
+        const antigravityCandidate = nextCreds as {
+          allRateLimited?: boolean;
+          connectionId?: string;
+        } | null;
         if (
-          nextCreds &&
-          !nextCreds.allRateLimited &&
-          nextCreds.connectionId &&
-          (await connection.admitRotation?.(String(nextCreds.connectionId))) !== false
+          antigravityCandidate &&
+          !antigravityCandidate.allRateLimited &&
+          antigravityCandidate.connectionId &&
+          (await connection.admitRotation?.(String(antigravityCandidate.connectionId))) !== false
         ) {
           connection.replaceCredentials(nextCreds as Record<string, unknown>);
           antigravityByopRotationPending = true;
