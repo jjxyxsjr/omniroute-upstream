@@ -877,7 +877,9 @@ export async function extractFramesFromLocalVideo(
     throw new Error("Video stream index is invalid");
   }
   const runner = options.runner ?? defaultRunner;
-  const frames = [] as VideoFrameFileList;
+  // fork-module(#434 typecheckStock): build through unknown — the annotated array carries
+  // the `sampling` metadata property, which a bare [] lacks.
+  const frames = [] as unknown as VideoFrameFileList;
   frames.sampling = {
     candidateCount: sampling.candidateCount,
     ...(sampling.focusWindow ? { focusWindow: sampling.focusWindow } : {}),

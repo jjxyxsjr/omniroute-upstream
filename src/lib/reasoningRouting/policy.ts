@@ -413,8 +413,14 @@ function resolveTargetModel(
   rule: ReasoningRoutingRule,
   sourceModel: string,
   combo: JsonRecord | null
-) {
-  if (combo) return typeof combo.name === "string" ? combo.name : rule.targetComboId;
+): string {
+  // fork-module(#434 typecheckStock): the combo path is only reached with a live combo
+  // (resolveTarget throws on a missing one), so its id is always set — keep the chain
+  // total anyway.
+  if (combo)
+    return typeof combo.name === "string" && combo.name
+      ? combo.name
+      : rule.targetComboId || rule.targetModel || "";
   return rule.targetKind === "model" && rule.targetModel ? rule.targetModel : sourceModel;
 }
 

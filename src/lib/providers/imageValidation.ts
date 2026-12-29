@@ -133,8 +133,10 @@ export async function validateImageProviderApiKey({
   providerSpecificData = {},
 }: any) {
   const imageProvider = getImageProvider(provider);
+  // fork-module(#434 typecheckStock): an absent provider id indexes nothing — same miss
+  // the unknown-key lookup gives below.
   const validationConfig =
-    IMAGE_PROVIDER_VALIDATION_ENDPOINTS[imageProvider?.id] ||
+    IMAGE_PROVIDER_VALIDATION_ENDPOINTS[imageProvider?.id ?? ""] ||
     IMAGE_PROVIDER_VALIDATION_ENDPOINTS[provider];
 
   if (!imageProvider || !validationConfig) {

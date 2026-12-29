@@ -14,8 +14,10 @@ export function clearPendingRequestOnce(seen: { done: boolean }, c: PendingClean
   if (seen.done) return;
   seen.done = true;
   trackPendingRequest(
-    c.model,
-    c.provider,
+    // fork-module(#434 typecheckStock): String() — the key builder template-literal'd
+    // these anyway, so a null model keyed as "null" before and still does.
+    String(c.model),
+    String(c.provider),
     c.connectionId,
     false,
     undefined,

@@ -65,7 +65,9 @@ export function detectReasoningControl(
   for (const row of rows) {
     const record = toRecord(row);
     const modelId = typeof record?.id === "string" && record.id.length > 0 ? record.id : null;
-    if (!modelId) continue;
+    // fork-module(#434 typecheckStock): the modelId guard implies the record exists —
+    // alias it so readDetectedBackend's non-null param sees the narrowed value.
+    if (!modelId || !record) continue;
 
     const backend = readDetectedBackend(record);
     if (!evidence.has(modelId)) {
