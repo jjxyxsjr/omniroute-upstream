@@ -1200,7 +1200,9 @@ export function translateResponse(targetFormat, sourceFormat, chunk, state) {
   }
 
   let results = [chunk];
-  let openaiResults = null; // Store OpenAI intermediate results
+  // fork-module(#434 typecheckStock): bare-null let locked the holder to null — annotate
+  // the intermediate array the step-1 path assigns below.
+  let openaiResults: unknown[] | null = null;
 
   // Claude Code WebSearch bridge, record half. A native Responses upstream (Codex)
   // reports a server-side search as `web_search_call` items + `url_citation`
@@ -1245,7 +1247,8 @@ export function translateResponse(targetFormat, sourceFormat, chunk, state) {
   if (sourceFormat !== FORMATS.OPENAI) {
     const fromOpenAI = getResponseTranslator(FORMATS.OPENAI, sourceFormat);
     if (fromOpenAI) {
-      const finalResults = [];
+      // fork-module(#434 typecheckStock): bare `[]` degraded the pushes below to never[].
+      const finalResults: unknown[] = [];
       for (const r of results) {
         const converted = fromOpenAI(r, state);
         if (converted) {
@@ -1256,7 +1259,9 @@ export function translateResponse(targetFormat, sourceFormat, chunk, state) {
       // This is critical for formats like openai-responses that emit terminal events
       // (e.g., response.completed with total_tokens) in their flush handler.
       if (chunk === null && results.length === 0) {
-        const converted = fromOpenAI(null, state);
+        // fork-module(#434 typecheckStock): the flush contract hands the translator a null
+        // chunk (see comment above) — launder through the registry's param type.
+        const converted = fromOpenAI(null as unknown as Record<string, unknown>, state);
         if (converted) {
           finalResults.push(...(Array.isArray(converted) ? converted : [converted]));
         }

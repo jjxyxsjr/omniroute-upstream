@@ -415,7 +415,9 @@ function cacheConversationReasoning(
   // pivot). Writing a one-message digest then can never match — skip it.
   if (!scope || !Array.isArray(historyMessages) || historyMessages.length === 0) return 0;
 
-  const messages = [...historyMessages, message];
+  // fork-module(#434 typecheckStock): history elements arrive untyped; the key builder
+  // reads the same unknown-typed fields either way.
+  const messages = [...historyMessages, message] as AssistantMessageLike[];
   const cacheKey = buildAssistantMessageCacheKey(
     scope,
     messages,
