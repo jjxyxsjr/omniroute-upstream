@@ -74,7 +74,7 @@ function withPairedId<T extends { id?: unknown }>(toolCall: T): T {
 }
 
 function convertMessages(messages, preserveToolResults = false) {
-  const result = [];
+  const result: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate
   // Build a map of tool_call_id -> tool name from assistant tool calls.
   const toolCallMetaMap = new Map();
   const rememberToolMeta = (toolCallId: string, toolName: string) => {

@@ -585,7 +585,9 @@ function evictLimiter(key: string, limiter: Bottleneck): void {
 /**
  * Get or create a limiter for a given provider+connection combination
  */
-function getLimiterKey(provider, connectionId, model = null) {
+// fork-module(#434 typecheckStock): model param annotation — bare `= null` typed it `null`,
+// rejecting the `string | null` callers pass.
+function getLimiterKey(provider, connectionId, model = null as string | null) {
   if (provider === "codex" && model) {
     return `${provider}:${getCodexRateLimitKey(connectionId, model)}`;
   }
@@ -602,7 +604,9 @@ function getLimiterKey(provider, connectionId, model = null) {
   return `${provider}:${connectionId}`;
 }
 
-function getLimiter(provider, connectionId, model = null) {
+// fork-module(#434 typecheckStock): the create-if-missing branch guarantees a limiter exists
+// at the final read — annotate so callers don't inherit a bogus `| undefined`.
+function getLimiter(provider, connectionId, model = null as string | null): Bottleneck {
   const key = getLimiterKey(provider, connectionId, model);
 
   if (!limiters.has(key)) {
@@ -661,7 +665,7 @@ function getLimiter(provider, connectionId, model = null) {
   }
 
   limiterLastUsed.set(key, Date.now());
-  return limiters.get(key);
+  return limiters.get(key)!; // fork-module(#434 typecheckStock): created above when missing
 }
 
 /**
@@ -714,7 +718,7 @@ export async function withRateLimit(
   connectionId,
   model,
   fn,
-  signal = null,
+  signal = null as AbortSignal | null, // fork-module(#434 typecheckStock): default-cast
   remainingBudgetMs = undefined,
   correlationId = undefined,
   opts:
@@ -1012,8 +1016,10 @@ export function updateFromHeaders(provider, connectionId, headers, status, model
     return plainHeaders[name.toLowerCase()] || null;
   };
 
-  const limit = parseInt(getHeader(headerMap.limit));
-  const remaining = parseInt(getHeader(headerMap.remaining));
+  // fork-module(#434 typecheckStock): ?? "" keeps parseInt's NaN-on-missing behavior
+  // while satisfying its string parameter (getHeader may return null).
+  const limit = parseInt(getHeader(headerMap.limit) ?? "");
+  const remaining = parseInt(getHeader(headerMap.remaining) ?? "");
   const resetStr = getHeader(headerMap.reset);
   const retryAfterStr = getHeader(headerMap.retryAfter);
   const overLimit = getHeader(STANDARD_HEADERS.overLimit);

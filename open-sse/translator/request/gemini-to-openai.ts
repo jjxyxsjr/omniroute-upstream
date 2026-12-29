@@ -107,7 +107,7 @@ export function geminiToOpenAIRequest(model, body, stream) {
 // first to keep tool-result-before-next-turn ordering) plus one content for
 // the remaining non-functionResponse parts.
 function splitCoLocatedFunctionResponses(contents) {
-  const out = [];
+  const out: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate
   for (const content of contents) {
     if (!content || !Array.isArray(content.parts)) {
       out.push(content);
@@ -154,8 +154,8 @@ function convertGeminiContent(content, toolCallIds) {
     return null;
   }
 
-  const parts = [];
-  const toolCalls = [];
+  const parts: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate Gemini parts
+  const toolCalls: Record<string, any>[] = [];
 
   for (const part of content.parts) {
     if (part.text !== undefined) {

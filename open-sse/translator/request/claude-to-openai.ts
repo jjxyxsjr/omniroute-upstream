@@ -670,9 +670,10 @@ function convertClaudeMessage(
 
   // Array content
   if (Array.isArray(msg.content)) {
-    const parts = [];
-    const toolCalls = [];
-    const toolResults = [];
+    // fork-module(#434 typecheckStock): annotate — bare `[]` inferred never[] under strictNullChecks
+    const parts: Record<string, any>[] = [];
+    const toolCalls: Record<string, any>[] = [];
+    const toolResults: Record<string, any>[] = [];
     const omittedTypes: string[] = [];
     let reasoningContent = null;
 

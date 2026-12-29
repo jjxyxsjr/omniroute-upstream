@@ -101,7 +101,9 @@ function cancelReceivedSubmission(internals: BottleneckInternals, jobId: string)
     ) {
       // This task is waiting, NOT the one currently running inside the lock.
       // No await: Sync cannot shift the node between unlink and settlement.
-      unlink(queue, node);
+      // fork-module(#434 typecheckStock): `node` came off `queue`, so the loop guard
+      // proves the queue exists here — assert for the optional-chain's sake.
+      unlink(queue!, node);
       const dropped = job.doDrop({ message: ABANDONED_JOB_DROP_MESSAGE }) === true;
       submission.resolve(false);
       return dropped;

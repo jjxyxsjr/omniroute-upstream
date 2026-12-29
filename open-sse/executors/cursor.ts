@@ -1074,7 +1074,8 @@ export class CursorExecutor extends BaseExecutor {
   }
 
   buildUrl() {
-    return PROVIDERS.cursor.baseUrl;
+    // fork-module(#434 typecheckStock): "" fallback matches BaseExecutor.buildUrl's contract.
+    return PROVIDERS.cursor.baseUrl || "";
   }
 
   /**

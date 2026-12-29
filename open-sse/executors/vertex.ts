@@ -419,11 +419,14 @@ export class VertexExecutor extends BaseExecutor {
     model: string,
     stream: boolean,
     _urlIndex = 0,
-    credentials: VertexUrlCredentials | null = null
+    // fork-module(#434 typecheckStock): match the base override signature (a narrower param
+    // breaks the override); the vertex-specific fields are asserted at each helper call.
+    credentials: ProviderCredentials | null = null
   ) {
+    const vertexCredentials = credentials as VertexUrlCredentials | null;
     const canonicalModel = normalizeVertexModelId(model);
-    const configuredProject = configuredVertexProjectId(credentials);
-    const opaqueApiKey = encodeOpaqueApiKey(credentials);
+    const configuredProject = configuredVertexProjectId(vertexCredentials);
+    const opaqueApiKey = encodeOpaqueApiKey(vertexCredentials);
     // Vertex AI Express mode: project-less v1 publisher endpoint with the API key passed as a
     // ?key= query parameter. Express currently exposes Gemini models only; opaque Authorization
     // Keys can use project-scoped APIs when a projectId is configured on the connection.
@@ -431,7 +434,7 @@ export class VertexExecutor extends BaseExecutor {
       return buildExpressGeminiUrl(canonicalModel, stream, opaqueApiKey);
     }
     const project =
-      projectIdFromServiceAccount(credentials) || configuredProject || "unknown-project";
+      projectIdFromServiceAccount(vertexCredentials) || configuredProject || "unknown-project";
     // A region the operator configured is always kept; only the built-in default moves
     // to a location the model is served from.
     const region =
@@ -440,7 +443,9 @@ export class VertexExecutor extends BaseExecutor {
     return buildProjectScopedVertexUrl(canonicalModel, stream, project, region, opaqueApiKey);
   }
 
-  buildHeaders(credentials: VertexUrlCredentials, stream = true) {
+  buildHeaders(broadCredentials: ProviderCredentials, stream = true) {
+    // fork-module(#434 typecheckStock): match the base override signature; vertex fields asserted.
+    const credentials = broadCredentials as VertexUrlCredentials;
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (credentials.accessToken) {
       headers["Authorization"] = `Bearer ${credentials.accessToken}`;

@@ -297,7 +297,10 @@ export class DefaultExecutor extends BaseExecutor {
           credentials.providerSpecificData.baseUrl.trim()
             ? (credentials.providerSpecificData.baseUrl as string)
             : null;
-        const chatUrl = customBaseUrl ? normalizeOpenAIChatUrl(customBaseUrl) : this.config.baseUrl;
+        // fork-module(#434 typecheckStock): "" fallback matches BaseExecutor.buildUrl's contract
+        // (chatUrl is otherwise string | undefined and both returns/uses below demand string).
+        const chatUrl =
+          customBaseUrl ? normalizeOpenAIChatUrl(customBaseUrl) : this.config.baseUrl || "";
         if (
           credentials?.providerSpecificData?._omnirouteForceResponsesUpstream === true ||
           getModelTargetFormat(this.provider, model) === "openai-responses"

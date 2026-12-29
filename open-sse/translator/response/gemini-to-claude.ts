@@ -158,7 +158,7 @@ export function geminiToClaudeResponse(chunk, state) {
   // repeats finishReason) must not add events after it.
   if (state.claudeFinishEmitted) return null;
 
-  const results = [];
+  const results: Record<string, any>[] = []; // fork-module(#434 typecheckStock): annotate SSE events
   const candidate = response.candidates[0];
   const content = candidate.content;
 
