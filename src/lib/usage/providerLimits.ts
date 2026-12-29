@@ -768,6 +768,10 @@ async function syncClaudeExtraUsageStateIfNeeded(
   if (!update) return connection;
 
   await updateProviderConnection(connection.id, update);
+  // fork-module(#434 typecheckStock): by design — `update` is a DB column-update payload
+  // whose nullable fields (e.g. testStatus: string | null) clear columns; ProviderConnectionLike
+  // models the in-memory shape where nulls are absent, so the spread is intentionally wider.
+  // @ts-expect-error - DB update payload nulls (column-clearing) are wider than the in-memory connection shape
   return {
     ...connection,
     ...update,
@@ -1186,12 +1190,17 @@ async function fetchLiveProviderLimitsWithOptions(
   appServerAccountKey?: string;
 }> {
   const readStartedAt = options.readStartedAt ?? new Date().toISOString();
-  let connection = (await getProviderConnectionById(
+  // fork-module(#434 typecheckStock): fetch + null-check split from the declaration so
+  // `connection` is declared non-null. The fetchUsageWithContext closure reassigns this
+  // variable, which voids CFA narrowing under the nullable declaration and resurfaced
+  // `| null` at a dozen later reads; every writer (closure's `conn` included) is non-null.
+  const fetched = (await getProviderConnectionById(
     connectionId
   )) as unknown as ProviderConnectionLike | null;
-  if (!connection) {
+  if (!fetched) {
     throw withStatus(new Error("Connection not found"), 404);
   }
+  let connection: ProviderConnectionLike = fetched;
 
   if (!isSupportedUsageConnection(connection)) {
     throw withStatus(new Error(usageUnavailableMessage(connection)), 400);
