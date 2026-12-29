@@ -930,8 +930,14 @@ export class DevinDesktopExecutor extends BaseExecutor {
           if (!sawEndStream) drain();
           if (pending.length !== 0) throw new Error("Truncated Devin Desktop Connect frame");
           if (!sawEndStream) throw new Error("Devin Desktop Connect stream ended without trailers");
-          if (trailerError) {
-            const detail = sanitizeErrorMessage(`${trailerError.code}: ${trailerError.message}`);
+          // fork-module(#434 typecheckStock): both vars are assigned inside the read-loop
+          // closures, but the checker keeps the `= null` init narrowing across drain() calls
+          // and reads `never` past the guard — restore the declared union before guarding.
+          const connectTrailerError = trailerError as ConnectTrailerError | null;
+          if (connectTrailerError) {
+            const detail = sanitizeErrorMessage(
+              `${connectTrailerError.code}: ${connectTrailerError.message}`
+            );
             emitError(`Devin Desktop stream error: ${detail}`);
             return;
           }
@@ -954,13 +960,16 @@ export class DevinDesktopExecutor extends BaseExecutor {
               },
             ],
           };
-          if (usage) {
+          // fork-module(#434 typecheckStock): same closure-assignment init-narrowing as
+          // the trailer error above — restore the declared union before guarding.
+          const finalUsage = usage as DevinUsage | null;
+          if (finalUsage) {
             finalPayload.usage = {
-              prompt_tokens: usage.inputTokens,
-              completion_tokens: usage.outputTokens,
-              total_tokens: usage.inputTokens + usage.outputTokens,
-              prompt_tokens_details: { cached_tokens: usage.cacheReadTokens },
-              cache_write_tokens: usage.cacheWriteTokens,
+              prompt_tokens: finalUsage.inputTokens,
+              completion_tokens: finalUsage.outputTokens,
+              total_tokens: finalUsage.inputTokens + finalUsage.outputTokens,
+              prompt_tokens_details: { cached_tokens: finalUsage.cacheReadTokens },
+              cache_write_tokens: finalUsage.cacheWriteTokens,
             };
           }
           emit(finalPayload);
