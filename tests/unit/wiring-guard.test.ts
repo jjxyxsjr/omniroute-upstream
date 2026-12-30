@@ -408,6 +408,9 @@ const H = {
   openaiFmt: "../../src/lib/providers/validation/openaiFormat.ts",
   // 二开#435 capExhaustionNaming（GitLab #440）触点宿主
   comboStructure: "../../open-sse/services/combo/comboStructure.ts",
+  // 二开#436 unknownModelHint（GitLab #449）触点宿主：chat.ts handleNoCredentials 调用面
+  chat: "../../src/sse/handlers/chat.ts",
+  unknownHint: "../../src/sse/services/unknownModelHint.ts",
 } as const;
 
 /** 宿主内必须至少出现 min 次 `fork-hook(#id slug)`（min 省略＝1）。 */
@@ -518,6 +521,9 @@ const FORK_HOOKS: ReadonlyArray<{ id: number; slug: string; host: string; min?: 
   // #236 tooManyImagesSplitHint 随本宿主入册正名（nnd72 批误写 fork-module；
   // #221 同款先例——宿主当时未在册 §14 未扫到，入册即现形，按 §14 改 fork-hook）
   { id: 236, slug: "tooManyImagesSplitHint", host: H.comboStructure },
+  // 二开#436 unknownModelHint（GitLab #449）：内置通道接住裸名的凭据 401 改未知
+  // 模型名提示——宿主 chat.ts 调用面替换点一处，模块本体 fork 自有（§16）
+  { id: 436, slug: "unknownModelHint", host: H.chat },
 ];
 
 /** [宿主, 调用行正则, 期望次数] —— 必须恰好：多＝双投（nnd.48 合并病），少＝断线。
@@ -751,6 +757,14 @@ const FORK_MODULES: ReadonlyArray<{
     host: H.def,
     importLine:
       /import \{\s*assertNoCacheBreakpointInjectOnCustomJson,\s*injectCacheBreakpoints,\s*\} from "\.\/default\/cacheBreakpointInject\.ts";/,
+  },
+  // 二开#436 unknownModelHint（GitLab #449）：未知模型名提示模块，宿主＝chat.ts
+  {
+    file: H.unknownHint,
+    header: /fork-module\(#436 unknownModelHint\)/,
+    host: H.chat,
+    importLine:
+      /import \{\s*maybeUnknownModelHintResponse,?\s*\} from "\.\.\/services\/unknownModelHint\.ts";/,
   },
 ];
 

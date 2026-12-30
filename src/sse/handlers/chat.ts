@@ -124,6 +124,7 @@ import { getPassthroughProviders } from "@omniroute/open-sse/config/providerRegi
 import { isPassiveCodex } from "@omniroute/open-sse/services/tokenRefresh/passiveCodex.ts";
 import * as log from "../utils/logger";
 import { checkAndRefreshToken } from "../services/tokenRefresh";
+import { maybeUnknownModelHintResponse } from "../services/unknownModelHint.ts";
 import {
   isCodexResponseCurrent,
   readCodexQuotaOwner,
@@ -787,10 +788,7 @@ async function handleAdmittedChat(
     const patched = maybeForceClientStreaming(body);
     if (patched !== body) {
       body = patched;
-      log.debug(
-        "STREAM",
-        "FORCE_CLIENT_STREAMING: stream=false → stream=true (client gets SSE)"
-      );
+      log.debug("STREAM", "FORCE_CLIENT_STREAMING: stream=false → stream=true (client gets SSE)");
     }
   }
 
@@ -2661,19 +2659,30 @@ async function handleSingleModelChat(
             `phase=credentials_unavailable request=${runtimeOptions?.correlationId ?? "none"} kind=${noCredentialTrace.requestKind} thread=${noCredentialTrace.threadTag} turn=${noCredentialTrace.turnTag} provider=${provider} model=${model} state=${credentialState}`
           );
         }
-        const noCredsRes = handleNoCredentials(
-          credentials,
-          excludedConnectionIds.size > 0 ? Array.from(excludedConnectionIds)[0] : null,
-          provider,
-          model,
-          lastError,
-          lastStatus,
-          candidateAliases,
-          isCombo,
-          shadowedNode,
-          runtimeOptions?.correlationId ?? null,
-          requestRetryLastErrorCode
-        );
+        // fork-hook(#436 unknownModelHint): 内置目录接住裸名的凭据 401 改答未知模型
+        // 名提示（GitLab #449）——门未命中回落原 handleNoCredentials 文案，combo
+        // 落道 404 fallback 语义与已配置 provider 的凭据报错零改动
+        const noCredsRes =
+          (await maybeUnknownModelHintResponse({
+            provider,
+            model,
+            credentials,
+            isCombo,
+            shadowedNode,
+          })) ??
+          handleNoCredentials(
+            credentials,
+            excludedConnectionIds.size > 0 ? Array.from(excludedConnectionIds)[0] : null,
+            provider,
+            model,
+            lastError,
+            lastStatus,
+            candidateAliases,
+            isCombo,
+            shadowedNode,
+            runtimeOptions?.correlationId ?? null,
+            requestRetryLastErrorCode
+          );
         // #14360, #24129: log synthesized pre-dispatch refusals (never for combo targets).
         const skip = { credentials, lastError, lastStatus, provider, model, response: noCredsRes };
         await recordNoCredentialsRejection(skip, rejectionScope, excludedConnectionIds.size > 0);
@@ -3340,7 +3349,9 @@ async function handleSingleModelChat(
           log.warn(
             "STREAM",
             `${provider}/${model} produced no stream content before the readiness deadline — switching connection once (attempt ${streamReadinessSwitchRetries}, firstByteAt=${
-              streamReadinessAnyByteAt === null ? "none" : new Date(streamReadinessAnyByteAt).toISOString()
+              streamReadinessAnyByteAt === null
+                ? "none"
+                : new Date(streamReadinessAnyByteAt).toISOString()
             })`
           );
           excludedConnectionIds.add(credentials.connectionId);
