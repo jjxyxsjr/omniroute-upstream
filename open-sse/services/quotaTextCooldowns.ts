@@ -83,6 +83,15 @@ const ZAI_USAGE_CAP_CODES = new Set(["1308", "1310"]);
 const ZAI_PROVIDERS = new Set(["glm", "glm-cn", "glmt", "zai", "bigmodel"]);
 
 /**
+ * fork-hook(#433 accountQuotaLock): the ZAI/GLM family whose typed account-cap
+ * walls ([1308]/[1310]) are facts about the SUBSCRIPTION. A confirmed
+ * quota_exhausted on any model id locks the whole (provider, connection)
+ * account for the declared reset — the same subscription cannot re-dial under
+ * a sibling model id (GitLab #440; evidence #417 note 55544 问二).
+ */
+export const ZAI_QUOTA_ACCOUNT_PROVIDERS: ReadonlySet<string> = ZAI_PROVIDERS;
+
+/**
  * A 429 that names a spent account cap: by its structured code or type, whatever the message
  * says, or, for ChatGPT only, by the refusal sentence that opens `errorText` (#23854).
  */

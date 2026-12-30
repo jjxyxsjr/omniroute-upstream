@@ -399,6 +399,9 @@ const H = {
   // 二开#432 keyScopeCooldownRemap（GitLab #440）触点宿主
   skipCool: "../../open-sse/services/combo/skippedConnectionCooldown.ts",
   rr: "../../open-sse/services/combo/roundRobinCombo.ts",
+  // 二开#433 accountQuotaLock（GitLab #440）触点宿主
+  accFallback: "../../open-sse/services/accountFallback.ts",
+  quotaText: "../../open-sse/services/quotaTextCooldowns.ts",
 } as const;
 
 /** 宿主内必须至少出现 min 次 `fork-hook(#id slug)`（min 省略＝1）。 */
@@ -489,6 +492,10 @@ const FORK_HOOKS: ReadonlyArray<{ id: number; slug: string; host: string; min?: 
   { id: 432, slug: "keyScopeCooldownRemap", host: H.skipCool },
   { id: 432, slug: "keyScopeCooldownRemap", host: H.loop },
   { id: 432, slug: "keyScopeCooldownRemap", host: H.rr, min: 3 },
+  // 二开#433 accountQuotaLock（GitLab #440）：GLM 配额墙整号锁——写入行（accountFallback
+  // 两处：常量+写入块合并按 import+判定两触点计）＋quotaTextCooldowns 家族表
+  { id: 433, slug: "accountQuotaLock", host: H.accFallback, min: 2 },
+  { id: 433, slug: "accountQuotaLock", host: H.quotaText },
 ];
 
 /** [宿主, 调用行正则, 期望次数] —— 必须恰好：多＝双投（nnd.48 合并病），少＝断线。

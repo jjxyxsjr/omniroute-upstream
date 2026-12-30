@@ -64,6 +64,11 @@ import {
 } from "../../src/shared/utils/classify429";
 import { recordProviderSuccess as resetCooldownFailureCount } from "./providerCooldownTracker.ts";
 import { resolveProviderId } from "../../src/shared/constants/providers";
+// fork-hook(#433 accountQuotaLock): the ZAI/GLM provider family whose quota
+// walls (typed account caps, [1308]) are facts about the SUBSCRIPTION, not one
+// model endpoint — a wall on one model id must lock the account, not let the
+// same subscription re-dial under a sibling id (GitLab #440).
+import { ZAI_QUOTA_ACCOUNT_PROVIDERS } from "./quotaTextCooldowns.ts";
 import { resolveUseUpstream429BreakerHints } from "../../src/shared/utils/providerHints";
 import { getCodexModelLockScope } from "../config/codexQuotaScopes.ts";
 import {
@@ -921,6 +926,31 @@ const getModelLockKeys = exactModelLock.createGetModelLockKeys(
   getCanonicalLockProvider
 );
 
+// fork-hook(#433 accountQuotaLock): the account-level lock lives under a
+// wildcard model scope in the quota-family namespace — `${provider}:${conn}:*`
+// — so it can never collide with a real model id (parseModelLockKey reads it
+// back as model "*", scope quota_family). A transient 1302-class rate limit
+// never writes it: only reason "quota_exhausted" does (#440).
+const ACCOUNT_LOCK_SCOPE_MODEL = "*";
+
+function isAccountQuotaLockProvider(provider: string): boolean {
+  return ZAI_QUOTA_ACCOUNT_PROVIDERS.has(getCanonicalLockProvider(provider));
+}
+
+/** All key shapes incl. the #433 account-level lock (lookup/clear walkers). */
+function getModelLockKeysWithAccount(
+  provider: string,
+  connectionId: string,
+  model: string
+): string[] {
+  const keys = getModelLockKeys(provider, connectionId, model);
+  if (!isAccountQuotaLockProvider(provider)) return keys;
+  return [
+    ...keys,
+    `${getCanonicalLockProvider(provider)}:${connectionId}:${ACCOUNT_LOCK_SCOPE_MODEL}`,
+  ];
+}
+
 function getFailureWindowMs(profile: ProviderProfile | null = null, fallbackMs = 30 * 60 * 1000) {
   const configured = profile?.resetTimeoutMs;
   return typeof configured === "number" && configured > 0 ? configured : fallbackMs;
@@ -1216,6 +1246,31 @@ export function recordModelLockoutFailure(
     { authoritativeReset: options.authoritativeBodyReset === true, status }
   );
 
+  // fork-hook(#433 accountQuotaLock): a confirmed quota wall on the ZAI/GLM
+  // subscription family is a fact about the ACCOUNT — arm the account-level
+  // key (provider×connection, model scope "*") alongside the per-model lock so
+  // the same subscription cannot re-dial under a sibling model id until the
+  // declared reset (GitLab #440; #417 note 55544 问二: 49 same-account re-hits
+  // after the first wall, 43 of them >5s apart). The per-model lock above stays
+  // — its metadata and escalation are still per-endpoint facts.
+  if (reason === "quota_exhausted" && cooldownMs > 0 && isAccountQuotaLockProvider(provider)) {
+    lockModel(
+      provider,
+      connectionId,
+      ACCOUNT_LOCK_SCOPE_MODEL,
+      "quota_exhausted",
+      cooldownMs,
+      {
+        failureCount,
+        lastFailureAt: now,
+        resetAfterMs,
+        upstreamReset: cooldownIsUpstreamReset,
+        upstreamResetAt: declaredUpstreamResetAt(cooldownMs, options, now),
+      },
+      { authoritativeReset: options.authoritativeBodyReset === true, status }
+    );
+  }
+
   return {
     cooldownMs,
     failureCount,
@@ -1232,7 +1287,9 @@ export function clearModelLock(
   const clearedKeys = exactModelLock.clearMultiKeyLock(
     modelLockouts,
     modelFailureState,
-    getModelLockKeys(provider, connectionId, model)
+    // fork-hook(#433 accountQuotaLock): a wall-proving success frees the whole
+    // account lock, not just its model id (GitLab #440).
+    getModelLockKeysWithAccount(provider, connectionId, model)
   );
   const clearedCrossKey = clearCrossKeyModelCooldown(provider, model);
   return clearedKeys || clearedCrossKey;
@@ -1455,7 +1512,9 @@ export function isModelLocked(
   return exactModelLock.isAnyKeyLocked(
     modelLockouts,
     cleanupModelLockKey,
-    getModelLockKeys(provider, connectionId, model)
+    // fork-hook(#433 accountQuotaLock): an armed account wall blocks every
+    // model id of the subscription until its declared reset (GitLab #440).
+    getModelLockKeysWithAccount(provider, connectionId, model)
   );
 }
 
@@ -1475,7 +1534,9 @@ export function getModelLockoutInfo(
       : exactModelLock.findLatestLockEntry(
           modelLockouts,
           cleanupModelLockKey,
-          getModelLockKeys(provider, connectionId, model)
+          // fork-hook(#433 accountQuotaLock): report the account wall when it
+          // outlives the model's own lock (GitLab #440).
+          getModelLockKeysWithAccount(provider, connectionId, model)
         );
   if (!entry) return crossKeyInfo;
   const lockInfo = {
