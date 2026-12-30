@@ -430,3 +430,56 @@ test("#14313 auto: the flag never fires on a populated pool (tool pre-filter sti
     delete process.env.COMBO_EMPTY_POOL_NO_ELIGIBLE_TARGETS_ENABLED;
   }
 });
+
+// GitLab #440 / #417 note 55743 — an audio-input request (8.6KB MP3 transcription,
+// NO structured-output params) against an all-text-only-chat combo answered
+// "[400] No target in combo … supports structured output": the exhaustion message
+// switch fell through to the structured-output branch for the unlisted "audio"
+// reason. Each unmet capability must be named for itself — the hard filter's
+// verdict (empty pool) is unchanged.
+test("#440 exhaustion: audio-only request reports audio, never structured output", () => {
+  saveModelsDevCapabilities({
+    openai: {
+      "text-chat-a": capabilityEntry(128000, { attachment: false }),
+      "text-chat-b": capabilityEntry(128000, { attachment: false }),
+    },
+  });
+
+  const targets = [target("openai", "openai/text-chat-a"), target("openai", "openai/text-chat-b")];
+  const body = {
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "transcribe this" },
+          { type: "input_audio", input_audio: { data: "AAAA", format: "mp3" } },
+        ],
+      },
+    ],
+  };
+
+  const exhaustion = describeCapabilityFilterExhaustion(targets, body, "transcribe-combo");
+  assert.ok(exhaustion);
+  assert.deepEqual(exhaustion!.unmet, ["audio"]);
+  assert.match(exhaustion!.message, /audio/i);
+  assert.doesNotMatch(exhaustion!.message, /structured output/i);
+});
+
+test("#440 exhaustion: a real structured-output request still reports structured output", () => {
+  saveModelsDevCapabilities({
+    openai: {
+      "plain-chat": capabilityEntry(128000, { structured_output: false }),
+    },
+  });
+
+  const targets = [target("openai", "openai/plain-chat")];
+  const body = {
+    messages: [{ role: "user", content: "hi" }],
+    response_format: { type: "json_schema", json_schema: { name: "r", schema: {} } },
+  };
+
+  const exhaustion = describeCapabilityFilterExhaustion(targets, body, "json-combo");
+  assert.ok(exhaustion);
+  assert.match(exhaustion!.message, /structured output/i);
+  assert.doesNotMatch(exhaustion!.message, /audio/i);
+});

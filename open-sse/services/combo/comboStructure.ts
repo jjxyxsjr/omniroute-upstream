@@ -617,7 +617,7 @@ export function checkRequestMediaGuardrails(
       code: "too_many_images",
       message:
         `This request carries ${imageCount} images, exceeding the per-request limit of ` +
-        // fork-module(#236 tooManyImagesSplitHint): actionable tail per #394 note 52237
+        // fork-hook(#236 tooManyImagesSplitHint): actionable tail per #394 note 52237
         `${maxImages} — please split the work into multiple requests of at most ${maxImages} images each.`,
     };
   }
@@ -814,18 +814,40 @@ export function describeCapabilityFilterExhaustion(
   );
   if (unmet.length === 0) return null;
 
-  const primary = unmet.includes("tools")
-    ? "tools"
-    : unmet.includes("vision")
-      ? "vision"
-      : unmet[0];
+  // fork-hook(#435 capExhaustionNaming): name the capability that was
+  // actually missing. The old switch only knew tools/vision/output_tokens and
+  // let everything else fall into the structured-output message — an audio
+  // request against a text-only combo answered "supports structured output"
+  // with zero structured-output params in the request (#417 note 55743,
+  // GitLab #440). The hard filter's verdict is unchanged; only the wording.
+  const PRIMARY_UNMET_ORDER = [
+    "tools",
+    "vision",
+    "audio",
+    "video",
+    "pdf",
+    "file",
+    "structured_output",
+    "output_tokens",
+  ] as const;
+  const primary = PRIMARY_UNMET_ORDER.find((reason) => unmet.includes(reason)) ?? unmet[0];
   const toolCount = Array.isArray(body.tools) ? body.tools.length : 0;
   const name = comboName && comboName.trim().length > 0 ? comboName : "this combo";
+  const alsoRequired =
+    unmet.length > 1 ? ` (request also requires: ${unmet.filter((r) => r !== primary).join(", ")})` : "";
   let message: string;
   if (primary === "tools") {
-    message = `No target in combo ${name} supports tool calling; request carried ${toolCount} tools`;
+    message = `No target in combo ${name} supports tool calling; request carried ${toolCount} tools${alsoRequired}`;
   } else if (primary === "vision") {
-    message = `No target in combo ${name} accepts image input: every target is explicitly marked non-vision for this image request`;
+    message = `No target in combo ${name} accepts image input: every target is explicitly marked non-vision for this image request${alsoRequired}`;
+  } else if (primary === "audio") {
+    message = `No target in combo ${name} accepts audio input: every target is a text-only chat model for this audio request${alsoRequired}`;
+  } else if (primary === "video") {
+    message = `No target in combo ${name} accepts video input for this video request${alsoRequired}`;
+  } else if (primary === "pdf") {
+    message = `No target in combo ${name} accepts PDF documents for this request${alsoRequired}`;
+  } else if (primary === "file") {
+    message = `No target in combo ${name} accepts file attachments for this request${alsoRequired}`;
   } else if (primary === "output_tokens") {
     // #12229: name the real reason. Collapsing this into the structured-output
     // message sent operators chasing response_format when the request's
@@ -835,9 +857,11 @@ export function describeCapabilityFilterExhaustion(
     );
     message =
       `No target in combo ${name} can produce the requested max_tokens=${requirements.requestedOutputTokens}; ` +
-      `the highest known output limit in the pool is ${ceiling}`;
+      `the highest known output limit in the pool is ${ceiling}${alsoRequired}`;
+  } else if (unmet.includes("structured_output")) {
+    message = `No target in combo ${name} supports structured output for this request${alsoRequired}`;
   } else {
-    message = `No target in combo ${name} supports structured output for this request`;
+    message = `No target in combo ${name} supports the required capabilities: ${unmet.join(", ")}`;
   }
 
   return {

@@ -406,6 +406,8 @@ const H = {
   probeRoute: "../../src/app/api/providers/[id]/test/route.ts",
   validation: "../../src/lib/providers/validation.ts",
   openaiFmt: "../../src/lib/providers/validation/openaiFormat.ts",
+  // 二开#435 capExhaustionNaming（GitLab #440）触点宿主
+  comboStructure: "../../open-sse/services/combo/comboStructure.ts",
 } as const;
 
 /** 宿主内必须至少出现 min 次 `fork-hook(#id slug)`（min 省略＝1）。 */
@@ -507,6 +509,12 @@ const FORK_HOOKS: ReadonlyArray<{ id: number; slug: string; host: string; min?: 
   { id: 434, slug: "probeModalitySplit", host: H.openaiFmt, min: 3 },
   // route.ts 随 #434 成为在册宿主后补登记的存量触点（#98 非结论探针不缓存，nnd 旧笔）
   { id: 98, slug: "inconclusiveNotCached", host: H.probeRoute },
+  // 二开#435 capExhaustionNaming（GitLab #440）：能力硬滤 400 文案按实际缺失
+  // 能力分流（音频/视频/PDF/文件/结构化输出各报各的），硬滤行为零改动
+  { id: 435, slug: "capExhaustionNaming", host: H.comboStructure },
+  // #236 tooManyImagesSplitHint 随本宿主入册正名（nnd72 批误写 fork-module；
+  // #221 同款先例——宿主当时未在册 §14 未扫到，入册即现形，按 §14 改 fork-hook）
+  { id: 236, slug: "tooManyImagesSplitHint", host: H.comboStructure },
 ];
 
 /** [宿主, 调用行正则, 期望次数] —— 必须恰好：多＝双投（nnd.48 合并病），少＝断线。
