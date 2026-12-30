@@ -502,6 +502,9 @@ const FORK_HOOKS: ReadonlyArray<{ id: number; slug: string; host: string; min?: 
   // 两处：常量+写入块合并按 import+判定两触点计）＋quotaTextCooldowns 家族表
   { id: 433, slug: "accountQuotaLock", host: H.accFallback, min: 2 },
   { id: 433, slug: "accountQuotaLock", host: H.quotaText },
+  // 二开#433 accountQuotaLockGuard（GitLab #440 追加段）：整号锁两道保险——帽常量
+  // 与武装闸（缺声明/超帽→退按模型锁＋warn），账号墙永不级联
+  { id: 433, slug: "accountQuotaLockGuard", host: H.accFallback, min: 2 },
   // 二开#434 probeModalitySplit（GitLab #440）：探针模态分流——route 读模态入参
   // 一处、validation 透传两处、openaiFormat 分流与 probes import 三处
   { id: 434, slug: "probeModalitySplit", host: H.probeRoute },

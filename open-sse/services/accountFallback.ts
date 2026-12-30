@@ -933,6 +933,16 @@ const getModelLockKeys = exactModelLock.createGetModelLockKeys(
 // never writes it: only reason "quota_exhausted" does (#440).
 const ACCOUNT_LOCK_SCOPE_MODEL = "*";
 
+/**
+ * fork-hook(#433 accountQuotaLockGuard): the account wall may only ride an
+ * upstream-DECLARED reset that fits this envelope — the GLM 5-hour usage
+ * window plus one hour of margin (the pool's window stagger adds ≤48min at
+ * the current 7-account pool). Tunable here: a declaration beyond the cap, or
+ * a wall with no declaration at all, falls back to the per-model lock so one
+ * weird body can never cascade-lock a whole account (GitLab #440 addendum).
+ */
+export const ACCOUNT_QUOTA_LOCK_MAX_RESET_MS = 6 * 60 * 60 * 1000;
+
 function isAccountQuotaLockProvider(provider: string): boolean {
   return ZAI_QUOTA_ACCOUNT_PROVIDERS.has(getCanonicalLockProvider(provider));
 }
@@ -1246,29 +1256,42 @@ export function recordModelLockoutFailure(
     { authoritativeReset: options.authoritativeBodyReset === true, status }
   );
 
-  // fork-hook(#433 accountQuotaLock): a confirmed quota wall on the ZAI/GLM
-  // subscription family is a fact about the ACCOUNT — arm the account-level
-  // key (provider×connection, model scope "*") alongside the per-model lock so
-  // the same subscription cannot re-dial under a sibling model id until the
-  // declared reset (GitLab #440; #417 note 55544 问二: 49 same-account re-hits
-  // after the first wall, 43 of them >5s apart). The per-model lock above stays
-  // — its metadata and escalation are still per-endpoint facts.
+  // fork-hook(#433 accountQuotaLockGuard): the account wall arms ONLY when the
+  // applied cooldown IS the upstream's own declaration (cooldownIsUpstreamReset)
+  // AND it fits ACCOUNT_QUOTA_LOCK_MAX_RESET_MS. Without a declaration we cannot
+  // know when the account unlocks (synthetic until-midnight / escalation backoff
+  // would guess), and an over-cap declaration ("resets in 92h") is treated as
+  // untrustworthy — both fall back to the per-model lock above, so a single
+  // weird body can never cascade-lock a whole account beyond a sane horizon
+  // (GitLab #440 addendum; one warn line per occurrence).
   if (reason === "quota_exhausted" && cooldownMs > 0 && isAccountQuotaLockProvider(provider)) {
-    lockModel(
-      provider,
-      connectionId,
-      ACCOUNT_LOCK_SCOPE_MODEL,
-      "quota_exhausted",
-      cooldownMs,
-      {
-        failureCount,
-        lastFailureAt: now,
-        resetAfterMs,
-        upstreamReset: cooldownIsUpstreamReset,
-        upstreamResetAt: declaredUpstreamResetAt(cooldownMs, options, now),
-      },
-      { authoritativeReset: options.authoritativeBodyReset === true, status }
-    );
+    if (!cooldownIsUpstreamReset || cooldownMs > ACCOUNT_QUOTA_LOCK_MAX_RESET_MS) {
+      console.warn(
+        `[accountFallback] account quota lock not armed for ${getCanonicalLockProvider(provider)}/${connectionId}: ${
+          cooldownIsUpstreamReset
+            ? `upstream reset ${(cooldownMs / 3_600_000).toFixed(1)}h exceeds the ${(
+                ACCOUNT_QUOTA_LOCK_MAX_RESET_MS / 3_600_000
+              ).toFixed(0)}h cap`
+            : "no authoritative upstream reset declared"
+        } — per-model lock only`
+      );
+    } else {
+      lockModel(
+        provider,
+        connectionId,
+        ACCOUNT_LOCK_SCOPE_MODEL,
+        "quota_exhausted",
+        cooldownMs,
+        {
+          failureCount,
+          lastFailureAt: now,
+          resetAfterMs,
+          upstreamReset: cooldownIsUpstreamReset,
+          upstreamResetAt: declaredUpstreamResetAt(cooldownMs, options, now),
+        },
+        { authoritativeReset: options.authoritativeBodyReset === true, status }
+      );
+    }
   }
 
   return {
