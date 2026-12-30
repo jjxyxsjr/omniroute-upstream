@@ -402,6 +402,10 @@ const H = {
   // 二开#433 accountQuotaLock（GitLab #440）触点宿主
   accFallback: "../../open-sse/services/accountFallback.ts",
   quotaText: "../../open-sse/services/quotaTextCooldowns.ts",
+  // 二开#434 probeModalitySplit（GitLab #440）触点宿主
+  probeRoute: "../../src/app/api/providers/[id]/test/route.ts",
+  validation: "../../src/lib/providers/validation.ts",
+  openaiFmt: "../../src/lib/providers/validation/openaiFormat.ts",
 } as const;
 
 /** 宿主内必须至少出现 min 次 `fork-hook(#id slug)`（min 省略＝1）。 */
@@ -496,6 +500,13 @@ const FORK_HOOKS: ReadonlyArray<{ id: number; slug: string; host: string; min?: 
   // 两处：常量+写入块合并按 import+判定两触点计）＋quotaTextCooldowns 家族表
   { id: 433, slug: "accountQuotaLock", host: H.accFallback, min: 2 },
   { id: 433, slug: "accountQuotaLock", host: H.quotaText },
+  // 二开#434 probeModalitySplit（GitLab #440）：探针模态分流——route 读模态入参
+  // 一处、validation 透传两处、openaiFormat 分流与 probes import 三处
+  { id: 434, slug: "probeModalitySplit", host: H.probeRoute },
+  { id: 434, slug: "probeModalitySplit", host: H.validation, min: 2 },
+  { id: 434, slug: "probeModalitySplit", host: H.openaiFmt, min: 3 },
+  // route.ts 随 #434 成为在册宿主后补登记的存量触点（#98 非结论探针不缓存，nnd 旧笔）
+  { id: 98, slug: "inconclusiveNotCached", host: H.probeRoute },
 ];
 
 /** [宿主, 调用行正则, 期望次数] —— 必须恰好：多＝双投（nnd.48 合并病），少＝断线。

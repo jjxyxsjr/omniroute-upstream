@@ -24,6 +24,13 @@ import {
 import { addModelsSuffix, normalizeBaseUrl, resolveChatUrl } from "./urlHelpers";
 import { applyCustomUserAgent, buildBearerHeaders, mergeConnectionCustomHeaders } from "./headers";
 import { toValidationErrorResult, validationRead, validationWrite } from "./transport";
+// fork-hook(#434 probeModalitySplit): the modality reroute + the rerank/embedding
+// probes it dispatches to (GitLab #440).
+import { resolveProbeModality } from "@/lib/credentialHealth/probeModality";
+import {
+  validateEmbeddingApiProvider,
+  validateRerankApiProvider,
+} from "./embeddingProviders";
 import { validateDirectChatProvider } from "./directChatProbe";
 import { extractCozeValidationError } from "./cozeError";
 
@@ -489,6 +496,10 @@ export async function validateOpenAICompatibleProvider({
   apiKey,
   providerSpecificData = {},
   reasoningControlDetectionTimeoutMs,
+  // fork-hook(#434 probeModalitySplit): the connection's stored model entries,
+  // handed in by the caller (runConnectionTest reads getCustomModels) so this
+  // seam stays DB-free. Absent = chat, unchanged (GitLab #440).
+  connectionModels,
 }: any) {
   const baseUrl = normalizeBaseUrl(providerSpecificData.baseUrl);
   if (!baseUrl) {
@@ -499,6 +510,30 @@ export async function validateOpenAICompatibleProvider({
     typeof providerSpecificData?.validationModelId === "string"
       ? providerSpecificData.validationModelId.trim()
       : "";
+
+  // fork-hook(#434 probeModalitySplit): a connection whose every model entry
+  // is one non-chat modality is probed with THAT modality's endpoint — a
+  // rerank endpoint 404s both /models and /chat/completions, and the hourly
+  // health sweep used to write a 404 noise line every cycle (#417 note 55680;
+  // same shape as upstream's fixed #13070). Fail-open: chat entries, empty or
+  // absent lists keep the exact pre-patch probe sequence below.
+  const probeModality = resolveProbeModality({ models: connectionModels });
+  if (probeModality === "rerank") {
+    return validateRerankApiProvider({
+      apiKey,
+      providerSpecificData,
+      url: `${baseUrl}/rerank`,
+      modelId: validationModelId,
+    }).then((result: any) => ({ ...result, method: result.method ?? "rerank_endpoint" }));
+  }
+  if (probeModality === "embeddings") {
+    return validateEmbeddingApiProvider({
+      apiKey,
+      providerSpecificData,
+      url: `${baseUrl}/embeddings`,
+      modelId: validationModelId,
+    }).then((result: any) => ({ ...result, method: result.method ?? "embeddings_endpoint" }));
+  }
 
   // Step 1: Try GET /models
   let modelsReachable = false;

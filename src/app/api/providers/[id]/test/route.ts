@@ -960,6 +960,22 @@ export async function testOAuthConnection(
 /**
  * Test API key connection
  */
+// fork-hook(#434 probeModalitySplit): the connection's stored model entries
+// (customModels), for the probe's modality route. A read or parse failure is
+// non-fatal — the probe falls open to the chat modality (GitLab #440).
+async function readConnectionProbeModels(
+  provider: unknown
+): Promise<Array<{ id?: string; apiFormat?: string | null }> | undefined> {
+  if (typeof provider !== "string" || !provider) return undefined;
+  try {
+    const { getCustomModels } = await import("@/lib/db/models");
+    const models = await getCustomModels(provider);
+    return Array.isArray(models) ? (models as Array<{ id?: string; apiFormat?: string | null }>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function testApiKeyConnection(connection: any, allowLocalSpawn = true) {
   const requiresApiKey = !providerAllowsOptionalApiKey(connection.provider);
   if (requiresApiKey && !connection.apiKey) {
@@ -977,6 +993,10 @@ async function testApiKeyConnection(connection: any, allowLocalSpawn = true) {
       apiKey: connection.apiKey,
       providerSpecificData: connection.providerSpecificData,
       allowLocalSpawn,
+      // fork-hook(#434 probeModalitySplit): the connection's stored model
+      // entries drive the probe's modality — an all-rerank connection is
+      // probed with POST /rerank, not the 404-noise chat pair (GitLab #440).
+      connectionModels: await readConnectionProbeModels(connection.provider),
       credentials: {
         accessToken: connection.accessToken,
         projectId: connection.projectId,

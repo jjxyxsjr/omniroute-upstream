@@ -288,6 +288,10 @@ async function dispatchProviderValidation({
   // specialty validator judges the token the executor will actually use, not a stale paste.
   // Omitted when validating a credential that is not stored yet.
   credentials = {},
+  // fork-hook(#434 probeModalitySplit): the connection's stored model entries
+  // (getCustomModels read by the caller) — the openai-compatible probe routes
+  // by their apiFormat instead of always speaking chat (GitLab #440).
+  connectionModels,
 }: any) {
   provider = typeof provider === "string" ? resolveProviderId(provider) : provider;
   const requiresApiKey = !providerAllowsOptionalApiKey(provider);
@@ -312,7 +316,13 @@ async function dispatchProviderValidation({
 
   if (isOpenAICompatibleProvider(provider)) {
     try {
-      return await validateOpenAICompatibleProvider({ apiKey, providerSpecificData });
+      return await validateOpenAICompatibleProvider({
+        apiKey,
+        providerSpecificData,
+        // fork-hook(#434 probeModalitySplit): all-non-chat connections get the
+        // modality probe, not the 404-noise chat pair (GitLab #440).
+        connectionModels,
+      });
     } catch (error: any) {
       return toValidationErrorResult(error);
     }
