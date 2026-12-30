@@ -396,6 +396,9 @@ const H = {
   comboSvc: "../../open-sse/services/combo.ts",
   // 二开#431 keyScopeSkipAggregation（GitLab #440）触点宿主
   errAgg: "../../open-sse/services/combo/comboErrorAggregation.ts",
+  // 二开#432 keyScopeCooldownRemap（GitLab #440）触点宿主
+  skipCool: "../../open-sse/services/combo/skippedConnectionCooldown.ts",
+  rr: "../../open-sse/services/combo/roundRobinCombo.ts",
 } as const;
 
 /** 宿主内必须至少出现 min 次 `fork-hook(#id slug)`（min 省略＝1）。 */
@@ -481,6 +484,11 @@ const FORK_HOOKS: ReadonlyArray<{ id: number; slug: string; host: string; min?: 
   // 二开#431 keyScopeSkipAggregation（GitLab #440）：blocked_by_key_policy 按跳计
   // （谓词定义一处；状态过滤与 format 标签在同名文件内 plain 注记不另立触点）
   { id: 431, slug: "keyScopeSkipAggregation", host: H.errAgg },
+  // 二开#432 keyScopeCooldownRemap（GitLab #440）：全 blocked＋冷却跳→429 remap——
+  // remap 条件（skipCool）＋chat 终端调用行（loop）＋RR 三触点（状态记录/可用闸/终端）
+  { id: 432, slug: "keyScopeCooldownRemap", host: H.skipCool },
+  { id: 432, slug: "keyScopeCooldownRemap", host: H.loop },
+  { id: 432, slug: "keyScopeCooldownRemap", host: H.rr, min: 3 },
 ];
 
 /** [宿主, 调用行正则, 期望次数] —— 必须恰好：多＝双投（nnd.48 合并病），少＝断线。

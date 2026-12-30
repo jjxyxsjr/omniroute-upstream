@@ -21,10 +21,18 @@ export function recordSkippedConnectionCooldown(
 export function resolveSkippedConnectionCooldownTerminal(
   status: number,
   state: CooldownState & Pick<AttemptLoopState, "observedFailure" | "allObservedFailuresQuota">,
-  now = Date.now()
+  now = Date.now(),
+  /**
+   * fork-hook(#432 keyScopeCooldownRemap): every recorded outcome is a key-scope
+   * refusal (zero upstream evidence) — a 403 verdict then contradicts the pool's
+   * real state, where an in-scope peer was merely cooling for seconds. Such a 403
+   * remaps to 429 + Retry-After like the 402 case (GitLab #440).
+   */
+  allKeyScopeBlocked = false
 ): { status: number; retryAfter: string | null; quotaExhausted: boolean | null } {
   const until = state.skippedConnectionCooldownUntil ?? 0;
-  if (status === 402 && Number.isFinite(until) && until > 0 && until <= 8.64e15) {
+  const retryableNow = status === 402 || (allKeyScopeBlocked && status === 403);
+  if (retryableNow && Number.isFinite(until) && until > 0 && until <= 8.64e15) {
     // The peer may have recovered while another target was failing. It still
     // warrants an immediate client retry, not a permanent payment response.
     return {

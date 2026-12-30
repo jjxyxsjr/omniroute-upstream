@@ -19,6 +19,7 @@ const { resetDbInstance } = await import("../../src/lib/db/core.ts");
 const { clearAllModelLockouts } = await import("../../open-sse/services/accountFallback.ts");
 const { resetAllComboMetrics } = await import("../../open-sse/services/comboMetrics.ts");
 const { getComboTrace } = await import("../../open-sse/services/combo/decisionTrace.ts");
+import type { ModelAvailabilityResult } from "../../open-sse/services/combo/types.ts";
 const log = { info() {}, warn() {}, error() {}, debug() {} };
 
 test.beforeEach(() => {
@@ -36,17 +37,19 @@ async function run(opts: {
   keyAllowedConnections?: string[] | null;
   inScopeStatus?: number;
   outOfScopeStatus?: number;
+  strategy?: string;
+  availability?: (model: string) => true | ModelAvailabilityResult;
 }) {
   const dispatched: string[] = [];
   const response = await handleComboChat({
     body: {},
     combo: {
       name: "key-scope-dial-gate-440",
-      strategy: "priority",
+      strategy: opts.strategy ?? "priority",
       models: opts.models,
       config: { maxRetries: 0, retryDelayMs: 0, fallbackDelayMs: 0 },
     },
-    isModelAvailable: async () => true,
+    isModelAvailable: async (model) => opts.availability?.(model) ?? true,
     handleSingleModel: async (_body, model) => {
       dispatched.push(model);
       const inScope = model.startsWith("anthropic/");
@@ -141,4 +144,54 @@ test("un-pinned targets are not touched by the dial gate", async () => {
   // Un-pinned targets carry no connectionId: the gate must not skip them —
   // their 403 semantics are the terminal-aggregation's business (#431).
   assert.deepEqual(dispatched, ["anthropic/claude-3", "openai/gpt-4o"]);
+});
+
+// GitLab #440 / 二开#432 — when the ONLY outcome evidence is key-scope refusals
+// and an in-scope peer was skipped for a connection cooldown, the 403 verdict
+// contradicts the pool's real state ("your key's own targets are merely cooling
+// for seconds"). Remap to 429 + Retry-After = the lock's remaining time (the
+// 402→429 remap channel's semantics; the 12-29 walls were 3s-class).
+test("all-blocked with a cooldown-skipped in-scope peer answers 429 with a short Retry-After", async () => {
+  const { response, dispatched } = await run({
+    models: [
+      { model: "anthropic/claude-3", connectionId: "conn-in-scope" },
+      "openai/gpt-4o",
+    ],
+    keyAllowedConnections: ["conn-in-scope"],
+    availability: (model) =>
+      model.startsWith("anthropic/")
+        ? { available: false, reason: "connection_cooldown", retryAfterMs: 3000 }
+        : true,
+    outOfScopeStatus: 403,
+  });
+  assert.deepEqual(dispatched, ["openai/gpt-4o"]);
+  assert.equal(response.status, 429);
+  const retryAfter = Number(response.headers.get("retry-after"));
+  assert.ok(
+    retryAfter > 0 && retryAfter <= 5,
+    `expected a 3s-class Retry-After, got ${retryAfter}`
+  );
+});
+
+test("round-robin: same all-blocked + cooldown-skip pool answers 429", async () => {
+  const { response, dispatched } = await run({
+    strategy: "round-robin",
+    models: [
+      { model: "anthropic/claude-3", connectionId: "conn-in-scope" },
+      "openai/gpt-4o",
+    ],
+    keyAllowedConnections: ["conn-in-scope"],
+    availability: (model) =>
+      model.startsWith("anthropic/")
+        ? { available: false, reason: "connection_cooldown", retryAfterMs: 3000 }
+        : true,
+    outOfScopeStatus: 403,
+  });
+  assert.deepEqual(dispatched, ["openai/gpt-4o"]);
+  assert.equal(response.status, 429);
+  const retryAfter = Number(response.headers.get("retry-after"));
+  assert.ok(
+    retryAfter > 0 && retryAfter <= 5,
+    `expected a 3s-class Retry-After, got ${retryAfter}`
+  );
 });

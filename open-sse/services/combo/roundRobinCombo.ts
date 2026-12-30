@@ -63,11 +63,16 @@ import {
 import {
   classifyComboOutcome,
   formatComboOutcomes,
+  isKeyScopeRefusalEntry,
   redactConnectionLabel,
   resolveComboTerminalStatus,
   resolveComboTerminalCode,
   type ComboErrorEntry,
 } from "./comboErrorAggregation.ts";
+import {
+  recordSkippedConnectionCooldown,
+  resolveSkippedConnectionCooldownTerminal,
+} from "./skippedConnectionCooldown.ts";
 import { isProviderInCooldown, recordProviderCooldown } from "../providerCooldownTracker.ts";
 import {
   resolveResilienceSettings,
@@ -561,6 +566,9 @@ export async function handleRoundRobinCombo({
   // terminal message lists each distinct reason separately (see the quality path
   // and the "Done with this model" path below), mirroring handleComboChat.
   const rrOutcomes: Array<ComboErrorEntry> = [];
+  // fork-hook(#432 keyScopeCooldownRemap): availability-skip cooldown deadlines,
+  // the same record the chat loop keeps on AttemptLoopState (#440).
+  const rrCooldownSkips: { skippedConnectionCooldownUntil?: number } = {};
 
   const trace = createRoundRobinTrace(invocationId);
   // The loop's finally is not the end of the function: a compat-rejected target can still
@@ -775,6 +783,9 @@ export async function handleRoundRobinCombo({
       if (isModelAvailable) {
         const available = await isModelAvailable(modelStr, targetForAttempt);
         if (available !== true) {
+          // fork-hook(#432 keyScopeCooldownRemap): keep the cooldown deadline —
+          // an all-blocked pool must read as "cooling", not "no permission".
+          recordSkippedConnectionCooldown(rrCooldownSkips, available);
           trace.skip(target, modelStr, "availability");
           log.debug?.(
             "COMBO-RR",
@@ -1685,7 +1696,22 @@ export async function handleRoundRobinCombo({
 
   // #10501: same terminal-status policy as handleComboChat — see
   // comboErrorAggregation.ts::resolveComboTerminalStatus.
-  const status = resolveComboTerminalStatus(rrOutcomes, lastStatus);
+  // fork-hook(#432 keyScopeCooldownRemap): an all-blocked outcome set plus a
+  // cooldown-skipped in-scope peer remaps 403 → 429 + Retry-After, the same
+  // verdict the chat loop reaches through resolveSkippedConnectionCooldownTerminal.
+  const status = resolveSkippedConnectionCooldownTerminal(
+    resolveComboTerminalStatus(rrOutcomes, lastStatus),
+    {
+      skippedConnectionCooldownUntil: rrCooldownSkips.skippedConnectionCooldownUntil,
+      observedFailure: false,
+      allObservedFailuresQuota: false,
+    },
+    Date.now(),
+    rrOutcomes.length > 0 && rrOutcomes.every(isKeyScopeRefusalEntry)
+  ).status;
+  if (status === 429 && !earliestRetryAfter && rrCooldownSkips.skippedConnectionCooldownUntil) {
+    earliestRetryAfter = new Date(rrCooldownSkips.skippedConnectionCooldownUntil).toISOString();
+  }
   // #10314: same structured per-target aggregation as handleComboChat — list each
   // distinct reason separately (redacted), fall back to lastError when no outcome.
   const msg =

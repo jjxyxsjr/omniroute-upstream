@@ -39,6 +39,7 @@ import { parseModel } from "../model.ts";
 import {
   formatComboOutcomes,
   buildRedactedSummary,
+  isKeyScopeRefusalEntry,
   resolveComboTerminalStatus,
   resolveComboTerminalCode,
 } from "./comboErrorAggregation.ts";
@@ -1070,7 +1071,12 @@ export async function dispatchWithCooldownRetry(opts: {
       // error. See comboErrorAggregation.ts::resolveComboTerminalStatus.
       const terminal = resolveSkippedConnectionCooldownTerminal(
         resolveComboTerminalStatus(state.comboErrors, state.lastStatus),
-        state
+        state,
+        Date.now(),
+        // fork-hook(#432 keyScopeCooldownRemap): an all-blocked outcome set plus
+        // a cooldown-skipped in-scope peer reads as "your targets are cooling",
+        // not "no permission" — see skippedConnectionCooldown.ts (#440).
+        state.comboErrors.length > 0 && state.comboErrors.every(isKeyScopeRefusalEntry)
       );
       const status = terminal.status;
       state.earliestRetryAfter = terminal.retryAfter ?? state.earliestRetryAfter;
