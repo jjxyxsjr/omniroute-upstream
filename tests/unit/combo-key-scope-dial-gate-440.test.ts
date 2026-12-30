@@ -53,9 +53,7 @@ async function run(opts: {
     handleSingleModel: async (_body, model) => {
       dispatched.push(model);
       const inScope = model.startsWith("anthropic/");
-      const status = inScope
-        ? (opts.inScopeStatus ?? 200)
-        : (opts.outOfScopeStatus ?? 200);
+      const status = inScope ? (opts.inScopeStatus ?? 200) : (opts.outOfScopeStatus ?? 200);
       if (status === 200) {
         return Response.json({ choices: [{ message: { content: "ok" } }] });
       }
@@ -153,10 +151,7 @@ test("un-pinned targets are not touched by the dial gate", async () => {
 // 402→429 remap channel's semantics; the 12-29 walls were 3s-class).
 test("all-blocked with a cooldown-skipped in-scope peer answers 429 with a short Retry-After", async () => {
   const { response, dispatched } = await run({
-    models: [
-      { model: "anthropic/claude-3", connectionId: "conn-in-scope" },
-      "openai/gpt-4o",
-    ],
+    models: [{ model: "anthropic/claude-3", connectionId: "conn-in-scope" }, "openai/gpt-4o"],
     keyAllowedConnections: ["conn-in-scope"],
     availability: (model) =>
       model.startsWith("anthropic/")
@@ -176,10 +171,7 @@ test("all-blocked with a cooldown-skipped in-scope peer answers 429 with a short
 test("round-robin: same all-blocked + cooldown-skip pool answers 429", async () => {
   const { response, dispatched } = await run({
     strategy: "round-robin",
-    models: [
-      { model: "anthropic/claude-3", connectionId: "conn-in-scope" },
-      "openai/gpt-4o",
-    ],
+    models: [{ model: "anthropic/claude-3", connectionId: "conn-in-scope" }, "openai/gpt-4o"],
     keyAllowedConnections: ["conn-in-scope"],
     availability: (model) =>
       model.startsWith("anthropic/")
