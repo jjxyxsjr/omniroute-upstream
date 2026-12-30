@@ -389,6 +389,11 @@ const H = {
   chatCore: "../../open-sse/handlers/chatCore.ts",
   // #220 cacheBreakpointInject（GitLab #340）触点宿主
   requestDefaults: "../../src/lib/providers/requestDefaults.ts",
+  // 二开#430 keyScopeDialGate（GitLab #440）触点宿主
+  gates: "../../open-sse/services/combo/executeTargetGates.ts",
+  pinRecovery: "../../open-sse/services/combo/pinRecovery.ts",
+  decisionTrace: "../../open-sse/services/combo/decisionTrace.ts",
+  comboSvc: "../../open-sse/services/combo.ts",
 } as const;
 
 /** 宿主内必须至少出现 min 次 `fork-hook(#id slug)`（min 省略＝1）。 */
@@ -464,6 +469,13 @@ const FORK_HOOKS: ReadonlyArray<{ id: number; slug: string; host: string; min?: 
   { id: 219, slug: "callLogFullKeys", host: H.attemptLog, min: 4 },
   { id: 219, slug: "callLogFullKeys", host: H.chatCore, min: 2 },
   { id: 219, slug: "callLogFullKeys", host: "../../scripts/ci/native-worker-v8-layout.mjs" },
+  // 二开#430 keyScopeDialGate（GitLab #440）：拨前 key allowlist 闸五触点——
+  // gate 块（gates）＋combo.ts deps 接线（同 slug 异宿主）＋skip 词表＋枚举＋全 blocked 403 出口
+  { id: 430, slug: "keyScopeDialGate", host: H.gates },
+  { id: 430, slug: "keyScopeDialGate", host: H.comboSvc },
+  { id: 430, slug: "keyScopeSkipReason", host: H.decisionTrace },
+  { id: 430, slug: "keyScopeExcludeReason", host: H.pinRecovery },
+  { id: 430, slug: "keyScopeAllBlockedExit", host: H.loop },
 ];
 
 /** [宿主, 调用行正则, 期望次数] —— 必须恰好：多＝双投（nnd.48 合并病），少＝断线。

@@ -1506,6 +1506,9 @@ async function handleComboChatInner({
       sourceFormat,
       relayOptions,
       relayConfig,
+      // fork-hook(#430 keyScopeDialGate): the caller key's connection allowlist
+      // feeds the pre-dispatch key-scope gate in executeTargetGates (#440).
+      keyAllowedConnections: apiKeyAllowedConnections,
     };
 
     const extra = {

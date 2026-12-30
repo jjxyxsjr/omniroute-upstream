@@ -52,6 +52,9 @@ export const COMBO_SKIP_REASONS = [
   "low_confidence",
   "jev_unavailable",
   "cliproxy_management_health",
+  // fork-hook(#430 keyScopeSkipReason): pinned connection outside the caller
+  // key's allowlist, skipped at the dial gate (GitLab #440).
+  "key_scope",
 ] as const;
 
 export type ComboSkipReason = (typeof COMBO_SKIP_REASONS)[number];

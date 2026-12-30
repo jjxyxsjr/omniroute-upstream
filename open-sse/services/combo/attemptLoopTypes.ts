@@ -45,6 +45,11 @@ export type AttemptLoopState = {
   earliestRetryAfter: ComboRetryAfter | null;
   /** Deadline from a target skipped by the credential availability gate. */
   skippedConnectionCooldownUntil?: number;
+  /**
+   * fork-hook(#430 keyScopeDialGate): execution keys the key-scope dial gate
+   * skipped this set pass — the all-targets key-scope verdict reads it.
+   */
+  keyScopeSkippedTargets?: Set<string>;
   comboExpired: boolean;
   exhaustedProviders: Set<string>;
   exhaustedConnections: Set<string>;
@@ -128,6 +133,15 @@ export type AttemptLoopDeps = {
   handleSingleModelWithTimeout: HandleSingleModel;
   requestHeaders?: Headers | Record<string, unknown> | null;
   isModelAvailable?: IsModelAvailable;
+  /**
+   * fork-hook(#430 keyScopeDialGate): the caller key's connection allowlist
+   * (null/undefined = unscoped key). A pinned target outside it would be
+   * refused locally at credential selection (403 blocked_by_key_policy, zero
+   * upstream evidence); the dial gate skips such targets before dispatch so
+   * the refusal never becomes the combo's terminal error (#440). Absent =
+   * no restriction, everything exactly as before.
+   */
+  keyAllowedConnections?: string[] | null;
   perTargetAdmission?: PerTargetAdmissionHook | null;
   /** Optional only to permit deterministic management-health gate tests. */
   cliproxyManagementHealthCache?: CliproxyManagementHealthCache;

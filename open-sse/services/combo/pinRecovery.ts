@@ -197,7 +197,11 @@ export type PreDispatchExclusionReason =
   | "context_requirements"
   | "credential_gate"
   | "availability"
-  | "persisted_cooldown";
+  | "persisted_cooldown"
+  // fork-hook(#430 keyScopeExcludeReason): the pinned connection sat outside
+  // the caller key's allowlist — a permission filter, never a resilience
+  // timer, so it must not join TEMPORARY_EXCLUSION_REASONS (GitLab #440).
+  | "key_scope";
 
 export interface PreDispatchExclusion {
   provider: string;

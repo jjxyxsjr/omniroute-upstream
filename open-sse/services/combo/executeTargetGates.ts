@@ -148,6 +148,33 @@ export async function evaluateExecuteTargetGates(opts: {
     state.fallbackCount++;
   };
 
+  // fork-hook(#430 keyScopeDialGate): a pinned connection outside the caller
+  // key's allowlist is refused locally at credential selection (403
+  // blocked_by_key_policy — no upstream evidence, no resilience fact). Skip it
+  // here, before every state-mutating gate (persisted-cooldown recording,
+  // quota cutoff), so a transient wall on the in-scope peer never lets the
+  // permission refusal surface as the combo's terminal error (#440: the 12-29
+  // storm window surfaced 33 member-visible 403s of this shape). Unscoped
+  // keys (null/empty list) and un-pinned targets are untouched.
+  const keyAllowlist = deps.keyAllowedConnections;
+  if (
+    keyAllowlist &&
+    keyAllowlist.length > 0 &&
+    target.connectionId &&
+    !keyAllowlist.includes(target.connectionId)
+  ) {
+    (state.keyScopeSkippedTargets ??= new Set()).add(target.executionKey);
+    deps.log.info("COMBO", `Skipping ${modelStr} — connection outside the caller key's allowlist`);
+    recordComboDecision(deps.traceInvocationId, {
+      step: target.executionKey,
+      target: modelStr,
+      decision: "skipped_before_dispatch",
+      reason: "key_scope",
+    });
+    bumpFallback();
+    return { kind: "skip", result: null };
+  }
+
   const openBreaker = findOpenCircuitBreaker(provider, target.connectionId);
   if (openBreaker) {
     const providerOpen = openBreaker.scope === "provider";

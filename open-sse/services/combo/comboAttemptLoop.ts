@@ -263,6 +263,8 @@ export async function dispatchWithCooldownRetry(opts: {
     state.lastStatus = null;
     state.skippedForCircuitOpen = false;
     state.earliestCircuitOpenRetryMs = 0;
+    // fork-hook(#430 keyScopeAllBlockedExit): a fresh dispatch re-runs the gates.
+    state.keyScopeSkippedTargets = undefined;
   };
   resetForFreshDispatch();
   // #11804: the loop-safety timer is armed per setTry iteration but must be
@@ -297,6 +299,8 @@ export async function dispatchWithCooldownRetry(opts: {
       state.skippedForCircuitOpen = false;
       state.earliestCircuitOpenRetryMs = 0;
       state.skippedConnectionCooldownUntil = undefined;
+      // fork-hook(#430 keyScopeAllBlockedExit): the verdict is per set pass.
+      state.keyScopeSkippedTargets = undefined;
       state.accountQueueSkips?.clear();
       state.accountQueueCapacityStop = undefined;
       if (setTry > 0) {
@@ -941,6 +945,22 @@ export async function dispatchWithCooldownRetry(opts: {
           if (lastResortB) {
             finishComboTrace(deps.traceInvocationId, { status: lastResortB.status });
             return lastResortB;
+          }
+          // fork-hook(#430 keyScopeAllBlockedExit): every target was skipped for
+          // sitting outside the caller key's allowlist — a permission verdict
+          // about this key, not a transient pool state. Answer 403 (the same
+          // semantics comboTargetsNotAllowedResponse gives media combos)
+          // instead of the generic all-skipped 429/503 (#440).
+          if (
+            state.orderedTargets.length > 0 &&
+            state.orderedTargets.every((t) => state.keyScopeSkippedTargets?.has(t.executionKey))
+          ) {
+            return errorResponseWithComboDiagnostics(
+              403,
+              `No target of combo "${deps.combo.name}" is allowed for this API key`,
+              buildComboDiag(state, deps.traceInvocationId, "all_targets_skipped"),
+              { code: "blocked_by_key_policy" }
+            );
           }
           // fork-hook(#4 noCandidateWarn): greppable warn on the silent-503 exits (007-a2)
           deps.log.warn("COMBO_NO_CANDIDATE", "All combo targets skipped by pre-dispatch filters", {
