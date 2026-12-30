@@ -122,7 +122,7 @@ test("every pinned target outside the allowlist answers 403 without dialing anyt
 });
 
 test("an unscoped key keeps the pre-patch dial behavior", async () => {
-  const { response, dispatched } = await run({
+  const { dispatched } = await run({
     models: [
       { model: "anthropic/claude-3", connectionId: "conn-in-scope" },
       { model: "openai/gpt-4o", connectionId: "conn-out-of-scope" },
@@ -135,7 +135,7 @@ test("an unscoped key keeps the pre-patch dial behavior", async () => {
 });
 
 test("un-pinned targets are not touched by the dial gate", async () => {
-  const { response, dispatched } = await run({
+  const { dispatched } = await run({
     models: ["anthropic/claude-3", "openai/gpt-4o"],
     keyAllowedConnections: ["conn-in-scope"],
     inScopeStatus: 429,
