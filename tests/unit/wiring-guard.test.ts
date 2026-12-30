@@ -394,6 +394,8 @@ const H = {
   pinRecovery: "../../open-sse/services/combo/pinRecovery.ts",
   decisionTrace: "../../open-sse/services/combo/decisionTrace.ts",
   comboSvc: "../../open-sse/services/combo.ts",
+  // 二开#431 keyScopeSkipAggregation（GitLab #440）触点宿主
+  errAgg: "../../open-sse/services/combo/comboErrorAggregation.ts",
 } as const;
 
 /** 宿主内必须至少出现 min 次 `fork-hook(#id slug)`（min 省略＝1）。 */
@@ -476,6 +478,9 @@ const FORK_HOOKS: ReadonlyArray<{ id: number; slug: string; host: string; min?: 
   { id: 430, slug: "keyScopeSkipReason", host: H.decisionTrace },
   { id: 430, slug: "keyScopeExcludeReason", host: H.pinRecovery },
   { id: 430, slug: "keyScopeAllBlockedExit", host: H.loop },
+  // 二开#431 keyScopeSkipAggregation（GitLab #440）：blocked_by_key_policy 按跳计
+  // （谓词定义一处；状态过滤与 format 标签在同名文件内 plain 注记不另立触点）
+  { id: 431, slug: "keyScopeSkipAggregation", host: H.errAgg },
 ];
 
 /** [宿主, 调用行正则, 期望次数] —— 必须恰好：多＝双投（nnd.48 合并病），少＝断线。

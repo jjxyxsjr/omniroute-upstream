@@ -129,6 +129,7 @@ export function formatComboOutcomes(
     status: number;
     error: string;
     kind?: ComboOutcomeKind;
+    code?: string;
     freeTierRefusal?: boolean;
   }>,
   opts?: { redact?: boolean }
@@ -138,11 +139,16 @@ export function formatComboOutcomes(
   const slice = entries.slice(0, 5);
   const parts = slice.map((e) => {
     const label = redact ? redactConnectionLabel(e.model) : e.model;
+    // fork-hook(#431 keyScopeSkipAggregation): a key-scope refusal is not an
+    // auth verdict — label it as the skip it is so the terminal message reads
+    // "the key cannot reach it", not "credentials were rejected".
     const kind = isFreeTierRefusalOutcome(e)
       ? "access restriction"
-      : e.kind
-        ? (KIND_LABELS[e.kind] ?? e.kind)
-        : null;
+      : isKeyScopeRefusalEntry(e)
+        ? "skipped (key scope)"
+        : e.kind
+          ? (KIND_LABELS[e.kind] ?? e.kind)
+          : null;
     // #10501: the raw upstream error TEXT can itself carry a connection/account
     // identifier (some openai-compatible proxies echo it back in the error body,
     // e.g. "invalid key for connection <uuid>") — redact it here too, not just
@@ -156,6 +162,23 @@ export function formatComboOutcomes(
   return entries.length > 5
     ? `${parts.join("; ")}... (+${entries.length - 5} more)`
     : parts.join("; ");
+}
+
+/**
+ * fork-hook(#431 keyScopeSkipAggregation): a key-scope refusal — kind=auth
+ * carrying the public blocked_by_key_policy code — has ZERO upstream evidence:
+ * the caller key's allowlist hid the target's connection and the gateway
+ * refused locally (comboKeyScope.ts / handleNoCredentials). In
+ * resolveComboTerminalStatus it counts as a skip — the verdict comes from the
+ * remaining evidence — and a pool whose every refusal is key-scope keeps its
+ * 403 (a pure permission verdict). A real upstream 403 ("key has no combo
+ * permission") carries no such code and stays evidence. GitLab #440.
+ */
+export function isKeyScopeRefusalEntry(entry: {
+  kind?: ComboOutcomeKind;
+  code?: string;
+}): boolean {
+  return entry.kind === "auth" && entry.code?.toLowerCase() === "blocked_by_key_policy";
 }
 
 /**
@@ -188,19 +211,25 @@ export function resolveComboTerminalStatus(
 ): number {
   if (!entries.length) return fallbackStatus;
 
-  const allGenuinelyInvalidRequest = entries.every(
+  // fork-hook(#431 keyScopeSkipAggregation): key-scope refusals are skips, not
+  // evidence — the verdict comes from what remains; an all-blocked pool keeps
+  // its 403 (pure permission verdict, unchanged).
+  const evidence = entries.filter((e) => !isKeyScopeRefusalEntry(e));
+  if (evidence.length === 0) return entries[entries.length - 1].status;
+
+  const allGenuinelyInvalidRequest = evidence.every(
     (e) => e.kind === "model" && e.status >= 400 && e.status < 500
   );
   if (allGenuinelyInvalidRequest) {
-    return entries[entries.length - 1].status;
+    return evidence[evidence.length - 1].status;
   }
 
-  const distinctKinds = new Set(entries.map((e) => e.kind));
+  const distinctKinds = new Set(evidence.map((e) => e.kind));
   if (distinctKinds.size === 1) {
-    return entries[entries.length - 1].status;
+    return evidence[evidence.length - 1].status;
   }
 
-  return entries.some((e) => e.kind === "timeout") ? 504 : 502;
+  return evidence.some((e) => e.kind === "timeout") ? 504 : 502;
 }
 
 /** Preserve the terminal target's code only when it represents the aggregate verdict. */

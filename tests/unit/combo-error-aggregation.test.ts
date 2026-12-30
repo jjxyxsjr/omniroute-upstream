@@ -163,3 +163,81 @@ test("#10501: resolveComboTerminalStatus maps a heterogeneous mix containing a t
 test("#10501: resolveComboTerminalStatus falls back to the caller's status when there are no structured entries", () => {
   assert.equal(resolveComboTerminalStatus([], 503), 503);
 });
+// GitLab #440 / 二开#431 — a key-scope refusal (kind=auth with the public
+// blocked_by_key_policy code) carries ZERO upstream evidence: the caller key's
+// allowlist hid the target's connection and the gateway refused locally. In a
+// mixed exhaustion it must count as a SKIP — the verdict comes from the
+// remaining evidence — and a pool whose every refusal is key-scope keeps its
+// 403 (pure permission verdict). A real upstream 403 ("key has no combo
+// permission") carries no such code and stays evidence.
+test("#440: resolveComboTerminalStatus counts key-scope refusals as skips — remaining evidence decides", () => {
+  assert.equal(
+    resolveComboTerminalStatus(
+      [
+        { model: "zhipu/glm-5.3", status: 429, error: "rate limited", kind: "rate_limit" },
+        {
+          model: "zhipu/glm-5.3",
+          status: 403,
+          error: "connection excluded by this API key's connection allowlist",
+          kind: "auth",
+          code: "blocked_by_key_policy",
+        },
+      ],
+      502
+    ),
+    429
+  );
+});
+
+test("#440: an all-blocked pool keeps 403 (pure permission verdict, no regression)", () => {
+  assert.equal(
+    resolveComboTerminalStatus(
+      [
+        {
+          model: "a",
+          status: 403,
+          error: "connection excluded by this API key's connection allowlist",
+          kind: "auth",
+          code: "blocked_by_key_policy",
+        },
+        {
+          model: "b",
+          status: 403,
+          error: "connection excluded by this API key's connection allowlist",
+          kind: "auth",
+          code: "blocked_by_key_policy",
+        },
+      ],
+      502
+    ),
+    403
+  );
+});
+
+test("#440: a real upstream 403 without the key-scope code still counts as evidence", () => {
+  assert.equal(
+    resolveComboTerminalStatus(
+      [
+        { model: "a", status: 403, error: "key has no combo permission", kind: "auth" },
+        { model: "b", status: 429, error: "rate limited", kind: "rate_limit" },
+      ],
+      502
+    ),
+    502
+  );
+});
+
+test("#440: formatComboOutcomes labels a key-scope refusal 'skipped (key scope)'", () => {
+  const msg = formatComboOutcomes([
+    { model: "zhipu/glm-5.3", status: 429, error: "rate limited", kind: "rate_limit" },
+    {
+      model: "zhipu/glm-5.3",
+      status: 403,
+      error: "connection excluded by this API key's connection allowlist",
+      kind: "auth",
+      code: "blocked_by_key_policy",
+    },
+  ]);
+  assert.match(msg, /skipped \(key scope\)/);
+  assert.match(msg, /rate limit/);
+});
